@@ -1,19 +1,19 @@
 /**
- * ComputerDock — Kortix-styled session computer header integrated into ONE
- * unified elevated rounded container with the chat composer (`SessionPage.tsx`).
+ * ComputerDock — compact, calm status cap integrated into ONE container with
+ * the Kortix composer (`SessionPage.tsx`), using Kortix's exact hairline
+ * `border-border` / `rounded-3xl` (24pt) visual language and zero heavy drop
+ * shadows (matching `components/kortix/composer.tsx`).
  *
- * Geometry:
- * - `ComputerDockShell` draws the shared elevated rounded frame behind both
- *   the dock header and `SessionChatInput` (`SessionChatInput.tsx` internals
- *   are never modified).
- * - A `64x48` (`borderRadius: 14`) thumbnail card overlaps the container's
- *   top-start edge (top-left in LTR, top-right in RTL) with a real preview:
- *   low-rate (<=0.5 fps, foreground-only) desktop PNG while using Browser,
- *   last lines for Terminal, filename + diff for Files, or a monitor glyph
- *   when inactive.
- * - To its right: semantic status dot + human label + one humanized detail
- *   line (domain, filename, or first command word — never raw commands or env
- *   vars) + optional step-count chip. Whole dock is one >=44dp tap target.
+ * Sizing & calm layout:
+ * - Working / active: ~44dp strip with a crisp 40x28 inline miniature preview
+ *   (low-rate <=0.5 fps desktop PNG while using Browser, terminal lines, file
+ *   badge, or monitor glyph), pulsing blue dot, human label, and one short
+ *   humanized detail (domain, filename, first command word).
+ * - Idle / inactive: ~34dp slim header strip (`hitSlop` preserves >=44dp tap
+ *   target) with a compact 24x20 preview glyph and green/grey dot.
+ * - `ComputerDockShell` draws the single shared rounded-3xl container behind
+ *   both the dock cap and `SessionChatInput` without modifying
+ *   `SessionChatInput.tsx`.
  */
 
 import React, { memo, useCallback, useEffect, useMemo } from 'react';
@@ -49,10 +49,11 @@ import {
   deriveComputerDockView,
   deriveComputerState,
   getComputerCopy,
+  shouldShowComputerDock,
   type ComputerDockDotColor,
   type ComputerDockPreview,
 } from '@/lib/session/computer-steps';
-import { THEME } from '@/lib/utils/theme';
+import { MOTION, THEME } from '@/lib/utils/theme';
 import { useComputerSheetStore } from '@/stores/computer-sheet-store';
 
 import { useDesktopThumbnail } from './useDesktopThumbnail';
@@ -64,15 +65,14 @@ export interface ComputerDockProps {
   sandboxUrl?: string;
 }
 
+const DOCK_HEIGHT_ACTIVE = 44;
+const DOCK_HEIGHT_COMPACT = 34;
+
 /**
- * Shared elevated rounded container that visually unites `ComputerDock` and
- * `SessionChatInput` into ONE card without altering `SessionChatInput.tsx`.
- *
- * `SessionChatInput` renders its inner `Composer` inside `px-4 pb-3 pt-1`
- * (`left: 16, right: 16, bottom: 12`). This shell anchors the shared elevated
- * backdrop to those exact edges (`left: 16, right: 16, top: 10, bottom: 12`)
- * so the dock header and composer share one continuous rounded contour, border,
- * and shadow, while leaving top space for the overlapping 64x48 thumbnail card.
+ * Single shared rounded container uniting `ComputerDock` and `SessionChatInput`.
+ * Matches `Composer`'s exact horizontal inset (`left: 16, right: 16, bottom: 12`),
+ * corner radius (`24pt` = `rounded-3xl`), and hairline `border-border` so the
+ * dock reads as the composer's own top cap instead of a stacked card.
  */
 export function ComputerDockShell({
   active,
@@ -96,17 +96,12 @@ export function ComputerDockShell({
           position: 'absolute',
           left: 16,
           right: 16,
-          top: 10,
+          top: 0,
           bottom: 12,
-          borderRadius: 26,
+          borderRadius: 24,
           borderWidth: 1,
           borderColor: isDark ? THEME.dark.border : THEME.light.border,
           backgroundColor: isDark ? THEME.dark.card : THEME.light.card,
-          shadowColor: THEME.light.foreground,
-          shadowOffset: { width: 0, height: 4 },
-          shadowOpacity: isDark ? 0.28 : 0.07,
-          shadowRadius: 12,
-          elevation: 3,
         }}
       />
       {children}
@@ -145,7 +140,7 @@ const StatusDot = memo(function StatusDot({
     if (animated) {
       pulse.value = withRepeat(
         withSequence(
-          withTiming(0.35, { duration: 750, easing: Easing.inOut(Easing.ease) }),
+          withTiming(0.32, { duration: 750, easing: Easing.inOut(Easing.ease) }),
           withTiming(1, { duration: 750, easing: Easing.inOut(Easing.ease) }),
         ),
         -1,
@@ -158,7 +153,7 @@ const StatusDot = memo(function StatusDot({
 
   const animStyle = useAnimatedStyle(() => ({
     opacity: pulse.value,
-    transform: [{ scale: 0.9 + 0.1 * pulse.value }],
+    transform: [{ scale: 0.88 + 0.12 * pulse.value }],
   }));
 
   return (
@@ -166,9 +161,9 @@ const StatusDot = memo(function StatusDot({
       testID={`computer-dock-dot-${color}`}
       style={[
         {
-          width: 8,
-          height: 8,
-          borderRadius: 4,
+          width: 7,
+          height: 7,
+          borderRadius: 3.5,
           backgroundColor: resolveDotColor(color, isDark),
         },
         animStyle,
@@ -177,56 +172,66 @@ const StatusDot = memo(function StatusDot({
   );
 });
 
-const ThumbnailCard = memo(function ThumbnailCard({
+const CompactThumbnail = memo(function CompactThumbnail({
   preview,
+  compact,
   isDark,
 }: {
   preview: ComputerDockPreview;
+  compact: boolean;
   isDark: boolean;
 }) {
   const cardBg = isDark ? THEME.dark.background : THEME.light.background;
   const borderColor = isDark ? THEME.dark.border : THEME.light.border;
 
+  // Compact idle state: sleek 24x20 icon tile (keeps strip <=34dp).
+  if (compact && !(preview.kind === 'browser' && preview.screenshotUrl)) {
+    const icon =
+      preview.kind === 'browser'
+        ? GlobeIcon
+        : preview.kind === 'files'
+          ? FileCodeIcon
+          : preview.kind === 'mcp'
+            ? CpuIcon
+            : preview.kind === 'inactive' && preview.reason === 'offline'
+              ? WifiSlashIcon
+              : preview.kind === 'inactive' && (preview.reason === 'error' || preview.reason === 'network_restricted')
+                ? WarningCircleIcon
+                : MonitorIcon;
+    return (
+      <View
+        testID={`computer-dock-thumb-${preview.kind}`}
+        style={{
+          width: 24,
+          height: 20,
+          borderRadius: 6,
+          borderWidth: 1,
+          borderColor,
+          backgroundColor: cardBg,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Icon as={icon} size={12} className="text-muted-foreground" />
+      </View>
+    );
+  }
+
+  // Active working state: real 40x28 live miniature preview inside the ~44dp cap.
   return (
     <View
       testID={`computer-dock-thumb-${preview.kind}`}
       style={{
-        width: 64,
-        height: 48,
-        marginTop: -10,
-        borderRadius: 14,
+        width: 40,
+        height: 28,
+        borderRadius: 8,
         borderWidth: 1,
         borderColor,
         backgroundColor: cardBg,
         overflow: 'hidden',
-        shadowColor: THEME.light.foreground,
-        shadowOffset: { width: 0, height: 3 },
-        shadowOpacity: isDark ? 0.35 : 0.1,
-        shadowRadius: 8,
-        elevation: 4,
       }}
     >
-      {preview.kind === 'terminal' ? (
-        <View className="flex-1 justify-between px-1.5 py-1">
-          <View className="flex-row items-center gap-0.5">
-            <View className="h-1 w-1 rounded-full bg-muted-foreground/50" />
-            <View className="h-1 w-1 rounded-full bg-muted-foreground/35" />
-            <View className="h-1 w-1 rounded-full bg-muted-foreground/25" />
-          </View>
-          <View className="gap-0.5">
-            {preview.lines.slice(0, 2).map((line, i) => (
-              <Text
-                key={i}
-                numberOfLines={1}
-                style={{ fontFamily: monoFont, fontSize: 7, lineHeight: 9 }}
-                className={i === 0 ? 'text-foreground' : 'text-muted-foreground'}
-              >
-                {line}
-              </Text>
-            ))}
-          </View>
-        </View>
-      ) : preview.kind === 'browser' ? (
+      {preview.kind === 'browser' ? (
         preview.screenshotUrl ? (
           <Image
             testID="computer-dock-thumb-image"
@@ -235,74 +240,52 @@ const ThumbnailCard = memo(function ThumbnailCard({
             resizeMode="cover"
           />
         ) : (
-          <View className="flex-1 justify-between p-1.5">
-            <View className="flex-row items-center gap-1 rounded-md bg-muted/60 px-1 py-0.5">
+          <View className="flex-1 justify-between p-1">
+            <View className="flex-row items-center gap-0.5 rounded bg-muted/60 px-0.5">
               <Icon
                 as={preview.restricted ? WarningCircleIcon : GlobeIcon}
-                size={8}
+                size={7}
                 color={preview.restricted ? THEME.accent.orange : undefined}
                 className={preview.restricted ? undefined : 'text-muted-foreground'}
               />
-              <Text
-                numberOfLines={1}
-                style={{ fontSize: 6.5, lineHeight: 8.5 }}
-                className="flex-1 text-foreground"
-              >
-                {preview.host}
-              </Text>
+              <View className="h-1 flex-1 rounded-full bg-muted-foreground/30" />
             </View>
-            <View className="gap-1 px-0.5">
-              <View className="h-1 w-9 rounded-full bg-muted-foreground/25" />
-              <View className="h-1 w-11 rounded-full bg-muted-foreground/15" />
+            <View className="gap-0.5 px-0.5">
+              <View className="h-1 w-6 rounded-full bg-muted-foreground/25" />
+              <View className="h-0.5 w-7 rounded-full bg-muted-foreground/15" />
             </View>
           </View>
         )
-      ) : preview.kind === 'files' ? (
-        <View className="flex-1 justify-between p-1.5">
-          <View className="flex-row items-center gap-1">
-            <Icon as={FileCodeIcon} size={9} className="text-muted-foreground" />
+      ) : preview.kind === 'terminal' ? (
+        <View className="flex-1 justify-center px-1 py-0.5">
+          {preview.lines.slice(0, 2).map((line, i) => (
             <Text
+              key={i}
               numberOfLines={1}
-              style={{ fontFamily: monoFont, fontSize: 7, lineHeight: 9 }}
-              className="flex-1 text-foreground"
+              style={{ fontFamily: monoFont, fontSize: 6.5, lineHeight: 8.5 }}
+              className={i === 0 ? 'text-foreground' : 'text-muted-foreground'}
             >
-              {preview.fileName}
+              {line}
             </Text>
-          </View>
-          <View className="flex-row items-center gap-1">
-            {typeof preview.additions === 'number' ? (
-              <Text style={{ fontSize: 7, color: THEME.accent.green }}>
-                {`+${preview.additions}`}
-              </Text>
-            ) : null}
-            {typeof preview.deletions === 'number' ? (
-              <Text style={{ fontSize: 7, color: THEME.accent.red }}>
-                {`-${preview.deletions}`}
-              </Text>
-            ) : null}
-          </View>
+          ))}
+        </View>
+      ) : preview.kind === 'files' ? (
+        <View className="flex-1 items-center justify-center gap-0.5 px-1">
+          <Icon as={FileCodeIcon} size={11} className="text-muted-foreground" />
+          {(preview.additions || preview.deletions) ? (
+            <View className="flex-row items-center gap-0.5">
+              {preview.additions ? (
+                <Text style={{ fontSize: 6.5, color: THEME.accent.green }}>{`+${preview.additions}`}</Text>
+              ) : null}
+              {preview.deletions ? (
+                <Text style={{ fontSize: 6.5, color: THEME.accent.red }}>{`-${preview.deletions}`}</Text>
+              ) : null}
+            </View>
+          ) : null}
         </View>
       ) : preview.kind === 'mcp' ? (
-        <View className="flex-1 justify-between p-1.5">
-          <View className="flex-row items-center gap-1">
-            <Icon as={CpuIcon} size={9} className="text-muted-foreground" />
-            <Text
-              numberOfLines={1}
-              style={{ fontSize: 7, lineHeight: 9 }}
-              className="flex-1 font-roobert-medium text-foreground"
-            >
-              {preview.label}
-            </Text>
-          </View>
-          {preview.snippet ? (
-            <Text
-              numberOfLines={2}
-              style={{ fontSize: 6.5, lineHeight: 8.5 }}
-              className="text-muted-foreground"
-            >
-              {preview.snippet}
-            </Text>
-          ) : null}
+        <View className="flex-1 items-center justify-center">
+          <Icon as={CpuIcon} size={12} className="text-muted-foreground" />
         </View>
       ) : (
         <View className="flex-1 items-center justify-center">
@@ -314,7 +297,7 @@ const ThumbnailCard = memo(function ThumbnailCard({
                   ? WarningCircleIcon
                   : MonitorIcon
             }
-            size={17}
+            size={13}
             color={
               preview.reason === 'error'
                 ? THEME.accent.red
@@ -325,7 +308,7 @@ const ThumbnailCard = memo(function ThumbnailCard({
             className={
               preview.reason === 'error' || preview.reason === 'network_restricted'
                 ? undefined
-                : 'text-muted-foreground/60'
+                : 'text-muted-foreground/70'
             }
           />
         </View>
@@ -359,8 +342,6 @@ function ComputerDockImpl({ sessionId, turns, isBusy, sandboxUrl }: ComputerDock
     [turns, isBusy, isOffline, sandboxUrl, reachability, currentLanguage],
   );
 
-  // Low-rate (<=0.5 fps) desktop screenshot ONLY while Browser is active,
-  // app is foreground, and the full sheet is closed.
   const pollBrowserThumbnail =
     state.activeSurface === 'browser' &&
     state.status === 'working' &&
@@ -374,6 +355,19 @@ function ComputerDockImpl({ sessionId, turns, isBusy, sandboxUrl }: ComputerDock
     [state, currentLanguage, t, liveThumbUri],
   );
 
+  const targetHeight = dockView.compact ? DOCK_HEIGHT_COMPACT : DOCK_HEIGHT_ACTIVE;
+  const animatedHeight = useSharedValue(targetHeight);
+
+  useEffect(() => {
+    animatedHeight.value = withTiming(targetHeight, {
+      duration: MOTION.duration.normal,
+    });
+  }, [targetHeight, animatedHeight]);
+
+  const heightStyle = useAnimatedStyle(() => ({
+    height: animatedHeight.value,
+  }));
+
   const handlePress = useCallback(() => {
     haptics.tap();
     const defaultTab =
@@ -381,81 +375,71 @@ function ComputerDockImpl({ sessionId, turns, isBusy, sandboxUrl }: ComputerDock
     openComputer(sessionId, defaultTab);
   }, [openComputer, sessionId, state.activeSurface, state.desktopProxyUrl]);
 
-  // Hide only when there are zero steps, idle, and no sandbox is attached yet.
-  if (state.status === 'empty' && !sandboxUrl) {
+  // Hide in lockstep with `ComputerDockShell` when there are zero computer
+  // steps, idle, and no sandbox is attached yet.
+  if (!shouldShowComputerDock({ turns, isBusy, sandboxUrl })) {
     return null;
   }
 
   const stepCount = state.steps.length;
 
   return (
-    <View
+    <Reanimated.View
       testID="session-computer-dock"
-      style={{
-        paddingHorizontal: 16,
-        paddingTop: 10,
-        minHeight: 54,
-        overflow: 'visible',
-      }}
+      style={[{ paddingHorizontal: 16, justifyContent: 'center' }, heightStyle]}
     >
       <Pressable
         testID="session-computer-dock-button"
         accessibilityRole="button"
         accessibilityLabel={`${copy.computerTitle}: ${dockView.label}${dockView.detail ? `, ${dockView.detail}` : ''}`}
         onPress={handlePress}
-        style={{ minHeight: 44, overflow: 'visible' }}
-        className="active:opacity-80"
+        hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
+        style={{ flex: 1, justifyContent: 'center' }}
+        className="active:opacity-75"
       >
         <View
           className={
             copy.isRtl
-              ? 'flex-row-reverse items-center justify-between gap-2.5 px-3 pb-1.5 pt-1'
-              : 'flex-row items-center justify-between gap-2.5 px-3 pb-1.5 pt-1'
+              ? 'flex-row-reverse items-center justify-between gap-2 px-3'
+              : 'flex-row items-center justify-between gap-2 px-3'
           }
-          style={{ overflow: 'visible' }}
         >
           <View
             className={
               copy.isRtl
-                ? 'min-w-0 flex-1 flex-row-reverse items-center gap-2.5'
-                : 'min-w-0 flex-1 flex-row items-center gap-2.5'
+                ? 'min-w-0 flex-1 flex-row-reverse items-center gap-2'
+                : 'min-w-0 flex-1 flex-row items-center gap-2'
             }
-            style={{ overflow: 'visible' }}
           >
-            <ThumbnailCard preview={dockView.preview} isDark={isDark} />
+            <CompactThumbnail preview={dockView.preview} compact={dockView.compact} isDark={isDark} />
 
-            <View className="min-w-0 flex-1 justify-center">
-              <View
-                className={
-                  copy.isRtl
-                    ? 'flex-row-reverse items-center gap-1.5'
-                    : 'flex-row items-center gap-1.5'
-                }
+            <StatusDot color={dockView.dotColor} animated={dockView.dotAnimated} isDark={isDark} />
+
+            <View
+              className={
+                copy.isRtl
+                  ? 'min-w-0 flex-1 flex-row-reverse items-center gap-1.5'
+                  : 'min-w-0 flex-1 flex-row items-center gap-1.5'
+              }
+            >
+              <Text
+                testID="computer-dock-label"
+                className="shrink text-[12.5px] font-roobert-medium text-foreground"
+                numberOfLines={1}
+                style={copy.isRtl ? { textAlign: 'right' } : undefined}
               >
-                <StatusDot
-                  color={dockView.dotColor}
-                  animated={dockView.dotAnimated}
-                  isDark={isDark}
-                />
-                <Text
-                  testID="computer-dock-label"
-                  className="shrink text-[13.5px] font-roobert-medium text-foreground"
-                  numberOfLines={1}
-                  style={copy.isRtl ? { textAlign: 'right' } : undefined}
-                >
-                  {dockView.label}
-                </Text>
-              </View>
+                {dockView.label}
+              </Text>
 
               {dockView.detail ? (
                 <Text
                   testID="computer-dock-detail"
                   variant="muted"
-                  className="text-[11.5px] leading-4"
+                  className="flex-1 text-[11.5px]"
                   numberOfLines={1}
                   style={copy.isRtl ? { textAlign: 'right' } : undefined}
                 >
-                  {dockView.detail}
+                  {`· ${dockView.detail}`}
                 </Text>
               ) : null}
             </View>
@@ -464,22 +448,20 @@ function ComputerDockImpl({ sessionId, turns, isBusy, sandboxUrl }: ComputerDock
           <View
             className={
               copy.isRtl
-                ? 'flex-row-reverse items-center gap-1.5 pl-0.5'
-                : 'flex-row items-center gap-1.5 pr-0.5'
+                ? 'flex-row-reverse items-center gap-1.5'
+                : 'flex-row items-center gap-1.5'
             }
           >
             {stepCount > 0 ? (
-              <View className="rounded-full border border-border bg-background/80 px-2 py-0.5">
-                <Text className="text-[10.5px] tabular-nums text-muted-foreground">
-                  {copy.stepsCount(stepCount)}
-                </Text>
-              </View>
+              <Text className="text-[11px] tabular-nums text-muted-foreground">
+                {copy.stepsCount(stepCount)}
+              </Text>
             ) : null}
-            <Icon as={CaretUpIcon} size={13} className="text-muted-foreground" />
+            <Icon as={CaretUpIcon} size={12} className="text-muted-foreground" />
           </View>
         </View>
       </Pressable>
-    </View>
+    </Reanimated.View>
   );
 }
 

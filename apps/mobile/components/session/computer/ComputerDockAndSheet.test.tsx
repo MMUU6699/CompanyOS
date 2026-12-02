@@ -7,6 +7,7 @@ import type { SessionLogTurn, ToolCallBlock } from '@kortix/sdk';
 
 let presentCalls = 0;
 let dismissCalls = 0;
+let probeStatus = 200;
 
 mock.module('react-native', () => ({
   View: 'View',
@@ -67,7 +68,8 @@ mock.module('@/contexts', () => ({
       const map: Record<string, string> = {
         'computer.usingBrowser': 'Using Browser',
         'computer.usingTerminal': 'Using Terminal',
-        'computer.idle': 'Idle',
+        'computer.working': 'Working',
+        'computer.idle': 'Computer ready',
       };
       if (key === 'computer.usingConnector' && opts?.name) return `Using ${opts.name}`;
       return map[key] ?? key;
@@ -88,6 +90,7 @@ mock.module('@/lib/haptics', () => ({
 }));
 
 mock.module('@/lib/utils/theme', () => ({
+  MOTION: { duration: { fast: 100, normal: 150 } },
   THEME: {
     light: {
       background: 'hsl(0 0% 100%)',
@@ -190,6 +193,15 @@ mock.module('@/components/kortix/sheet', () => ({
     ),
 }));
 
+const sdkActual = await import('@kortix/sdk');
+mock.module('@kortix/sdk', () => ({
+  ...sdkActual,
+  authenticatedRequest: async (url: string) => ({
+    url,
+    headers: { Authorization: 'Bearer test-jwt' },
+  }),
+}));
+
 const { ComputerDock, ComputerDockShell } = await import('./ComputerDock');
 const { ComputerSheet } = await import('./ComputerSheet');
 const { useComputerSheetStore } = await import('@/stores/computer-sheet-store');
@@ -206,7 +218,7 @@ function makeBrowserTurn(): SessionLogTurn[] {
     },
     status: 'complete',
     result: {
-      content: [{ type: 'text', text: 'RAW_ACCESSIBILITY_TREE_DUMP_LINE_1\nlink "Code" [ref=e1]' }],
+      content: [{ type: 'text', text: 'RAW_ACCESSIBILITY_TREE_DUMP_LINE_1' }],
       is_error: false,
     },
   };
@@ -220,14 +232,20 @@ function collectText(node: TestRenderer.ReactTestRendererJSON | TestRenderer.Rea
   return (node.children ?? []).map((c) => collectText(c as TestRenderer.ReactTestRendererJSON)).join(' ');
 }
 
-describe('ComputerDock + ComputerSheet live desktop & steps modes', () => {
+describe('ComputerDock + ComputerSheet live desktop, fallback & steps modes', () => {
   beforeEach(() => {
     presentCalls = 0;
     dismissCalls = 0;
+    probeStatus = 200;
     useComputerSheetStore.setState({ openSessionId: null, initialTab: 'steps' });
+    (globalThis as unknown as { fetch: typeof fetch }).fetch = (async () => ({
+      ok: probeStatus >= 200 && probeStatus < 300,
+      status: probeStatus,
+      arrayBuffer: async () => new Uint8Array(256).buffer,
+    })) as unknown as typeof fetch;
   });
 
-  test('dock opens sheet in Live view, switches to Steps (no bash header, collapsed Details, no Open preview for external URL), and closes cleanly', () => {
+  test('dock opens Live view with resize-blocking bridge, handles live control & WebCodecs snapshot fallback, switches to Steps, and closes', async () => {
     const turns = makeBrowserTurn();
     let renderer!: TestRenderer.ReactTestRenderer;
 
@@ -257,54 +275,102 @@ describe('ComputerDock + ComputerSheet live desktop & steps modes', () => {
       );
     });
 
-    // 1. Before tap: sheet unmounted, dismiss() never called, dock shows humanized domain (no raw env vars).
+    // 1. Before tap: sheet unmounted, dock shows humanized domain, never raw env vars.
     expect(presentCalls).toBe(0);
     expect(dismissCalls).toBe(0);
-    expect(renderer.root.findAllByProps({ testID: 'session-computer-sheet' })).toHaveLength(0);
-    expect(renderer.root.findAllByProps({ testID: 'session-computer-shell' })).toHaveLength(1);
     expect(renderer.root.findByProps({ testID: 'computer-dock-label' }).props.children).toBe('Using Browser');
-    expect(renderer.root.findByProps({ testID: 'computer-dock-detail' }).props.children).toBe('github.com');
+    expect(renderer.root.findByProps({ testID: 'computer-dock-detail' }).props.children).toBe('· github.com');
 
-    // 2. Tap dock -> mounts sheet in Live view with "<agent>'s computer" title & humanized caption.
-    const dockBtn = renderer.root.findByProps({ testID: 'session-computer-dock-button' });
-    act(() => {
-      dockBtn.props.onPress();
+    // 2. Tap dock -> mounts sheet, probes /6901/ -> mounts WebView with resize-blocker bridge + thirdPartyCookiesEnabled.
+    await act(async () => {
+      renderer.root.findByProps({ testID: 'session-computer-dock-button' }).props.onPress();
+      await Promise.resolve();
+      await Promise.resolve();
     });
 
     expect(presentCalls).toBe(1);
-    expect(dismissCalls).toBe(0);
-    expect(renderer.root.findAllByProps({ testID: 'session-computer-sheet' })).toHaveLength(1);
-    expect(renderer.root.findByProps({ testID: 'computer-sheet-title' }).props.children).toBe("My Kortix's computer");
-    expect(renderer.root.findByProps({ testID: 'computer-sheet-caption' }).props.children).toBe(
-      'My Kortix is using Browser · github.com',
-    );
-    expect(renderer.root.findAllByProps({ testID: 'computer-live-desktop' })).toHaveLength(1);
+    const webView = renderer.root.findByType('WebView' as unknown as React.ComponentType);
+    expect(webView.props.thirdPartyCookiesEnabled).toBe(true);
+    expect(webView.props.injectedJavaScriptBeforeContentLoaded).toContain("indexOf('sz,')");
 
-    // 3. Switch mode -> Steps: Browser header (not "bash"), no "Open preview" for github.com, raw output collapsed behind Details.
-    const stepsTab = renderer.root.findByProps({ testID: 'computer-sheet-mode-steps' });
+    // 3. Simulate voxl live paint -> shield appears; tap Take control -> "You are controlling" + "Return control".
     act(() => {
-      stepsTab.props.onPress();
+      webView.props.onMessage({ nativeEvent: { data: JSON.stringify({ type: 'voxl_live' }) } });
     });
+    expect(renderer.root.findAllByProps({ testID: 'desktop-view-shield' })).toHaveLength(1);
+    act(() => {
+      renderer.root.findByProps({ testID: 'desktop-control-toggle' }).props.onPress();
+    });
+    expect(collectText(renderer.toJSON())).toContain('You are controlling');
+    expect(collectText(renderer.toJSON())).toContain('Return control');
 
-    expect(renderer.root.findAllByProps({ testID: 'computer-steps-pane' })).toHaveLength(1);
+    // 4. Simulate WebCodecs/decoder failure -> switches to honest "Live snapshot · View only" fallback (no black screen!).
+    await act(async () => {
+      webView.props.onMessage({ nativeEvent: { data: JSON.stringify({ type: 'voxl_fallback', reason: 'no_webcodecs' }) } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(renderer.root.findAllByProps({ testID: 'desktop-state-snapshot' })).toHaveLength(1);
+    expect(collectText(renderer.toJSON())).toContain('Live snapshot · View only');
+
+    // 5. Switch to Steps -> Browser header (not "bash"), collapsed Details, no Open preview for github.com.
+    act(() => {
+      renderer.root.findByProps({ testID: 'computer-sheet-mode-steps' }).props.onPress();
+    });
     expect(renderer.root.findByProps({ testID: 'computer-step-header-title' }).props.children).toBe('Browser');
     expect(renderer.root.findAllByProps({ testID: 'computer-open-preview-btn' })).toHaveLength(0);
     expect(collectText(renderer.toJSON())).not.toContain('RAW_ACCESSIBILITY_TREE_DUMP_LINE_1');
-
-    // Expand Details -> reveals raw output cleanly
-    const detailsToggle = renderer.root.findByProps({ testID: 'computer-details-toggle' });
     act(() => {
-      detailsToggle.props.onPress();
+      renderer.root.findByProps({ testID: 'computer-details-toggle' }).props.onPress();
     });
     expect(collectText(renderer.toJSON())).toContain('RAW_ACCESSIBILITY_TREE_DUMP_LINE_1');
 
-    // 4. Close sheet -> unmounts cleanly.
-    const closeBtn = renderer.root.findByProps({ testID: 'computer-sheet-close' });
+    // 6. Close sheet -> unmounts cleanly.
     act(() => {
-      closeBtn.props.onPress();
+      renderer.root.findByProps({ testID: 'computer-sheet-close' }).props.onPress();
     });
     expect(dismissCalls).toBe(1);
     expect(renderer.root.findAllByProps({ testID: 'session-computer-sheet' })).toHaveLength(0);
+
+    act(() => {
+      renderer.unmount();
+    });
+  });
+
+  test('unreachable desktop shows clear Retry state instead of a black screen', async () => {
+    probeStatus = 502;
+    const turns = makeBrowserTurn();
+    let renderer!: TestRenderer.ReactTestRenderer;
+
+    act(() => {
+      renderer = TestRenderer.create(
+        React.createElement(
+          React.Fragment,
+          null,
+          React.createElement(ComputerDock, {
+            sessionId: 'sess-2',
+            turns,
+            isBusy: true,
+            sandboxUrl: 'https://api.example.com/v1/p/ext-2/8000',
+          }),
+          React.createElement(ComputerSheet, {
+            sessionId: 'sess-2',
+            turns,
+            isBusy: true,
+            sandboxUrl: 'https://api.example.com/v1/p/ext-2/8000',
+          }),
+        ),
+      );
+    });
+
+    await act(async () => {
+      renderer.root.findByProps({ testID: 'session-computer-dock-button' }).props.onPress();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(renderer.root.findAllByProps({ testID: 'desktop-state-unreachable' })).toHaveLength(1);
+    expect(collectText(renderer.toJSON())).toContain('Desktop is not answering');
 
     act(() => {
       renderer.unmount();

@@ -215,6 +215,7 @@ import { ToolFilePreviewHost, useToolFilePreviewStore } from '@/components/sessi
 import { SandboxPreviewSheet } from '@/components/session/SandboxPreviewSheet';
 import { ComputerDock, ComputerDockShell } from '@/components/session/computer/ComputerDock';
 import { ComputerSheet } from '@/components/session/computer/ComputerSheet';
+import { shouldShowComputerDock } from '@/lib/session/computer-steps';
 import { ActivitySheetHost } from '@/components/session/turn/activity-sheet';
 import type { PermissionReply } from '@/components/session/tool/tool-part-renderer';
 import { ProjectHero } from '@/components/session/ProjectHero';
@@ -2439,25 +2440,28 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
       <Reanimated.View testID="session-composer-block" style={bottomAreaStyle}>
       {/* The composer area, without the inset: the list's end padding. */}
       <View testID="session-composer-area" onLayout={handleComposerAreaLayout}>
-      {/* Sandbox health pill — full-width row immediately above the chat
-          input. Self-hides (returns null) when the sandbox is reachable,
-          so it takes no layout space the rest of the time. */}
-      {!hasQuestion && (
-        <SandboxHealthPill
-          whenReachable={
-            liveUpdates.paused ? <LiveUpdatesPausedPill onReconnect={liveUpdates.reconnect} /> : null
-          }
-        />
-      )}
-      <ComputerDockShell active={!hasQuestion && Boolean(sandboxUrl || turns.length > 0)}>
-      {!hasQuestion && (
-        <ComputerDock
-          sessionId={sessionId}
-          turns={turns}
-          isBusy={isBusy}
-          sandboxUrl={sandboxUrl}
-        />
-      )}
+      {/* One status strip above the composer — never stack SandboxHealthPill on
+          top of ComputerDock. While ComputerDock is mounted, it owns waking /
+          unreachable status; keep LiveUpdatesPausedPill when the stream pauses. */}
+      {(() => {
+        const dockVisible = !hasQuestion && shouldShowComputerDock({ turns, isBusy, sandboxUrl });
+        return (
+          <>
+            {!hasQuestion && liveUpdates.paused && (
+              <LiveUpdatesPausedPill onReconnect={liveUpdates.reconnect} />
+            )}
+            {!hasQuestion && !dockVisible && (
+              <SandboxHealthPill />
+            )}
+            <ComputerDockShell active={dockVisible}>
+              {dockVisible && (
+                <ComputerDock
+                  sessionId={sessionId}
+                  turns={turns}
+                  isBusy={isBusy}
+                  sandboxUrl={sandboxUrl}
+                />
+              )}
 
       {/* Bottom area — question prompt OR chat input, above the safe area. */}
         <View onLayout={handleBottomAreaLayout}>
@@ -2510,7 +2514,10 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
           />
         )}
         </View>
-      </ComputerDockShell>
+            </ComputerDockShell>
+          </>
+        );
+      })()}
       </View>
       </Reanimated.View>
         </View>

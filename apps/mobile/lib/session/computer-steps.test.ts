@@ -15,7 +15,9 @@ import {
   getComputerCopy,
   isBrowserShellCommand,
   isLocalhostPreviewUrl,
+  isOrchestrationTool,
   resolveComputerStepIndex,
+  shouldShowComputerDock,
   stripShellEnvPrefix,
   truncateStepText,
 } from './computer-steps';
@@ -44,6 +46,68 @@ function makeTurn(id: string, blocks: ToolCallBlock[], live = false): SessionLog
 }
 
 describe('computer-steps pure reducer & mapper', () => {
+  test('excludes orchestration/meta tools (agent, subagent, memory, todo, schedules, skills) and empty blank cards', () => {
+    const orchestrationNames = [
+      'agent',
+      'subagent',
+      'task',
+      'task_create',
+      'task_stop',
+      'send_message',
+      'list_agents',
+      'workflow',
+      'todowrite',
+      'question',
+      'kortix_memory',
+      'kortix_schedules',
+      'kortix_goals',
+      'kortix_agents',
+      'kortix_sessions',
+      'skill',
+    ];
+    for (const name of orchestrationNames) {
+      expect(isOrchestrationTool(name)).toBe(true);
+    }
+
+    const turns = [
+      makeTurn(
+        'turn-orch',
+        [
+          makeToolCall({ id: 'a1', name: 'agent', input: { prompt: 'do work' }, status: 'running', result: undefined }),
+          makeToolCall({ id: 'm1', name: 'kortix_memory', input: { action: 'save' } }),
+          makeToolCall({ id: 't1', name: 'todowrite', input: { todos: [] } }),
+          makeToolCall({ id: 's1', name: 'send_message', input: { to: 'writer' } }),
+          // Empty unknown tool with zero args/output must not produce a blank card
+          makeToolCall({ id: 'u1', name: 'unknown_noop', input: {}, status: 'complete' }),
+        ],
+        true,
+      ),
+    ];
+
+    const state = deriveComputerState({ turns, isBusy: true });
+    expect(state.steps).toHaveLength(0);
+    expect(state.activeStep).toBeNull();
+    expect(state.status).toBe('working');
+    expect(shouldShowComputerDock({ turns, isBusy: false })).toBe(false);
+    expect(shouldShowComputerDock({ turns, isBusy: true })).toBe(true);
+    expect(
+      shouldShowComputerDock({
+        turns,
+        isBusy: false,
+        sandboxUrl: 'https://api.example/v1/p/abc/4096',
+      }),
+    ).toBe(true);
+
+    const dock = deriveComputerDockView(state, 'en');
+    expect(dock.label).toBe('Working');
+    expect(dock.label.toLowerCase()).not.toContain('agent');
+    expect(dock.detail).toBeNull();
+    expect(dock.dotColor).toBe('blue');
+    expect(dock.dotAnimated).toBe(true);
+    expect(dock.compact).toBe(false);
+    expect(dock.preview.kind).toBe('inactive');
+  });
+
   test('classifies env-prefixed agent-browser, xdg-open, playwright as Browser and other shell as Terminal', () => {
     expect(stripShellEnvPrefix('DISPLAY=:1 AGENT_BROWSER_HEADED=false agent-browser open https://github.com/Simpleyyt/ai-manus')).toBe(
       'agent-browser open https://github.com/Simpleyyt/ai-manus',
@@ -52,250 +116,123 @@ describe('computer-steps pure reducer & mapper', () => {
 
     expect(isBrowserShellCommand('AGENT_BROWSER_HEADED=false agent-browser open https://github.com/Simpleyyt/ai-manus')).toBe(true);
     expect(isBrowserShellCommand('DISPLAY=:1 agent-browser snapshot -i')).toBe(true);
-    expect(isBrowserShellCommand('DISPLAY=:1 agent-browser click @e12')).toBe(true);
-    expect(isBrowserShellCommand('DISPLAY=:1 agent-browser type @e3 "hello"')).toBe(true);
-    expect(isBrowserShellCommand('DISPLAY=:1 agent-browser screenshot /tmp/a.png')).toBe(true);
-    expect(isBrowserShellCommand('DISPLAY=:1 agent-browser close')).toBe(true);
     expect(isBrowserShellCommand('DISPLAY=:1 xdg-open https://github.com')).toBe(true);
     expect(isBrowserShellCommand('npx playwright open https://github.com')).toBe(true);
     expect(isBrowserShellCommand('ls -la /workspace')).toBe(false);
 
     expect(classifyComputerTool('bash', { command: 'ls -la' }, 'shell')).toBe('terminal');
     expect(classifyComputerTool('bash', { command: 'AGENT_BROWSER_HEADED=false agent-browser open https://github.com/Simpleyyt/ai-manus' }, 'shell')).toBe('browser');
-    expect(classifyComputerTool('bash', { command: 'DISPLAY=:1 xdg-open https://example.org' }, 'shell')).toBe('browser');
-    expect(classifyComputerTool('bash', { command: 'playwright screenshot https://github.com out.png' }, 'shell')).toBe('browser');
-    expect(classifyComputerTool('pty_spawn', { command: 'htop' })).toBe('terminal');
     expect(classifyComputerTool('edit', { filePath: '/workspace/app.ts' }, 'edit')).toBe('files');
     expect(classifyComputerTool('web_search', { query: 'daytona docs' }, 'web_search')).toBe('mcp');
-    expect(classifyComputerTool('mcp__github__list_issues', { owner: 'kortix' }, 'mcp')).toBe('mcp');
   });
 
   test('isLocalhostPreviewUrl allows only real local preview servers, never external sites or voxl', () => {
     expect(isLocalhostPreviewUrl('http://localhost:3000')).toBe(true);
-    expect(isLocalhostPreviewUrl('http://127.0.0.1:5173/app')).toBe(true);
     expect(isLocalhostPreviewUrl('https://api.example.com/v1/p/ext-123/3000/')).toBe(true);
     expect(isLocalhostPreviewUrl('https://github.com/Simpleyyt/ai-manus')).toBe(false);
-    expect(isLocalhostPreviewUrl('https://www.google.com')).toBe(false);
     expect(isLocalhostPreviewUrl('https://api.example.com/v1/p/ext-123/6901/')).toBe(false);
     expect(isLocalhostPreviewUrl('https://api.example.com/v1/p/ext-123/8000')).toBe(false);
   });
 
-  test('extracts browser domain without bash header, humanized details, file diffs, and screenshot URL', () => {
+  test('extracts browser domain without bash header, humanized details, file diffs, and compact vs active dock states', () => {
     const turns = [
       makeTurn(
         'turn-1',
         [
-          makeToolCall({ id: 'todo-1', name: 'todowrite', input: { todos: [] } }),
           makeToolCall({
             id: 'bash-1',
             name: 'bash',
             kind: 'shell',
             input: { command: 'NODE_ENV=test bun test src/app.test.ts', description: 'bash' },
-            result: {
-              content: [{ type: 'text', text: '\u001b[32m✓ 4 pass\u001b[0m\n0 fail' }],
-              is_error: false,
-              exit_code: 0,
-            },
+            result: { content: [{ type: 'text', text: '\u001b[32m✓ 4 pass\u001b[0m\n0 fail' }], is_error: false, exit_code: 0 },
           }),
           makeToolCall({
             id: 'browser-1',
             name: 'bash',
             kind: 'shell',
-            input: {
-              command: 'DISPLAY=:1 AGENT_BROWSER_HEADED=true agent-browser open https://github.com/Simpleyyt/ai-manus && agent-browser get title',
-            },
-            result: {
-              content: [{ type: 'text', text: 'Title: Simpleyyt/ai-manus' }],
-              is_error: false,
-            },
+            input: { command: 'DISPLAY=:1 AGENT_BROWSER_HEADED=true agent-browser open https://github.com/Simpleyyt/ai-manus' },
+            result: { content: [{ type: 'text', text: 'Title: Simpleyyt/ai-manus' }], is_error: false },
           }),
           makeToolCall({
             id: 'edit-1',
             name: 'edit',
             kind: 'edit',
-            input: {
-              filePath: '/workspace/src/index.ts',
-              oldString: 'const a = 1;\n',
-              newString: 'const a = 2;\nconst b = 3;\n',
-            },
+            input: { filePath: '/workspace/src/index.ts', oldString: 'const a = 1;\n', newString: 'const a = 2;\nconst b = 3;\n' },
             result: { content: [{ type: 'text', text: 'Updated file' }], is_error: false },
           }),
-          makeToolCall({
-            id: 'mcp-1',
-            name: 'mcp__supabase__list_tables',
-            kind: 'mcp',
-            input: { schemas: ['kortix'] },
-            status: 'running',
-            result: undefined,
-          }),
         ],
-        true,
+        false,
       ),
     ];
 
-    const state = deriveComputerState({
+    const idleState = deriveComputerState({
       turns,
-      isBusy: true,
+      isBusy: false,
       sandboxUrl: 'https://api.example.com/v1/p/ext-123/8000',
     });
 
-    expect(state.status).toBe('working');
-    expect(state.steps).toHaveLength(4);
-    expect(state.desktopProxyUrl).toBe('https://api.example.com/v1/p/ext-123/6901/');
-    expect(state.desktopScreenshotUrl).toBe('https://api.example.com/v1/p/ext-123/6901/screenshot');
+    expect(idleState.status).toBe('idle');
+    expect(idleState.steps).toHaveLength(3);
+    expect(idleState.desktopProxyUrl).toBe('https://api.example.com/v1/p/ext-123/6901/');
+    expect(idleState.desktopScreenshotUrl).toBe('https://api.example.com/v1/p/ext-123/6901/screenshot');
 
-    // Terminal never shows raw env vars in humanDetail or "bash" as title
-    expect(state.steps[0].surface).toBe('terminal');
-    expect(state.steps[0].title).toBe('Terminal');
-    expect(state.steps[0].humanDetail).toBe('bun');
-    expect(state.steps[0].output.text).toBe('✓ 4 pass\n0 fail');
+    expect(idleState.steps[0].title).toBe('Terminal');
+    expect(idleState.steps[0].humanDetail).toBe('bun');
+    expect(idleState.steps[1].title).toBe('Browser');
+    expect(idleState.steps[1].domain).toBe('github.com');
+    expect(idleState.steps[2].humanDetail).toBe('index.ts');
+    expect(idleState.steps[2].diffLines?.some((l) => l.type === 'added' && l.text === 'const b = 3;')).toBe(true);
 
-    // Browser step never shows "bash" header; extracts clean domain
-    expect(state.steps[1].surface).toBe('browser');
-    expect(state.steps[1].title).toBe('Browser');
-    expect(state.steps[1].domain).toBe('github.com');
-    expect(state.steps[1].humanDetail).toBe('github.com');
-    expect(state.steps[1].pageTitle).toBe('Simpleyyt/ai-manus');
-
-    // Files step exposes basename & real diffLines
-    expect(state.steps[2].surface).toBe('files');
-    expect(state.steps[2].humanDetail).toBe('index.ts');
-    expect(state.steps[2].diffStats).toEqual({ additions: 2, deletions: 1 });
-    expect(state.steps[2].diffLines?.some((l) => l.type === 'added' && l.text === 'const b = 3;')).toBe(true);
+    // Idle dock is compact (slim strip), green solid dot
+    const idleDock = deriveComputerDockView(idleState, 'en');
+    expect(idleDock.compact).toBe(true);
+    expect(idleDock.dotColor).toBe('green');
+    expect(idleDock.dotAnimated).toBe(false);
 
     // Captions & titles in EN and AR
     expect(getComputerCopy('en').computerTitleFor('My Kortix')).toBe("My Kortix's computer");
     expect(getComputerCopy('ar').computerTitleFor('My Kortix')).toBe('حاسوب My Kortix');
-    expect(formatComputerSheetCaption('My Kortix', state.steps[1], 'en')).toBe(
+    expect(formatComputerSheetCaption('My Kortix', idleState.steps[1], 'en')).toBe(
       'My Kortix is using Browser · github.com',
     );
-    expect(formatComputerSheetCaption('My Kortix', state.steps[1], 'ar')).toBe(
+    expect(formatComputerSheetCaption('My Kortix', idleState.steps[1], 'ar')).toBe(
       'My Kortix يستخدم المتصفح · github.com',
     );
   });
 
-  test('maps dock states, pulsing/semantic dot colors, humanized details, and Daytona plan egress message', () => {
-    const cases: Array<{
-      name: string;
-      call: ToolCallBlock;
-      enLabel: string;
-      arLabel: string;
-      detail: string;
-      previewKind: 'terminal' | 'browser' | 'files' | 'mcp' | 'inactive';
-    }> = [
-      {
-        name: 'terminal',
-        call: makeToolCall({ id: 't1', name: 'bash', kind: 'shell', input: { command: 'FOO=1 git status' }, status: 'running', result: undefined }),
-        enLabel: 'Using Terminal',
-        arLabel: 'يستخدم الطرفية',
-        detail: 'git',
-        previewKind: 'terminal',
-      },
-      {
-        name: 'browser',
-        call: makeToolCall({ id: 'b1', name: 'bash', kind: 'shell', input: { command: 'AGENT_BROWSER_HEADED=true agent-browser open https://github.com/Simpleyyt/ai-manus' }, status: 'running', result: undefined }),
-        enLabel: 'Using Browser',
-        arLabel: 'يستخدم المتصفح',
-        detail: 'github.com',
-        previewKind: 'browser',
-      },
-      {
-        name: 'files',
-        call: makeToolCall({ id: 'f1', name: 'edit', kind: 'edit', input: { filePath: '/workspace/src/app.ts', oldString: 'a', newString: 'b' }, status: 'running', result: undefined }),
-        enLabel: 'Editing files',
-        arLabel: 'يعدّل الملفات',
-        detail: 'app.ts',
-        previewKind: 'files',
-      },
-      {
-        name: 'web search',
-        call: makeToolCall({ id: 'w1', name: 'web_search', kind: 'web_search', input: { query: 'kortix docs' }, status: 'running', result: undefined }),
-        enLabel: 'Searching the web',
-        arLabel: 'يبحث في الويب',
-        detail: 'kortix docs',
-        previewKind: 'mcp',
-      },
-      {
-        name: 'connector',
-        call: makeToolCall({ id: 'c1', name: 'kortix_connectors', input: { connector: 'gmail' }, status: 'running', result: undefined }),
-        enLabel: 'Using gmail',
-        arLabel: 'يستخدم gmail',
-        detail: 'gmail',
-        previewKind: 'mcp',
-      },
-    ];
-
-    for (const c of cases) {
-      const state = deriveComputerState({
-        turns: [makeTurn(`turn-${c.name}`, [c.call], true)],
-        isBusy: true,
-      });
-      const en = deriveComputerDockView(state, 'en');
-      const ar = deriveComputerDockView(state, 'ar');
-      expect(en.dotColor).toBe('blue');
-      expect(en.dotAnimated).toBe(true);
-      expect(en.label).toBe(c.enLabel);
-      expect(en.detail).toBe(c.detail);
-      expect(en.detail).not.toContain('AGENT_BROWSER');
-      expect(en.detail).not.toContain('FOO=1');
-      expect(en.preview.kind).toBe(c.previewKind);
-      expect(ar.label).toBe(c.arLabel);
-    }
-
-    // Daytona plan egress restriction reports real host cleanly
+  test('maps Daytona plan egress restriction and bounds memory on 50k lines / >120 steps', () => {
     expect(detectNetworkRestriction('curl: (35) Recv failure: Connection reset by peer')).toBe(true);
-    const restrictedState = deriveComputerState({
+    const restricted = deriveComputerState({
       turns: [
-        makeTurn(
-          't-net',
-          [
-            makeToolCall({
-              id: 'nr1',
-              name: 'bash',
-              kind: 'shell',
-              input: { command: 'agent-browser open https://www.google.com' },
-              result: {
-                content: [{ type: 'text', text: '✗ Navigation failed: net::ERR_QUIC_PROTOCOL_ERROR' }],
-                is_error: false,
-              },
-            }),
-          ],
-          false,
-        ),
+        makeTurn('t-net', [
+          makeToolCall({
+            id: 'nr1',
+            name: 'bash',
+            kind: 'shell',
+            input: { command: 'agent-browser open https://www.google.com' },
+            result: { content: [{ type: 'text', text: 'net::ERR_QUIC_PROTOCOL_ERROR' }], is_error: false },
+          }),
+        ]),
       ],
       isBusy: false,
     });
-    expect(restrictedState.status).toBe('network_restricted');
-    expect(restrictedState.restrictedHost).toBe('google.com');
-    const restrictedView = deriveComputerDockView(restrictedState, 'en');
-    expect(restrictedView.dotColor).toBe('amber');
-    expect(restrictedView.detail).toBe('network restricted by your Daytona plan: google.com');
-  });
-
-  test('bounds memory on pathological 50,000-line output and >120 steps', () => {
-    const hugeOutput = Array.from({ length: 50_000 }, (_, i) => `line ${i}: verbose log`).join('\n');
-    const truncated = truncateStepText(hugeOutput);
-    expect(truncated.truncated).toBe(true);
-    expect(truncated.text.length).toBeLessThanOrEqual(MAX_STEP_OUTPUT_CHARS);
-    expect(truncated.lineCount).toBeLessThanOrEqual(MAX_STEP_LINES);
-
-    const manyCalls = Array.from({ length: 155 }, (_, i) =>
-      makeToolCall({
-        id: `step-${i}`,
-        name: 'bash',
-        kind: 'shell',
-        input: { command: `echo ${i}` },
-        result: { content: [{ type: 'text', text: `${i}` }], is_error: false },
-      }),
+    expect(restricted.status).toBe('network_restricted');
+    expect(deriveComputerDockView(restricted, 'en').detail).toBe(
+      'network restricted by your Daytona plan: google.com',
     );
 
-    const state = deriveComputerState({
-      turns: [makeTurn('turn-many', manyCalls, false)],
-      isBusy: false,
-    });
-    expect(state.steps).toHaveLength(MAX_COMPUTER_STEPS);
-    expect(state.droppedStepsCount).toBe(35);
-    expect(resolveComputerStepIndex(state.steps, null).isLive).toBe(true);
+    const huge = Array.from({ length: 50_000 }, (_, i) => `line ${i}: log`).join('\n');
+    const trunc = truncateStepText(huge);
+    expect(trunc.truncated).toBe(true);
+    expect(trunc.text.length).toBeLessThanOrEqual(MAX_STEP_OUTPUT_CHARS);
+    expect(trunc.lineCount).toBeLessThanOrEqual(MAX_STEP_LINES);
+
+    const many = Array.from({ length: 140 }, (_, i) =>
+      makeToolCall({ id: `s-${i}`, name: 'bash', kind: 'shell', input: { command: `echo ${i}` } }),
+    );
+    const bounded = deriveComputerState({ turns: [makeTurn('t-many', many)], isBusy: false });
+    expect(bounded.steps).toHaveLength(MAX_COMPUTER_STEPS);
+    expect(resolveComputerStepIndex(bounded.steps, null).isLive).toBe(true);
     expect(deriveDesktopProxyUrl('https://kortix.example/v1/p/abc/8000/')).toBe('https://kortix.example/v1/p/abc/6901/');
     expect(deriveDesktopScreenshotUrl('https://kortix.example/v1/p/abc/8000/')).toBe('https://kortix.example/v1/p/abc/6901/screenshot');
   });

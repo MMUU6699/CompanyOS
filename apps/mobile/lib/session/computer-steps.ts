@@ -1,11 +1,14 @@
 /**
  * Pure state derivation for the Mobile Session Computer (dock + sheet).
  *
- * Maps real `@kortix/sdk` `SessionLogTurn[]` tool calls + sandbox reachability
- * into bounded, UI-ready `ComputerStep` items, a deterministic `ComputerStatus`,
- * and a pure `ComputerDockView` (status dot + EN/AR label + humanized detail +
- * live mini-preview). Contains zero React or React Native imports so unit tests
- * execute in milliseconds without native mocks.
+ * Maps real `@kortix/sdk` `SessionLogTurn[]` computer activity (Terminal,
+ * Browser, Files, Desktop, Web Search, External Connectors/MCP) + sandbox
+ * reachability into bounded `ComputerStep` items, deterministic `ComputerStatus`,
+ * and a pure `ComputerDockView`.
+ *
+ * Orchestration & meta tools (sub-agent delegation, workflows, todos, questions,
+ * memory, schedules, goals, workspace admin) are strictly excluded so they never
+ * pollute the computer thumbnail or produce empty step cards.
  */
 
 import {
@@ -159,6 +162,7 @@ export type ComputerDockPreview =
 export interface ComputerDockView {
   dotColor: ComputerDockDotColor;
   dotAnimated: boolean;
+  compact: boolean;
   label: string;
   detail: string | null;
   preview: ComputerDockPreview;
@@ -201,12 +205,20 @@ export interface ComputerCopy {
   modeLive: string;
   modeSteps: string;
   takeControl: string;
+  controllingBanner: string;
   returnControl: string;
+  viewOnlyBadge: string;
+  liveStreamBadge: string;
+  snapshotFallbackBadge: string;
   openFullScreen: string;
-  desktopShieldHint: string;
+  desktopConnecting: string;
+  desktopNoDesktopTitle: string;
+  desktopNoDesktopHint: string;
   desktopUnreachableTitle: string;
   desktopUnreachableHint: string;
+  desktopIdleHint: string;
   reconnect: string;
+  retryStream: string;
   detailsShow: string;
   detailsHide: string;
   live: string;
@@ -227,8 +239,8 @@ const EN_COPY: ComputerCopy = {
   computerTitle: "Kortix's computer",
   computerTitleFor: (name) => `${name && name.trim() ? name.trim() : 'Kortix'}'s computer`,
   working: 'Working',
-  idle: 'Idle',
-  readySubtitle: 'Computer ready',
+  idle: 'Computer ready',
+  readySubtitle: 'Ready',
   inactive: 'Inactive',
   waking: 'Waking computer',
   stopped: 'Computer sleeping',
@@ -248,20 +260,28 @@ const EN_COPY: ComputerCopy = {
   searchingWeb: 'Searching the web',
   usingConnector: (name) => `Using ${name}`,
   waitingForInstructions: 'Waiting for instructions',
-  emptyTitle: 'No computer activity yet',
-  emptyHint: 'Live browser sessions, terminal commands, file edits, and tool calls appear here.',
+  emptyTitle: 'Computer is ready',
+  emptyHint: 'Terminal commands, browser sessions, and file edits appear here as they run.',
   offlineHint: 'Reconnect to the network to view live updates.',
-  stoppedHint: 'Send a message or wake the session to start its cloud computer.',
-  wakingHint: 'Starting the sandbox runtime. Queued prompts run automatically once ready.',
+  stoppedHint: 'Send a message to wake this session’s cloud computer.',
+  wakingHint: 'Starting the sandbox runtime. Queued messages run automatically once ready.',
   modeLive: 'Live view',
   modeSteps: 'Steps',
   takeControl: 'Take control',
+  controllingBanner: 'You are controlling',
   returnControl: 'Return control',
-  openFullScreen: 'Open full screen',
-  desktopShieldHint: 'Viewing live · tap Take control to interact',
-  desktopUnreachableTitle: 'Live desktop is not answering yet',
-  desktopUnreachableHint: 'The session desktop may still be starting on port 6901.',
-  reconnect: 'Reconnect',
+  viewOnlyBadge: 'View only',
+  liveStreamBadge: 'Live',
+  snapshotFallbackBadge: 'Live snapshot · View only',
+  openFullScreen: 'Full screen',
+  desktopConnecting: 'Connecting to live desktop…',
+  desktopNoDesktopTitle: 'No live desktop in this image',
+  desktopNoDesktopHint: 'This sandbox image does not run a graphical desktop. Use Steps to follow commands and files.',
+  desktopUnreachableTitle: 'Desktop is not answering',
+  desktopUnreachableHint: 'The session desktop may still be booting or disconnected.',
+  desktopIdleHint: 'Desktop is idle. Open a website or app to watch it here live.',
+  reconnect: 'Retry',
+  retryStream: 'Retry stream',
   detailsShow: 'Details',
   detailsHide: 'Hide details',
   live: 'Live',
@@ -282,8 +302,8 @@ const AR_COPY: ComputerCopy = {
   computerTitle: 'حاسوب Kortix',
   computerTitleFor: (name) => `حاسوب ${name && name.trim() ? name.trim() : 'Kortix'}`,
   working: 'يعمل الآن',
-  idle: 'جاهز',
-  readySubtitle: 'الحاسوب جاهز',
+  idle: 'الحاسوب جاهز',
+  readySubtitle: 'جاهز',
   inactive: 'غير نشط',
   waking: 'جارٍ تشغيل الحاسوب',
   stopped: 'الحاسوب متوقف مؤقتاً',
@@ -303,20 +323,28 @@ const AR_COPY: ComputerCopy = {
   searchingWeb: 'يبحث في الويب',
   usingConnector: (name) => `يستخدم ${name}`,
   waitingForInstructions: 'بانتظار التعليمات',
-  emptyTitle: 'لا يوجد نشاط للحاسوب بعد',
-  emptyHint: 'ستظهر جلسة المتصفح المباشرة وأوامر الطرفية وتعديلات الملفات هنا.',
+  emptyTitle: 'الحاسوب جاهز',
+  emptyHint: 'ستظهر أوامر الطرفية وجلسات المتصفح وتعديلات الملفات هنا أثناء التنفيذ.',
   offlineHint: 'أعد الاتصال بالشبكة لمتابعة التحديثات المباشرة.',
-  stoppedHint: 'أرسل رسالة أو أعد تشغيل الجلسة لتشغيل الحاسوب السحابي.',
-  wakingHint: 'جارٍ تجهيز بيئة التشغيل. ستعمل الرسائل بالانتظار تلقائياً فور الجاهزية.',
+  stoppedHint: 'أرسل رسالة لتشغيل الحاسوب السحابي لهذه الجلسة.',
+  wakingHint: 'جارٍ تجهيز بيئة التشغيل. ستعمل الرسائل تلقائياً فور الجاهزية.',
   modeLive: 'عرض مباشر',
   modeSteps: 'الخطوات',
   takeControl: 'التحكم المباشر',
+  controllingBanner: 'أنت تتحكم الآن',
   returnControl: 'إنهاء التحكم',
+  viewOnlyBadge: 'للمشاهدة فقط',
+  liveStreamBadge: 'مباشر',
+  snapshotFallbackBadge: 'لقطة مباشرة · للمشاهدة فقط',
   openFullScreen: 'ملء الشاشة',
-  desktopShieldHint: 'مشاهدة مباشرة · اضغط التحكم المباشر للتفاعل',
-  desktopUnreachableTitle: 'سطح المكتب المباشر غير متاح حالياً',
-  desktopUnreachableHint: 'قد يكون سطح المكتب قيد التشغيل على المنفذ 6901.',
-  reconnect: 'إعادة الاتصال',
+  desktopConnecting: 'جارٍ الاتصال بسطح المكتب المباشر…',
+  desktopNoDesktopTitle: 'لا يوجد سطح مكتب في هذه الصورة',
+  desktopNoDesktopHint: 'لا تشغّل صورة الحاسوب هذه سطح مكتب رسومياً. استخدم الخطوات لمتابعة الأوامر والملفات.',
+  desktopUnreachableTitle: 'سطح المكتب لا يستجيب',
+  desktopUnreachableHint: 'قد يكون سطح المكتب قيد التشغيل أو انقطع الاتصال.',
+  desktopIdleHint: 'سطح المكتب في وضع الاستعداد. افتح موقعاً أو تطبيقاً لمشاهدته مباشرة.',
+  reconnect: 'إعادة المحاولة',
+  retryStream: 'إعادة البث',
   detailsShow: 'التفاصيل',
   detailsHide: 'إخفاء التفاصيل',
   live: 'مباشر',
@@ -396,15 +424,9 @@ function formatBoundedArgs(input: Record<string, unknown>): string {
 
 // ─── Shell & URL parsing helpers (pure, tested) ──────────────────────────────
 
-/**
- * Strips leading shell env-var assignments (`FOO=bar`, `DISPLAY=:1`,
- * `AGENT_BROWSER_HEADED=false`) and common wrappers (`env`, `nohup`, `timeout 30`)
- * from a shell segment so we identify the real executable reliably.
- */
 export function stripShellEnvPrefix(command: string): string {
   let rest = command.trim();
   for (let i = 0; i < 12; i++) {
-    // Strip leading VAR=value (quoted or unquoted)
     const envMatch = rest.match(/^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]+)\s+/);
     if (envMatch) {
       rest = rest.slice(envMatch[0].length).trimStart();
@@ -420,7 +442,6 @@ export function stripShellEnvPrefix(command: string): string {
   return rest;
 }
 
-/** Extracts the humanized first command word (never env vars or flags). */
 export function extractFirstCommandWord(command: string): string {
   if (!command) return '';
   const segments = command.split(/(?:&&|\|\||;|\n)/);
@@ -439,7 +460,6 @@ const COMPUTER_DESKTOP_CMD_RE = /(?:^|[\s;&|])(?:kortix-desktop(?:\s+(?:start|st
 const URL_IN_TEXT_RE = /https?:\/\/[^\s'"<>`]+/i;
 const BARE_DOMAIN_RE = /\b(?:open|goto|navigate)\s+([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9-]+)+(?:\/[^\s'"<>`]*)?)/i;
 
-/** Returns true if any segment of a shell command invokes agent-browser, xdg-open, or playwright. */
 export function isBrowserShellCommand(command: string): boolean {
   if (!command) return false;
   const segments = command.split(/(?:&&|\|\||;|\||\n)/);
@@ -481,12 +501,6 @@ export function extractDomainFromUrl(url: string | undefined): string | undefine
   }
 }
 
-/**
- * Returns true ONLY when `url` points to a real local preview server
- * (`localhost`, `127.0.0.1`, `::1`, or a Kortix sandbox preview port URL other
- * than the daemon `:8000` or desktop `:6901`). External sites like github.com
- * return false so misleading "Open preview" buttons never appear on them.
- */
 export function isLocalhostPreviewUrl(url?: string | null): boolean {
   if (!url) return false;
   try {
@@ -510,7 +524,7 @@ function extractTerminalPreviewLines(command: string | undefined, outputText: st
   const lines: string[] = [];
   if (command) {
     const clean = stripShellEnvPrefix(command);
-    const cmdLine = firstMeaningfulLine(clean || command, 36);
+    const cmdLine = firstMeaningfulLine(clean || command, 32);
     if (cmdLine) lines.push(`$ ${cmdLine}`);
   }
   if (outputText) {
@@ -520,10 +534,10 @@ function extractTerminalPreviewLines(command: string | undefined, outputText: st
       .filter(Boolean);
     const tail = nonEmpty.slice(-2);
     for (const line of tail) {
-      lines.push(line.length > 38 ? `${line.slice(0, 37)}…` : line);
+      lines.push(line.length > 34 ? `${line.slice(0, 33)}…` : line);
     }
   }
-  return lines.slice(-3);
+  return lines.slice(-2);
 }
 
 // ─── Network restriction & browser extraction helpers ────────────────────────
@@ -609,15 +623,55 @@ function extractBrowserScreenshot(
   return undefined;
 }
 
-// ─── Tool family classification ──────────────────────────────────────────────
+// ─── Tool family classification & orchestration exclusion ────────────────────
 
-const HIDDEN_COMPUTER_TOOLS = new Set([
+/**
+ * Orchestration, delegation, memory, planning, and control-plane tools that
+ * are NOT session computer activity. Excluding them prevents "agent" labels
+ * in the dock and blank orchestration cards in the sheet.
+ */
+const EXCLUDED_ORCHESTRATION_TOOLS = new Set([
+  // Sub-agent / team / workflow orchestration
+  'agent',
+  'subagent',
+  'task',
+  'task_create',
+  'task_update',
+  'task_list',
+  'task_get',
+  'task_stop',
+  'send_message',
+  'list_agents',
+  'workflow',
+  'workflow_run',
+  'workflow_stop',
+  // Todo / plan / question
   'todowrite',
   'todo_write',
   'todoread',
   'todo_read',
   'question',
-  'task',
+  'ask_user',
+  // Memory & workspace control-plane admin (not machine execution)
+  'memory',
+  'kortix_memory',
+  'kortix_schedules',
+  'kortix_goals',
+  'kortix_agents',
+  'kortix_sessions',
+  'kortix_change_requests',
+  'kortix_access',
+  'kortix_secrets',
+  'kortix_apps',
+  'kortix_artifacts',
+  'kortix_drives',
+  'kortix_marketplace',
+  'kortix_skills',
+  'kortix_evals',
+  'kortix_onboarding',
+  'skill',
+  'load_skill',
+  'use_skill',
 ]);
 
 const TERMINAL_TOOLS = new Set([
@@ -663,6 +717,14 @@ const WEB_SEARCH_TOOLS = new Set([
 
 function normalizeToolName(name: string): string {
   return name.trim().toLowerCase().replace(/^oc[-_]/, '');
+}
+
+/** True when a tool call is orchestration/meta rather than computer execution. */
+export function isOrchestrationTool(toolName: string, kind?: string): boolean {
+  const norm = normalizeToolName(toolName);
+  if (EXCLUDED_ORCHESTRATION_TOOLS.has(norm)) return true;
+  if (kind === 'subagent' || kind === 'task' || kind === 'todo' || kind === 'question') return true;
+  return false;
 }
 
 function extractShowUrl(input: Record<string, unknown>): string | undefined {
@@ -744,7 +806,7 @@ function parseMcpToolIdentity(
       undefined;
     return {
       connectorName: slug || 'Connectors',
-      label: rawName.replace(/^oc[-_]/, '').replace(/_/g, ' '),
+      label: slug || 'Connector',
       isWebSearch: false,
     };
   }
@@ -799,11 +861,11 @@ export function extractComputerStep(
   turnId: string,
   turnLive: boolean,
 ): ComputerStep | null {
-  const normName = normalizeToolName(rawCall.name);
-  if (HIDDEN_COMPUTER_TOOLS.has(normName)) return null;
+  if (isOrchestrationTool(rawCall.name, rawCall.kind)) return null;
   if (!shouldShowToolPart(rawCall)) return null;
 
   const call = sessionLogOpenCall(rawCall);
+  const normName = normalizeToolName(call.name);
   const input = partInput(call);
   const meta = partMetadata(call);
   const surface = classifyComputerTool(call.name, input, call.kind);
@@ -832,7 +894,7 @@ export function extractComputerStep(
         toolName: call.name,
         status,
         title: view.title || 'Terminal',
-        subtitle: view.command || 'pty_spawn',
+        subtitle: view.command || 'Terminal session',
         humanDetail: firstWord || 'shell',
         startedAt: call.started_at,
         endedAt: call.ended_at,
@@ -966,7 +1028,6 @@ export function extractComputerStep(
       surface,
       toolName: call.name,
       status,
-      // Never leak "bash" as the header title for a Browser step.
       title: 'Browser',
       subtitle: hostPath || pageTitle || humanizeBrowserAction(action),
       humanDetail,
@@ -1018,15 +1079,11 @@ export function extractComputerStep(
     ) {
       diffStats = getDiffStats(input.oldString, input.newString);
       diffLines = generateLineDiff(input.oldString, input.newString).slice(0, MAX_STEP_DIFF_LINES);
-      if (!bodySource) {
-        bodySource = input.newString;
-      }
+      if (!bodySource) bodySource = input.newString;
     } else if (normName === 'write' && typeof input.content === 'string') {
       const lines = input.content.split('\n');
       diffStats = { additions: lines.length, deletions: 0 };
-      if (!bodySource) {
-        bodySource = input.content;
-      }
+      if (!bodySource) bodySource = input.content;
     } else if (normName === 'apply_patch' && typeof input.patch === 'string' && !bodySource) {
       bodySource = input.patch;
     }
@@ -1060,12 +1117,27 @@ export function extractComputerStep(
     };
   }
 
-  // MCP, web_search, connectors, and generic tools
+  // Web search, external connectors, and MCP tools only.
   const { serverName, connectorName, label, isWebSearch } = parseMcpToolIdentity(call.name, input);
   const queryHint =
     (typeof input.query === 'string' && input.query) ||
     (typeof input.q === 'string' && input.q) ||
     '';
+  const argsPreview = formatBoundedArgs(input) || undefined;
+  const output = truncateStepText(rawOut);
+
+  // Never admit an empty completed unknown tool card (prevents blank step cards in sheet).
+  if (
+    !isWebSearch &&
+    !serverName &&
+    !connectorName &&
+    status !== 'running' &&
+    !argsPreview &&
+    !output.text &&
+    !errorText
+  ) {
+    return null;
+  }
 
   return {
     id: call.id,
@@ -1074,18 +1146,24 @@ export function extractComputerStep(
     surface: 'mcp',
     toolName: call.name,
     status,
-    title: serverName ? `Tool · ${serverName}` : call.title || label,
+    title: isWebSearch
+      ? 'Web search'
+      : serverName
+        ? `Tool · ${serverName}`
+        : connectorName
+          ? connectorName
+          : call.title || label,
     subtitle: queryHint ? firstMeaningfulLine(queryHint, 96) : label,
     humanDetail: queryHint
-      ? firstMeaningfulLine(queryHint, 48)
+      ? firstMeaningfulLine(queryHint, 42)
       : connectorName || serverName || label,
     startedAt: call.started_at,
     endedAt: call.ended_at,
     serverName,
     connectorName,
     isWebSearch,
-    argsPreview: formatBoundedArgs(input) || undefined,
-    output: truncateStepText(rawOut),
+    argsPreview,
+    output,
     errorText,
   };
 }
@@ -1174,6 +1252,29 @@ export function classifyComputerError(
 }
 
 // ─── Main Pure Reducer ───────────────────────────────────────────────────────
+
+/**
+ * Single source of truth for whether the dock + its shared composer shell
+ * should mount (so `ComputerDockShell`, `ComputerDock`, and `SandboxHealthPill`
+ * never disagree or leave an empty shell border around `SessionChatInput`).
+ */
+export function shouldShowComputerDock(input: {
+  turns: ReadonlyArray<SessionLogTurn>;
+  isBusy: boolean;
+  sandboxUrl?: string;
+}): boolean {
+  if (input.sandboxUrl || input.isBusy) return true;
+  for (let ti = 0; ti < input.turns.length; ti++) {
+    const turn = input.turns[ti];
+    const turnLive = Boolean(turn.live);
+    for (let bi = 0; bi < turn.blocks.length; bi++) {
+      const block = turn.blocks[bi];
+      if (block.type !== 'tool_call') continue;
+      if (extractComputerStep(block, turn.id, turnLive)) return true;
+    }
+  }
+  return false;
+}
 
 export function deriveComputerState(input: DeriveComputerStateInput): ComputerState {
   const allSteps: ComputerStep[] = [];
@@ -1308,7 +1409,7 @@ export function mapActiveStepLabel(
       name: connector,
     });
   }
-  return translate(locale, t, 'computer.usingComputer', copy.usingComputer);
+  return translate(locale, t, 'computer.working', copy.working);
 }
 
 export function formatComputerSheetCaption(
@@ -1405,6 +1506,7 @@ export function deriveComputerDockView(
       return {
         dotColor: 'blue',
         dotAnimated: true,
+        compact: false,
         label: mapActiveStepLabel(state.activeStep, locale, t),
         detail: state.activeStep?.humanDetail ?? null,
         preview,
@@ -1413,6 +1515,7 @@ export function deriveComputerDockView(
       return {
         dotColor: 'amber',
         dotAnimated: false,
+        compact: false,
         label: translate(locale, t, 'computer.networkRestricted', copy.networkRestricted),
         detail: copy.networkRestrictedHost(state.restrictedHost),
         preview,
@@ -1421,14 +1524,16 @@ export function deriveComputerDockView(
       return {
         dotColor: 'amber',
         dotAnimated: false,
+        compact: false,
         label: translate(locale, t, 'computer.waking', copy.waking),
-        detail: copy.readySubtitle,
+        detail: null,
         preview,
       };
     case 'error':
       return {
         dotColor: 'red',
         dotAnimated: false,
+        compact: false,
         label: state.error?.title || translate(locale, t, 'computer.error', copy.error),
         detail: state.error?.message ?? null,
         preview,
@@ -1437,24 +1542,27 @@ export function deriveComputerDockView(
       return {
         dotColor: 'grey',
         dotAnimated: false,
+        compact: true,
         label: translate(locale, t, 'computer.offline', copy.offline),
-        detail: copy.offlineHint,
+        detail: null,
         preview,
       };
     case 'stopped':
       return {
         dotColor: 'grey',
         dotAnimated: false,
+        compact: true,
         label: translate(locale, t, 'computer.inactive', copy.inactive),
-        detail: copy.stopped,
+        detail: null,
         preview,
       };
     case 'empty':
       return {
         dotColor: 'grey',
         dotAnimated: false,
+        compact: true,
         label: translate(locale, t, 'computer.idle', copy.idle),
-        detail: copy.readySubtitle,
+        detail: null,
         preview,
       };
     case 'idle':
@@ -1462,8 +1570,9 @@ export function deriveComputerDockView(
       return {
         dotColor: 'green',
         dotAnimated: false,
+        compact: true,
         label: translate(locale, t, 'computer.idle', copy.idle),
-        detail: state.activeStep?.humanDetail ?? copy.readySubtitle,
+        detail: state.activeStep?.humanDetail ?? null,
         preview,
       };
   }

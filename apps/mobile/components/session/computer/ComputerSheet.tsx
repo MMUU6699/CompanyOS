@@ -4,14 +4,21 @@
  * - Host-gated mounting (`if (!isOpen) return null`) guarantees `BottomSheetModal`
  *   calls `present()` once on mount and never `dismiss()` before `present()`.
  * - Title: `<agent>'s computer`.
- * - Mode switcher: `Live view` (proxied voxl `:6901` desktop inside
- *   `react-native-webview` with `authenticatedRequest`, loading/502/503/reconnect,
- *   unmounted on close or background, transparent shield + Take control / Open
- *   full screen) and `Steps` (Terminal monospace scroll-pause, Browser history
- *   frame + collapsed Details, Files line diff, Tool/MCP + collapsed Details).
- * - Raw accessibility trees / verbose outputs never flood the viewport; they
- *   stay inside a collapsed `Details` disclosure.
- * - "Open preview" renders ONLY when `isLocalhostPreviewUrl(step.url)` is true.
+ * - Live view (`LiveDesktopViewport`):
+ *   1. Probes `/v1/p/:externalId/6901/` before mounting WebView to distinguish
+ *      connecting / live / unreachable / no-desktop clearly.
+ *   2. Injects a pre-load WebSocket bridge that blocks outbound `sz,w,h`
+ *      resize commands so the phone can NEVER hijack the desktop's size.
+ *   3. Monitors WebSocket + WebCodecs (`VideoDecoder`) + first frame paint with
+ *      a 4.5 s watchdog; if Android WebView lacks WebCodecs H.264 or fails to
+ *      paint, automatically falls back to an authenticated 0.8 fps live
+ *      `/6901/screenshot` stream (honestly labelled "Live snapshot · View only")
+ *      so the user NEVER sees a silent black screen.
+ *   4. Follows the web control model: view-only shield by default, explicit
+ *      "Take control" -> "You are controlling" -> "Return control" when live
+ *      stream is active; unmounts cleanly on close or app background.
+ * - Steps view: calm per-surface renderers (Browser / Terminal / Files / Tool),
+ *   zero blank cards, collapsed `Details` for verbose outputs, timeline scrubber.
  */
 
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -26,7 +33,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import { WebView } from 'react-native-webview';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import type { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { useColorScheme } from 'nativewind';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -73,7 +80,6 @@ import {
   isLocalhostPreviewUrl,
   resolveComputerStepIndex,
   type ComputerCopy,
-  type ComputerStep,
   type ComputerSurface,
 } from '@/lib/session/computer-steps';
 import { allowBrowserNavigation, isTrustedProxyUrl } from '@/lib/utils/html-embed';
@@ -84,8 +90,18 @@ import { useToolPreviewStore } from '@/stores/tool-preview-store';
 
 const DAYTONA_BILLING_URL = 'https://app.daytona.io/dashboard/billing';
 const SNAP_POINTS = ['92%'];
+const STREAM_PAINT_TIMEOUT_MS = 4_500;
+const SNAPSHOT_FALLBACK_POLL_MS = 1_250; // ~0.8 fps calm fallback when WebCodecs fails
 
 type SheetMode = 'live' | 'steps';
+
+type DesktopPhase =
+  | 'connecting'
+  | 'stream_connecting'
+  | 'stream_live'
+  | 'snapshot_live'
+  | 'no_desktop'
+  | 'unreachable';
 
 const SURFACE_ICONS: Record<ComputerSurface, AppIcon> = {
   terminal: TerminalWindowIcon,
@@ -93,6 +109,143 @@ const SURFACE_ICONS: Record<ComputerSurface, AppIcon> = {
   files: FileCodeIcon,
   mcp: CpuIcon,
 };
+
+/**
+ * Injected BEFORE voxl's `client.js` loads:
+ * 1. Drops outbound `sz,...` resize commands on WebSocket.send so the mobile
+ *    viewer NEVER hijacks or shrinks the desktop's resolution.
+ * 2. Reports WebCodecs availability, WebSocket open/close/error, and first
+ *    painted frame back to React Native so a silent black screen can never
+ *    linger.
+ */
+const VOXL_MOBILE_BRIDGE_JS = `
+(function() {
+  if (window.__kortixVoxlBridge) return;
+  window.__kortixVoxlBridge = true;
+  function post(payload) {
+    try {
+      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+      }
+    } catch (e) {}
+  }
+
+  var reportedLive = false;
+  var reportedFallback = false;
+  var decodedFrames = 0;
+  var drawnFrames = 0;
+
+  function reportLive() {
+    if (reportedLive || reportedFallback) return;
+    reportedLive = true;
+    post({ type: 'voxl_live' });
+  }
+  function reportFallback(reason) {
+    if (reportedFallback) return;
+    reportedFallback = true;
+    post({ type: 'voxl_fallback', reason: reason });
+  }
+
+  if (typeof window.VideoDecoder !== 'function') {
+    reportFallback('no_webcodecs');
+  } else {
+    var OrigVideoDecoder = window.VideoDecoder;
+    var PatchedVideoDecoder = function(init) {
+      var wrappedInit = Object.assign({}, init || {});
+      var origOutput = wrappedInit.output;
+      var origError = wrappedInit.error;
+      wrappedInit.output = function(frame) {
+        decodedFrames += 1;
+        reportLive();
+        if (typeof origOutput === 'function') return origOutput.apply(this, arguments);
+      };
+      wrappedInit.error = function(err) {
+        reportFallback('decoder_cb_error');
+        if (typeof origError === 'function') return origError.apply(this, arguments);
+      };
+      return new OrigVideoDecoder(wrappedInit);
+    };
+    PatchedVideoDecoder.prototype = OrigVideoDecoder.prototype;
+    if (typeof OrigVideoDecoder.isConfigSupported === 'function') {
+      PatchedVideoDecoder.isConfigSupported = OrigVideoDecoder.isConfigSupported.bind(OrigVideoDecoder);
+    }
+    window.VideoDecoder = PatchedVideoDecoder;
+  }
+
+  if (window.CanvasRenderingContext2D && window.CanvasRenderingContext2D.prototype) {
+    var origDrawImage = window.CanvasRenderingContext2D.prototype.drawImage;
+    window.CanvasRenderingContext2D.prototype.drawImage = function() {
+      var res = origDrawImage.apply(this, arguments);
+      if (this && this.canvas && this.canvas.width > 0 && this.canvas.height > 0) {
+        drawnFrames += 1;
+        reportLive();
+      }
+      return res;
+    };
+  }
+
+  var OrigWS = window.WebSocket;
+  if (OrigWS) {
+    var origSend = OrigWS.prototype.send;
+    OrigWS.prototype.send = function(data) {
+      if (typeof data === 'string' && data.indexOf('sz,') === 0) {
+        return;
+      }
+      return origSend.call(this, data);
+    };
+
+    var PatchedWS = function(url, protocols) {
+      var ws = protocols !== undefined ? new OrigWS(url, protocols) : new OrigWS(url);
+      ws.addEventListener('open', function() {
+        post({ type: 'voxl_ws_open' });
+      });
+      ws.addEventListener('error', function() {
+        reportFallback('ws_error');
+      });
+      ws.addEventListener('close', function(ev) {
+        reportFallback('ws_close_' + (ev && ev.code ? ev.code : 0));
+      });
+      return ws;
+    };
+    PatchedWS.prototype = OrigWS.prototype;
+    PatchedWS.CONNECTING = OrigWS.CONNECTING;
+    PatchedWS.OPEN = OrigWS.OPEN;
+    PatchedWS.CLOSING = OrigWS.CLOSING;
+    PatchedWS.CLOSED = OrigWS.CLOSED;
+    window.WebSocket = PatchedWS;
+  }
+
+  window.addEventListener('error', function(ev) {
+    var msg = String(ev && ev.message || '');
+    if (/VideoDecoder|WebCodecs|decode|codec/i.test(msg)) {
+      reportFallback('decoder_error');
+    }
+  });
+  window.addEventListener('unhandledrejection', function(ev) {
+    var msg = String(ev && ev.reason || '');
+    if (/VideoDecoder|WebCodecs|decode|codec|NotSupportedError/i.test(msg)) {
+      reportFallback('decoder_rejection');
+    }
+  });
+})();
+true;
+`;
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += chars[b0 >> 2];
+    out += chars[((b0 & 3) << 4) | (b1 >> 4)];
+    out += i + 1 < bytes.length ? chars[((b1 & 15) << 2) | (b2 >> 6)] : '=';
+    out += i + 2 < bytes.length ? chars[b2 & 63] : '=';
+  }
+  return out;
+}
 
 export interface ComputerSheetProps {
   sessionId: string;
@@ -276,7 +429,7 @@ function ComputerSheetModal({
       >
         <SheetTitleRow title={title} onClose={handleRequestClose} />
 
-        {/* Mode switcher (Live desktop view vs Steps inspector) */}
+        {/* Mode switcher (Live view vs Steps) */}
         {canShowLiveDesktop && state.status !== 'offline' && state.status !== 'error' ? (
           <View className="px-4 pb-2.5">
             <View
@@ -328,7 +481,7 @@ function ComputerSheetModal({
           </View>
         ) : null}
 
-        {/* Main Viewport (fills the sheet) */}
+        {/* Main Viewport */}
         <View style={{ flex: 1 }}>
           {state.status === 'offline' ? (
             <StatusNotice
@@ -378,11 +531,13 @@ function ComputerSheetModal({
           ) : effectiveMode === 'live' && state.desktopProxyUrl ? (
             <LiveDesktopViewport
               desktopProxyUrl={state.desktopProxyUrl}
+              screenshotProxyUrl={state.desktopScreenshotUrl}
               title={title}
               pageBackground={pageBackground}
               copy={copy}
               networkRestricted={state.networkRestricted}
               restrictedHost={state.restrictedHost}
+              isIdleDesktop={!isBusy && state.steps.length === 0}
             />
           ) : (
             <StepsInspectorPane
@@ -487,36 +642,38 @@ function ComputerSheetModal({
   );
 }
 
-// ─── Live Proxied Desktop WebView (voxl :6901) ───────────────────────────────
+// ─── Live Proxied Desktop Viewer (Zero Silent Black Screen) ──────────────────
 
 function LiveDesktopViewport({
   desktopProxyUrl,
+  screenshotProxyUrl,
   title,
   pageBackground,
   copy,
   networkRestricted,
   restrictedHost,
+  isIdleDesktop,
 }: {
   desktopProxyUrl: string;
+  screenshotProxyUrl: string | null;
   title: string;
   pageBackground: string;
   copy: ComputerCopy;
   networkRestricted: boolean;
   restrictedHost: string | null;
+  isIdleDesktop: boolean;
 }) {
   const openPreview = useToolPreviewStore((s) => s.openPreview);
   const trusted = isTrustedProxyUrl(desktopProxyUrl, API_URL);
   const [foreground, setForeground] = useState<boolean>(
     () => AppState.currentState === 'active',
   );
-  const [credential, setCredential] = useState<
-    { status: 'loading' } | { status: 'error' } | { status: 'ready'; headers: Record<string, string> }
-  >({ status: 'loading' });
+  const [phase, setPhase] = useState<DesktopPhase>('connecting');
+  const [headers, setHeaders] = useState<Record<string, string> | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [unreachable, setUnreachable] = useState(false);
   const [control, setControl] = useState(false);
+  const [snapshotUri, setSnapshotUri] = useState<string | null>(null);
 
-  // Unmount WebView when app backgrounds so voxl does not stall on an un-acked viewer.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next: AppStateStatus) => {
       setForeground(next === 'active');
@@ -524,29 +681,138 @@ function LiveDesktopViewport({
     return () => sub.remove();
   }, []);
 
+  // Pre-flight reachability + credential check before mounting WebView.
   useEffect(() => {
     if (!trusted || !foreground) return;
     let alive = true;
-    setCredential({ status: 'loading' });
-    setUnreachable(false);
-    void authenticatedRequest(desktopProxyUrl).then(
-      ({ headers }) => {
-        if (alive) setCredential({ status: 'ready', headers });
-      },
-      () => {
-        if (alive) setCredential({ status: 'error' });
-      },
-    );
+    const controller = new AbortController();
+    setPhase('connecting');
+    setControl(false);
+
+    const probe = async () => {
+      try {
+        const req = await authenticatedRequest(desktopProxyUrl);
+        if (!alive) return;
+        setHeaders(req.headers);
+
+        const res = await fetch(desktopProxyUrl, {
+          method: 'GET',
+          headers: req.headers,
+          signal: controller.signal,
+        });
+        if (!alive) return;
+        if (res.status === 404) {
+          setPhase('no_desktop');
+          return;
+        }
+        if (!res.ok) {
+          setPhase('unreachable');
+          return;
+        }
+        setPhase('stream_connecting');
+      } catch {
+        if (alive) setPhase('unreachable');
+      }
+    };
+
+    void probe();
     return () => {
       alive = false;
+      controller.abort();
     };
   }, [desktopProxyUrl, trusted, foreground, attempt]);
 
-  const handleReconnect = useCallback(() => {
+  // Paint watchdog: if WebView H.264 stream hasn't painted within 4.5s, fall back
+  // to authenticated 0.8 fps live snapshots so the user NEVER sees a silent black screen.
+  useEffect(() => {
+    if (phase !== 'stream_connecting') return;
+    const timer = setTimeout(() => {
+      if (screenshotProxyUrl) {
+        setPhase('snapshot_live');
+      } else {
+        setPhase('unreachable');
+      }
+    }, STREAM_PAINT_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [phase, screenshotProxyUrl]);
+
+  // Authenticated 0.8 fps snapshot stream when WebView WebCodecs/WS fallback is active.
+  useEffect(() => {
+    if (phase !== 'snapshot_live' || !foreground || !screenshotProxyUrl) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | null = null;
+    let failures = 0;
+
+    const pullFrame = async () => {
+      controller = new AbortController();
+      try {
+        const req = await authenticatedRequest(screenshotProxyUrl);
+        if (!alive) return;
+        const res = await fetch(screenshotProxyUrl, {
+          headers: req.headers,
+          signal: controller.signal,
+        });
+        if (!alive) return;
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          if (alive && buf.byteLength > 128) {
+            failures = 0;
+            setSnapshotUri(`data:image/png;base64,${arrayBufferToBase64(buf)}`);
+          }
+        } else {
+          failures += 1;
+          if (failures >= 3 && alive) {
+            setPhase('unreachable');
+            return;
+          }
+        }
+      } catch {
+        failures += 1;
+        if (failures >= 3 && alive) {
+          setPhase('unreachable');
+          return;
+        }
+      }
+      if (alive) {
+        timer = setTimeout(() => void pullFrame(), SNAPSHOT_FALLBACK_POLL_MS);
+      }
+    };
+
+    void pullFrame();
+    return () => {
+      alive = false;
+      controller?.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [phase, foreground, screenshotProxyUrl]);
+
+  const handleWebViewMessage = useCallback(
+    (ev: WebViewMessageEvent) => {
+      try {
+        const msg = JSON.parse(ev.nativeEvent.data) as { type?: string };
+        if (msg.type === 'voxl_live') {
+          setPhase('stream_live');
+        } else if (msg.type === 'voxl_fallback') {
+          setControl(false);
+          setPhase(screenshotProxyUrl ? 'snapshot_live' : 'unreachable');
+        }
+      } catch {}
+    },
+    [screenshotProxyUrl],
+  );
+
+  const handleRetry = useCallback(() => {
     haptics.tap();
-    setUnreachable(false);
+    setSnapshotUri(null);
     setAttempt((n) => n + 1);
   }, []);
+
+  const showWebView =
+    foreground &&
+    trusted &&
+    headers !== null &&
+    (phase === 'stream_connecting' || phase === 'stream_live');
 
   return (
     <View testID="computer-live-desktop" style={{ flex: 1 }} className="gap-2 px-4">
@@ -565,16 +831,22 @@ function LiveDesktopViewport({
           control ? 'border-foreground' : 'border-border'
         }`}
       >
-        {!trusted || !foreground ? (
-          <View className="flex-1 items-center justify-center">
+        {!trusted || !foreground || phase === 'connecting' ? (
+          <View testID="desktop-state-connecting" className="flex-1 items-center justify-center gap-2.5 px-6">
             <KortixLoader size="small" />
+            <Text variant="muted" className="text-center text-[12.5px]">
+              {copy.desktopConnecting}
+            </Text>
           </View>
-        ) : credential.status === 'loading' ? (
-          <View className="flex-1 items-center justify-center">
-            <KortixLoader size="small" />
-          </View>
-        ) : credential.status === 'error' || unreachable ? (
-          <View className="flex-1 items-center justify-center gap-3 px-6">
+        ) : phase === 'no_desktop' ? (
+          <StatusNotice
+            icon={MonitorIcon}
+            title={copy.desktopNoDesktopTitle}
+            message={copy.desktopNoDesktopHint}
+            copy={copy}
+          />
+        ) : phase === 'unreachable' ? (
+          <View testID="desktop-state-unreachable" className="flex-1 items-center justify-center gap-3 px-6">
             <View className="h-11 w-11 items-center justify-center rounded-2xl border border-border bg-background">
               <Icon as={MonitorIcon} size={20} className="text-muted-foreground" />
             </View>
@@ -584,64 +856,30 @@ function LiveDesktopViewport({
             <Text variant="muted" className="text-center text-[12.5px] leading-5">
               {copy.desktopUnreachableHint}
             </Text>
-            <Button
-              variant="secondary"
-              size="sm"
-              className="rounded-full"
-              onPress={handleReconnect}
-            >
+            <Button variant="secondary" size="sm" className="rounded-full" onPress={handleRetry}>
               <Icon as={ArrowCounterClockwiseIcon} size={13} />
               <Text className="text-[12px]">{copy.reconnect}</Text>
             </Button>
           </View>
-        ) : (
-          <>
-            <WebView
-              key={`voxl-${attempt}`}
-              source={{
-                uri: desktopProxyUrl,
-                headers: credential.headers,
-              }}
-              originWhitelist={['*']}
-              onShouldStartLoadWithRequest={allowBrowserNavigation}
-              onHttpError={(ev) => {
-                if (ev.nativeEvent.statusCode >= 500) setUnreachable(true);
-              }}
-              onError={() => setUnreachable(true)}
-              startInLoadingState
-              renderLoading={() => (
-                <View className="absolute inset-0 items-center justify-center bg-card">
-                  <KortixLoader size="small" />
-                </View>
-              )}
-              javaScriptEnabled
-              domStorageEnabled
-              sharedCookiesEnabled
-              allowsInlineMediaPlayback
-              mediaPlaybackRequiresUserAction={false}
-              style={{ flex: 1, backgroundColor: pageBackground }}
-            />
-
-            {/* Read-only shield by default so sheet gestures never move the agent's cursor */}
-            {!control ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={copy.takeControl}
-                onPress={() => {
-                  haptics.tap();
-                  setControl(true);
-                }}
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  right: 0,
-                  bottom: 0,
-                  left: 0,
-                }}
+        ) : phase === 'snapshot_live' ? (
+          <View testID="desktop-state-snapshot" style={{ flex: 1 }} className="bg-background">
+            {snapshotUri ? (
+              <Image
+                source={{ uri: snapshotUri }}
+                style={{ flex: 1, width: '100%', height: '100%' }}
+                resizeMode="contain"
+                accessibilityLabel={title}
               />
-            ) : null}
+            ) : (
+              <View className="flex-1 items-center justify-center gap-2">
+                <KortixLoader size="small" />
+                <Text variant="muted" className="text-[12px]">
+                  {copy.desktopConnecting}
+                </Text>
+              </View>
+            )}
 
-            {/* Floating control bar */}
+            {/* Honest view-only footer in snapshot fallback mode */}
             <View
               pointerEvents="box-none"
               style={{
@@ -655,36 +893,154 @@ function LiveDesktopViewport({
                 gap: 8,
               }}
             >
-              <Button
-                variant={control ? 'default' : 'secondary'}
-                size="sm"
-                className="rounded-full border border-border"
-                onPress={() => {
-                  haptics.tap();
-                  setControl((c) => !c);
-                }}
-              >
-                <Icon as={control ? LockIcon : LockOpenIcon} size={13} />
-                <Text className="text-[12px]">
-                  {control ? copy.returnControl : copy.takeControl}
+              <View className="flex-row items-center gap-1.5 rounded-full border border-border bg-background/90 px-3 py-1.5">
+                <View
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: 3,
+                    backgroundColor: THEME.accent.green,
+                  }}
+                />
+                <Text className="text-[11.5px] font-roobert-medium text-foreground">
+                  {copy.snapshotFallbackBadge}
                 </Text>
-              </Button>
+              </View>
 
               <Button
                 variant="secondary"
                 size="sm"
                 className="rounded-full border border-border"
-                onPress={() => {
-                  haptics.tap();
-                  openPreview(desktopProxyUrl, title);
-                }}
+                onPress={handleRetry}
               >
-                <Icon as={ArrowSquareOutIcon} size={13} />
-                <Text className="text-[12px]">{copy.openFullScreen}</Text>
+                <Icon as={ArrowCounterClockwiseIcon} size={12} />
+                <Text className="text-[11.5px]">{copy.retryStream}</Text>
               </Button>
             </View>
+          </View>
+        ) : showWebView ? (
+          <>
+            <WebView
+              key={`voxl-${attempt}`}
+              source={{
+                uri: desktopProxyUrl,
+                headers,
+              }}
+              originWhitelist={['*']}
+              onShouldStartLoadWithRequest={allowBrowserNavigation}
+              injectedJavaScriptBeforeContentLoaded={VOXL_MOBILE_BRIDGE_JS}
+              onMessage={handleWebViewMessage}
+              onHttpError={(ev) => {
+                if (ev.nativeEvent.statusCode >= 400) {
+                  setPhase(screenshotProxyUrl ? 'snapshot_live' : 'unreachable');
+                }
+              }}
+              onError={() => {
+                setPhase(screenshotProxyUrl ? 'snapshot_live' : 'unreachable');
+              }}
+              javaScriptEnabled
+              domStorageEnabled
+              sharedCookiesEnabled
+              thirdPartyCookiesEnabled
+              mixedContentMode="never"
+              allowsInlineMediaPlayback
+              mediaPlaybackRequiresUserAction={false}
+              style={{ flex: 1, backgroundColor: pageBackground }}
+            />
+
+            {/* Connecting overlay stays visible until voxl actually paints a frame */}
+            {phase === 'stream_connecting' ? (
+              <View className="absolute inset-0 items-center justify-center gap-2.5 bg-card px-6">
+                <KortixLoader size="small" />
+                <Text variant="muted" className="text-center text-[12.5px]">
+                  {copy.desktopConnecting}
+                </Text>
+              </View>
+            ) : null}
+
+            {/* View-only shield by default (matches web SessionDesktop) */}
+            {phase === 'stream_live' && !control ? (
+              <Pressable
+                testID="desktop-view-shield"
+                accessibilityRole="button"
+                accessibilityLabel={copy.takeControl}
+                onPress={() => {
+                  haptics.tap();
+                  setControl(true);
+                }}
+                style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
+              />
+            ) : null}
+
+            {/* Live control bar once stream is painted */}
+            {phase === 'stream_live' ? (
+              <View
+                pointerEvents="box-none"
+                style={{
+                  position: 'absolute',
+                  left: 10,
+                  right: 10,
+                  bottom: 10,
+                  flexDirection: copy.isRtl ? 'row-reverse' : 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <View className="flex-row items-center gap-2">
+                  {control ? (
+                    <View className="rounded-full bg-foreground px-2.5 py-1">
+                      <Text className="text-[11px] font-roobert-medium text-background">
+                        {copy.controllingBanner}
+                      </Text>
+                    </View>
+                  ) : null}
+                  <Button
+                    testID="desktop-control-toggle"
+                    variant={control ? 'secondary' : 'default'}
+                    size="sm"
+                    className="rounded-full border border-border"
+                    onPress={() => {
+                      haptics.tap();
+                      setControl((c) => !c);
+                    }}
+                  >
+                    <Icon as={control ? LockIcon : LockOpenIcon} size={13} />
+                    <Text className="text-[12px]">
+                      {control ? copy.returnControl : copy.takeControl}
+                    </Text>
+                  </Button>
+                </View>
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="rounded-full border border-border"
+                  onPress={() => {
+                    haptics.tap();
+                    openPreview(desktopProxyUrl, title);
+                  }}
+                >
+                  <Icon as={ArrowSquareOutIcon} size={13} />
+                  <Text className="text-[12px]">{copy.openFullScreen}</Text>
+                </Button>
+              </View>
+            ) : null}
           </>
-        )}
+        ) : null}
+
+        {isIdleDesktop && (phase === 'stream_live' || phase === 'snapshot_live') ? (
+          <View
+            pointerEvents="none"
+            style={{ position: 'absolute', top: 10, left: 10, right: 10, alignItems: 'center' }}
+          >
+            <View className="rounded-full border border-border bg-background/90 px-3 py-1">
+              <Text className="text-[11px] text-muted-foreground" numberOfLines={1}>
+                {copy.desktopIdleHint}
+              </Text>
+            </View>
+          </View>
+        ) : null}
       </View>
     </View>
   );
@@ -711,12 +1067,10 @@ function StepsInspectorPane({
 
   const step = resolved.step;
 
-  // Reset Details disclosure when switching steps so raw dumps stay collapsed by default.
   useEffect(() => {
     setShowDetails(false);
   }, [step?.id]);
 
-  // Auto-scroll live terminal output while pinned to end; pause when user scrolls up.
   useEffect(() => {
     if (resolved.isLive && pinnedRef.current && step?.surface === 'terminal' && step?.output.text) {
       scrollRef.current?.scrollToEnd?.({ animated: false });
@@ -773,7 +1127,6 @@ function StepsInspectorPane({
   return (
     <View testID="computer-steps-pane" style={{ flex: 1 }} className="px-4">
       <View style={{ flex: 1 }} className="overflow-hidden rounded-3xl border border-border bg-card">
-        {/* Step card header — never shows "bash" for browser steps */}
         <View
           className={
             copy.isRtl
@@ -834,7 +1187,6 @@ function StepsInspectorPane({
           ) : null}
         </View>
 
-        {/* Scrollable step content */}
         <SheetScrollView
           ref={scrollRef}
           style={{ flex: 1 }}
@@ -855,7 +1207,6 @@ function StepsInspectorPane({
             </View>
           ) : null}
 
-          {/* Browser URL & recorded frame */}
           {step.surface === 'browser' && step.url ? (
             <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-muted/40 px-3 py-2">
               <Icon as={GlobeIcon} size={14} className="text-muted-foreground" />
@@ -883,7 +1234,6 @@ function StepsInspectorPane({
             </View>
           ) : null}
 
-          {/* Terminal view: command + monospace output */}
           {step.surface === 'terminal' && step.command ? (
             <View className="rounded-2xl border border-border bg-muted/40 px-3 py-2">
               <Text style={{ fontFamily: monoFont, fontSize: 12, lineHeight: 18 }} className="text-foreground">
@@ -892,7 +1242,6 @@ function StepsInspectorPane({
             </View>
           ) : null}
 
-          {/* Files view: path + diff lines */}
           {step.filePath ? (
             <Pressable
               accessibilityRole="button"
@@ -940,7 +1289,6 @@ function StepsInspectorPane({
             </View>
           ) : null}
 
-          {/* Terminal & File output rendered directly */}
           {!isBrowserOrTool && step.output.text && !(step.diffLines && step.diffLines.length > 0) ? (
             <Text
               selectable
@@ -958,7 +1306,6 @@ function StepsInspectorPane({
             </View>
           ) : null}
 
-          {/* Raw browser / tool output (accessibility trees, logs, JSON args) lives inside collapsed Details */}
           {hasCollapsibleDetails ? (
             <View className="gap-2">
               <Pressable
