@@ -1409,9 +1409,9 @@
     "searchingWeb": "Searching the web",
     "usingConnector": "Using {{name}}",
     "working": "Working",
-    "idle": "Idle",
-    "inactive": "Inactive",
-    "waking": "Waking computer",
+    "idle": "Ready",
+    "inactive": "Computer is inactive",
+    "waking": "Waking the computer",
     "offline": "Offline",
     "networkRestricted": "Network restricted",
     "error": "Error"

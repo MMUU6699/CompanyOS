@@ -2460,11 +2460,12 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
                   turns={turns}
                   isBusy={isBusy}
                   sandboxUrl={sandboxUrl}
+                  queuedCount={queuedMessages.length}
                 />
               )}
 
       {/* Bottom area — question prompt OR chat input, above the safe area. */}
-        <View onLayout={handleBottomAreaLayout}>
+        <View style={{ zIndex: 1 }} onLayout={handleBottomAreaLayout}>
         {hasQuestion && activeQuestion ? (
           <QuestionPrompt
             key={activeQuestion.id}
@@ -2543,6 +2544,8 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
         isBusy={isBusy}
         sandboxUrl={sandboxUrl}
         agentName={resolved.agent?.name}
+        projectId={projectId}
+        projectSessionId={projectSessionId}
       />
 
       {/* The activity summary rows' sheet (ActivityBurst) */}

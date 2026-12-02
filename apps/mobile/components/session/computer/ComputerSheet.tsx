@@ -34,6 +34,13 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import Reanimated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import type { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { useColorScheme } from 'nativewind';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -81,10 +88,15 @@ import {
   resolveComputerStepIndex,
   type ComputerCopy,
   type ComputerSurface,
+  type DeriveComputerStateInput,
 } from '@/lib/session/computer-steps';
 import { allowBrowserNavigation, isTrustedProxyUrl } from '@/lib/utils/html-embed';
-import { THEME } from '@/lib/utils/theme';
-import { useComputerSheetStore } from '@/stores/computer-sheet-store';
+import { MOTION, THEME } from '@/lib/utils/theme';
+import { startProjectSession } from '@/lib/projects/projects-client';
+import {
+  useComputerSheetStore,
+  type ComputerWindowRect,
+} from '@/stores/computer-sheet-store';
 import { useTabStore } from '@/stores/tab-store';
 import { useToolPreviewStore } from '@/stores/tool-preview-store';
 
@@ -252,7 +264,10 @@ export interface ComputerSheetProps {
   turns: ReadonlyArray<SessionLogTurn>;
   isBusy: boolean;
   sandboxUrl?: string;
+  sandboxStatus?: DeriveComputerStateInput['sandboxStatus'];
   agentName?: string;
+  projectId?: string;
+  projectSessionId?: string;
 }
 
 function ComputerSheetHostImpl({
@@ -260,10 +275,14 @@ function ComputerSheetHostImpl({
   turns,
   isBusy,
   sandboxUrl,
+  sandboxStatus,
   agentName,
+  projectId,
+  projectSessionId,
 }: ComputerSheetProps) {
   const isOpen = useComputerSheetStore((s) => s.openSessionId === sessionId);
   const initialTab = useComputerSheetStore((s) => s.initialTab);
+  const originRect = useComputerSheetStore((s) => s.originRect);
   const closeComputer = useComputerSheetStore((s) => s.closeComputer);
 
   useEffect(
@@ -298,7 +317,11 @@ function ComputerSheetHostImpl({
       turns={turns}
       isBusy={isBusy}
       sandboxUrl={sandboxUrl}
+      sandboxStatus={sandboxStatus}
       agentName={agentName}
+      projectId={projectId}
+      projectSessionId={projectSessionId}
+      originRect={originRect}
       initialMode={initialTab === 'desktop' ? 'live' : 'steps'}
       onClose={closeComputer}
     />
@@ -314,18 +337,54 @@ function ComputerSheetModal({
   turns,
   isBusy,
   sandboxUrl,
+  sandboxStatus,
   agentName,
+  projectId,
+  projectSessionId,
+  originRect,
   initialMode,
   onClose,
-}: ComputerSheetProps & { initialMode: SheetMode; onClose: () => void }) {
+}: ComputerSheetProps & {
+  originRect: ComputerWindowRect | null;
+  initialMode: SheetMode;
+  onClose: () => void;
+}) {
   const modalRef = useRef<BottomSheetModal>(null);
   const insets = useSafeAreaInsets();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const pageBackground = isDark ? THEME.dark.background : THEME.light.background;
+  const reducedMotion = Boolean(useReducedMotion());
 
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
   const [mode, setMode] = useState<SheetMode>(initialMode);
+  const [wakingNow, setWakingNow] = useState(false);
+  const [wakeError, setWakeError] = useState<string | null>(null);
+
+  // Continuity entrance: subtly expand/fade the viewport from the dock window's
+  // measured rect (or clean slide-up + crossfade when unmeasured/reducedMotion).
+  const entrance = useSharedValue(reducedMotion ? 1 : 0);
+  useEffect(() => {
+    if (reducedMotion) {
+      entrance.value = 1;
+      return;
+    }
+    entrance.value = withTiming(1, {
+      duration: MOTION.duration.moderate,
+      easing: Easing.bezier(...MOTION.easing.out),
+    });
+  }, [entrance, reducedMotion]);
+
+  const initialScale = originRect ? 0.94 : 0.98;
+  const initialOffsetY = originRect ? 18 : 10;
+  const viewportEntranceStyle = useAnimatedStyle(() => ({
+    flex: 1,
+    opacity: entrance.value,
+    transform: [
+      { translateY: (1 - entrance.value) * initialOffsetY },
+      { scale: initialScale + (1 - initialScale) * entrance.value },
+    ],
+  }));
 
   // Present once on mount (never dismiss before present).
   useEffect(() => {
@@ -362,11 +421,26 @@ function ComputerSheetModal({
         isBusy,
         isOffline,
         sandboxUrl,
+        sandboxStatus,
         reachability,
         locale: currentLanguage,
       }),
-    [turns, isBusy, isOffline, sandboxUrl, reachability, currentLanguage],
+    [turns, isBusy, isOffline, sandboxUrl, sandboxStatus, reachability, currentLanguage],
   );
+
+  const handleWakeComputer = useCallback(async () => {
+    if (!projectId || !projectSessionId || wakingNow) return;
+    haptics.tap();
+    setWakingNow(true);
+    setWakeError(null);
+    try {
+      await startProjectSession(projectId, projectSessionId, { waitMs: 15_000 });
+    } catch (err) {
+      setWakeError(err instanceof Error ? err.message : copy.desktopUnreachableHint);
+    } finally {
+      setWakingNow(false);
+    }
+  }, [projectId, projectSessionId, wakingNow, copy.desktopUnreachableHint]);
 
   const resolved = useMemo(
     () => resolveComputerStepIndex(state.steps, selectedStepId),
@@ -482,7 +556,7 @@ function ComputerSheetModal({
         ) : null}
 
         {/* Main Viewport */}
-        <View style={{ flex: 1 }}>
+        <Reanimated.View style={viewportEntranceStyle}>
           {state.status === 'offline' ? (
             <StatusNotice
               icon={WifiSlashIcon}
@@ -490,6 +564,35 @@ function ComputerSheetModal({
               message={copy.offlineHint}
               copy={copy}
             />
+          ) : state.status === 'stopped' ? (
+            <View testID="computer-sheet-inactive" className="flex-1 justify-center px-6">
+              <View className="items-center gap-3 rounded-3xl border border-border bg-card p-5">
+                <View className="h-11 w-11 items-center justify-center rounded-2xl border border-border bg-background">
+                  <Icon as={MonitorIcon} size={20} className="text-muted-foreground" />
+                </View>
+                <Text className="text-center text-[15px] font-roobert-medium text-foreground">
+                  {copy.inactive}
+                </Text>
+                <Text className="text-center text-[13px] leading-5 text-muted-foreground">
+                  {copy.stoppedHint}
+                </Text>
+                {wakeError ? (
+                  <Text className="text-center text-[12px] text-destructive">{wakeError}</Text>
+                ) : null}
+                {projectId && projectSessionId ? (
+                  <Button
+                    testID="computer-sheet-wake-button"
+                    variant="default"
+                    size="sm"
+                    className="mt-1 rounded-full px-5"
+                    disabled={wakingNow}
+                    onPress={() => void handleWakeComputer()}
+                  >
+                    <Text>{wakingNow ? copy.wakingAction : copy.wakeAction}</Text>
+                  </Button>
+                ) : null}
+              </View>
+            </View>
           ) : state.status === 'error' && state.error ? (
             <View className="flex-1 justify-center px-6">
               <View className="gap-3 rounded-3xl border border-border bg-card p-4">
@@ -547,7 +650,7 @@ function ComputerSheetModal({
               copy={copy}
             />
           )}
-        </View>
+        </Reanimated.View>
 
         {/* Bottom Caption + Timeline Scrubber */}
         {state.status !== 'offline' && state.status !== 'error' ? (

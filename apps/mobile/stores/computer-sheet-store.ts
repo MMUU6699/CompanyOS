@@ -2,16 +2,30 @@ import { create } from 'zustand';
 
 export type ComputerSheetTab = 'steps' | 'terminal' | 'desktop';
 
+export interface ComputerWindowRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 interface ComputerSheetState {
   openSessionId: string | null;
   initialTab: ComputerSheetTab;
-  openComputer: (sessionId: string, tab?: ComputerSheetTab) => void;
+  originRect: ComputerWindowRect | null;
+  openComputer: (
+    sessionId: string,
+    tab?: ComputerSheetTab,
+    originRect?: ComputerWindowRect | null,
+  ) => void;
   closeComputer: () => void;
 }
 
 export const useComputerSheetStore = create<ComputerSheetState>()((set) => ({
   openSessionId: null,
   initialTab: 'steps',
-  openComputer: (sessionId, tab = 'steps') => set({ openSessionId: sessionId, initialTab: tab }),
-  closeComputer: () => set({ openSessionId: null }),
+  originRect: null,
+  openComputer: (sessionId, tab = 'steps', originRect = null) =>
+    set({ openSessionId: sessionId, initialTab: tab, originRect }),
+  closeComputer: () => set({ openSessionId: null, originRect: null }),
 }));

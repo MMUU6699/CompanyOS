@@ -162,9 +162,11 @@ export type ComputerDockPreview =
 export interface ComputerDockView {
   dotColor: ComputerDockDotColor;
   dotAnimated: boolean;
-  compact: boolean;
+  /** True when the window should dim its last real frame (e.g. `ready`). */
+  previewDimmed: boolean;
   label: string;
   detail: string | null;
+  accessibilityLabel: string;
   preview: ComputerDockPreview;
 }
 
@@ -184,6 +186,9 @@ export interface ComputerCopy {
   readySubtitle: string;
   inactive: string;
   waking: string;
+  wakingQueued: (queuedCount?: number) => string;
+  wakeAction: string;
+  wakingAction: string;
   stopped: string;
   offline: string;
   networkRestricted: string;
@@ -239,11 +244,19 @@ const EN_COPY: ComputerCopy = {
   computerTitle: "Kortix's computer",
   computerTitleFor: (name) => `${name && name.trim() ? name.trim() : 'Kortix'}'s computer`,
   working: 'Working',
-  idle: 'Computer ready',
+  idle: 'Ready',
   readySubtitle: 'Ready',
-  inactive: 'Inactive',
-  waking: 'Waking computer',
-  stopped: 'Computer sleeping',
+  inactive: 'Computer is inactive',
+  waking: 'Waking the computer',
+  wakingQueued: (count) =>
+    count && count > 0
+      ? count === 1
+        ? '1 queued'
+        : `${count} queued`
+      : 'Messages queued',
+  wakeAction: 'Wake computer',
+  wakingAction: 'Waking…',
+  stopped: 'Computer is inactive',
   offline: 'Offline',
   networkRestricted: 'Network restricted',
   networkRestrictedHost: (host) =>
@@ -302,11 +315,19 @@ const AR_COPY: ComputerCopy = {
   computerTitle: 'حاسوب Kortix',
   computerTitleFor: (name) => `حاسوب ${name && name.trim() ? name.trim() : 'Kortix'}`,
   working: 'يعمل الآن',
-  idle: 'الحاسوب جاهز',
+  idle: 'جاهز',
   readySubtitle: 'جاهز',
-  inactive: 'غير نشط',
+  inactive: 'الحاسوب غير نشط',
   waking: 'جارٍ تشغيل الحاسوب',
-  stopped: 'الحاسوب متوقف مؤقتاً',
+  wakingQueued: (count) =>
+    count && count > 0
+      ? count === 1
+        ? 'رسالة واحدة في الانتظار'
+        : `${count} رسائل في الانتظار`
+      : 'الرسائل في الانتظار',
+  wakeAction: 'تشغيل الحاسوب',
+  wakingAction: 'جارٍ التشغيل…',
+  stopped: 'الحاسوب غير نشط',
   offline: 'غير متصل',
   networkRestricted: 'الشبكة مقيدة',
   networkRestrictedHost: (host) =>
@@ -1444,17 +1465,25 @@ function buildMiniPreview(state: ComputerState, liveScreenshotUri?: string | nul
     state.status === 'offline' ||
     state.status === 'error' ||
     state.status === 'waking' ||
-    state.status === 'stopped' ||
-    state.status === 'empty'
+    state.status === 'stopped'
   ) {
     return { kind: 'inactive', reason: state.status };
   }
 
+  // In `empty` or `idle` (ready): show the last real desktop frame if we have
+  // one, otherwise the last real step surface, otherwise an honest monitor glyph.
   const step = state.activeStep;
   if (!step) {
+    if (liveScreenshotUri && (state.status === 'empty' || state.status === 'idle')) {
+      return {
+        kind: 'browser',
+        host: '',
+        screenshotUrl: liveScreenshotUri,
+      };
+    }
     return {
       kind: 'inactive',
-      reason: state.status === 'network_restricted' ? 'network_restricted' : 'idle',
+      reason: state.status === 'network_restricted' ? 'network_restricted' : state.status === 'empty' ? 'empty' : 'idle',
     };
   }
 
@@ -1492,89 +1521,158 @@ function buildMiniPreview(state: ComputerState, liveScreenshotUri?: string | nul
   };
 }
 
+function shortTypedErrorLabel(error: ComputerErrorView | null, copy: ComputerCopy): string {
+  switch (error?.code) {
+    case 'DAYTONA_ORG_SUSPENDED':
+      return copy.isRtl ? 'نفد الرصيد' : 'Out of credits';
+    case 'DAYTONA_RECONNECT_REQUIRED':
+    case 'DAYTONA_NOT_CONNECTED':
+      return copy.isRtl ? 'أعد ربط Daytona' : 'Reconnect Daytona';
+    case 'DAYTONA_QUOTA_EXCEEDED':
+      return copy.isRtl ? 'حد الموارد ممتلئ' : 'Capacity limit';
+    case 'SANDBOX_UNREACHABLE':
+      return copy.isRtl ? 'تعذّر الوصول للحاسوب' : "Can't reach computer";
+    default:
+      return error?.title || copy.error;
+  }
+}
+
+function buildDockAccessibilityLabel(
+  copy: ComputerCopy,
+  label: string,
+  detail: string | null,
+  stepCount: number,
+): string {
+  const parts = [`${copy.computerTitle}: ${label}`];
+  if (detail) parts.push(detail);
+  if (stepCount > 0) parts.push(copy.stepsCount(stepCount));
+  return parts.join(', ');
+}
+
 export function deriveComputerDockView(
   state: ComputerState,
   locale?: string | null,
   t?: ComputerTranslator,
   liveScreenshotUri?: string | null,
+  queuedCount?: number,
 ): ComputerDockView {
   const copy = getComputerCopy(locale);
   const preview = buildMiniPreview(state, liveScreenshotUri);
+  const stepCount = state.steps.length;
 
   switch (state.status) {
-    case 'working':
+    case 'working': {
+      const label = mapActiveStepLabel(state.activeStep, locale, t);
+      const detail = state.activeStep?.humanDetail ?? null;
       return {
         dotColor: 'blue',
         dotAnimated: true,
-        compact: false,
-        label: mapActiveStepLabel(state.activeStep, locale, t),
-        detail: state.activeStep?.humanDetail ?? null,
+        previewDimmed: false,
+        label,
+        detail,
+        accessibilityLabel: buildDockAccessibilityLabel(copy, label, detail, stepCount),
         preview,
       };
-    case 'network_restricted':
-      return {
-        dotColor: 'amber',
-        dotAnimated: false,
-        compact: false,
-        label: translate(locale, t, 'computer.networkRestricted', copy.networkRestricted),
-        detail: copy.networkRestrictedHost(state.restrictedHost),
-        preview,
-      };
-    case 'waking':
-      return {
-        dotColor: 'amber',
-        dotAnimated: false,
-        compact: false,
-        label: translate(locale, t, 'computer.waking', copy.waking),
-        detail: null,
-        preview,
-      };
-    case 'error':
+    }
+    case 'network_restricted': {
+      const label = translate(locale, t, 'computer.networkRestricted', copy.networkRestricted);
+      const detail = state.restrictedHost ?? null;
       return {
         dotColor: 'red',
         dotAnimated: false,
-        compact: false,
-        label: state.error?.title || translate(locale, t, 'computer.error', copy.error),
-        detail: state.error?.message ?? null,
+        previewDimmed: true,
+        label,
+        detail,
+        accessibilityLabel: buildDockAccessibilityLabel(
+          copy,
+          label,
+          copy.networkRestrictedHost(state.restrictedHost),
+          stepCount,
+        ),
         preview,
       };
-    case 'offline':
+    }
+    case 'waking': {
+      const label = translate(locale, t, 'computer.waking', copy.waking);
+      const detail = copy.wakingQueued(queuedCount);
+      return {
+        dotColor: 'amber',
+        dotAnimated: false,
+        previewDimmed: false,
+        label,
+        detail,
+        accessibilityLabel: buildDockAccessibilityLabel(copy, label, detail, stepCount),
+        preview,
+      };
+    }
+    case 'error': {
+      const label = shortTypedErrorLabel(state.error, copy);
+      const detail = null;
+      return {
+        dotColor: 'red',
+        dotAnimated: false,
+        previewDimmed: false,
+        label,
+        detail,
+        accessibilityLabel: buildDockAccessibilityLabel(
+          copy,
+          label,
+          state.error?.message ?? null,
+          stepCount,
+        ),
+        preview,
+      };
+    }
+    case 'offline': {
+      const label = translate(locale, t, 'computer.offline', copy.offline);
       return {
         dotColor: 'grey',
         dotAnimated: false,
-        compact: true,
-        label: translate(locale, t, 'computer.offline', copy.offline),
+        previewDimmed: false,
+        label,
         detail: null,
+        accessibilityLabel: buildDockAccessibilityLabel(copy, label, null, stepCount),
         preview,
       };
-    case 'stopped':
+    }
+    case 'stopped': {
+      const label = translate(locale, t, 'computer.inactive', copy.inactive);
       return {
         dotColor: 'grey',
         dotAnimated: false,
-        compact: true,
-        label: translate(locale, t, 'computer.inactive', copy.inactive),
+        previewDimmed: false,
+        label,
         detail: null,
+        accessibilityLabel: buildDockAccessibilityLabel(copy, label, null, stepCount),
         preview,
       };
-    case 'empty':
-      return {
-        dotColor: 'grey',
-        dotAnimated: false,
-        compact: true,
-        label: translate(locale, t, 'computer.idle', copy.idle),
-        detail: null,
-        preview,
-      };
-    case 'idle':
-    default:
+    }
+    case 'empty': {
+      const label = translate(locale, t, 'computer.idle', copy.idle);
       return {
         dotColor: 'green',
         dotAnimated: false,
-        compact: true,
-        label: translate(locale, t, 'computer.idle', copy.idle),
-        detail: state.activeStep?.humanDetail ?? null,
+        previewDimmed: true,
+        label,
+        detail: null,
+        accessibilityLabel: buildDockAccessibilityLabel(copy, label, null, stepCount),
         preview,
       };
+    }
+    case 'idle':
+    default: {
+      const label = translate(locale, t, 'computer.idle', copy.idle);
+      const detail = state.activeStep?.humanDetail ?? null;
+      return {
+        dotColor: 'green',
+        dotAnimated: false,
+        previewDimmed: true,
+        label,
+        detail,
+        accessibilityLabel: buildDockAccessibilityLabel(copy, label, detail, stepCount),
+        preview,
+      };
+    }
   }
 }
 

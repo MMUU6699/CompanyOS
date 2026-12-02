@@ -8,6 +8,7 @@ import type { SessionLogTurn, ToolCallBlock } from '@kortix/sdk';
 let presentCalls = 0;
 let dismissCalls = 0;
 let probeStatus = 200;
+let wakeCalls = 0;
 
 mock.module('react-native', () => ({
   View: 'View',
@@ -15,6 +16,7 @@ mock.module('react-native', () => ({
   Image: 'Image',
   Pressable: 'Pressable',
   ScrollView: 'ScrollView',
+  useWindowDimensions: () => ({ width: 412, height: 915, scale: 2, fontScale: 1 }),
   Platform: { OS: 'android', select: (obj: Record<string, unknown>) => obj.android ?? obj.default },
   Linking: { openURL: mock(async () => true) },
   AppState: {
@@ -32,7 +34,8 @@ mock.module('react-native-webview', () => ({
 
 mock.module('react-native-reanimated', () => ({
   default: { View: 'AnimatedView' },
-  Easing: { inOut: () => ({}), ease: {} },
+  Easing: { inOut: () => ({}), out: () => ({}), bezier: () => ({}), ease: {} },
+  useReducedMotion: () => false,
   useSharedValue: (v: number) => ({ value: v }),
   useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
   withRepeat: (v: number) => v,
@@ -69,7 +72,9 @@ mock.module('@/contexts', () => ({
         'computer.usingBrowser': 'Using Browser',
         'computer.usingTerminal': 'Using Terminal',
         'computer.working': 'Working',
-        'computer.idle': 'Computer ready',
+        'computer.idle': 'Ready',
+        'computer.inactive': 'Computer is inactive',
+        'computer.waking': 'Waking the computer',
       };
       if (key === 'computer.usingConnector' && opts?.name) return `Using ${opts.name}`;
       return map[key] ?? key;
@@ -90,12 +95,18 @@ mock.module('@/lib/haptics', () => ({
 }));
 
 mock.module('@/lib/utils/theme', () => ({
-  MOTION: { duration: { fast: 100, normal: 150 } },
+  withAlpha: (color: string, alpha: number) => `${color}/${alpha}`,
+  MOTION: {
+    duration: { fast: 100, normal: 150, moderate: 200 },
+    easing: { default: [0.2, 0, 0, 1], out: [0, 0, 0.2, 1] },
+  },
   THEME: {
     light: {
       background: 'hsl(0 0% 100%)',
       foreground: 'hsl(0 0% 12.2%)',
       card: 'hsl(0 0% 95.7%)',
+      surface: 'hsl(0 0% 98.8%)',
+      muted: 'hsl(0 0% 92.9%)',
       border: 'hsl(0 0% 88.6%)',
       mutedForeground: 'hsl(0 0% 40%)',
     },
@@ -103,6 +114,8 @@ mock.module('@/lib/utils/theme', () => ({
       background: 'hsl(0 0% 4.3%)',
       foreground: 'hsl(0 0% 100%)',
       card: 'hsl(0 0% 7.8%)',
+      surface: 'hsl(0 0% 7.8%)',
+      muted: 'hsl(0 0% 11%)',
       border: 'hsl(0 0% 14.9%)',
       mutedForeground: 'hsl(0 0% 60%)',
     },
@@ -115,6 +128,13 @@ mock.module('@/lib/utils/theme', () => ({
       red: 'hsl(360 85.3% 62%)',
     },
   },
+}));
+
+mock.module('@/lib/projects/projects-client', () => ({
+  startProjectSession: mock(async () => {
+    wakeCalls += 1;
+    return { stage: 'ready' };
+  }),
 }));
 
 mock.module('@/lib/onboarding/daytona-client', () => ({
@@ -202,9 +222,10 @@ mock.module('@kortix/sdk', () => ({
   }),
 }));
 
-const { ComputerDock, ComputerDockShell } = await import('./ComputerDock');
+const { ComputerDock, ComputerDockShell, ComputerDockVisual } = await import('./ComputerDock');
 const { ComputerSheet } = await import('./ComputerSheet');
 const { useComputerSheetStore } = await import('@/stores/computer-sheet-store');
+const { deriveComputerDockView, deriveComputerState } = await import('@/lib/session/computer-steps');
 
 function makeBrowserTurn(): SessionLogTurn[] {
   const call: ToolCallBlock = {
@@ -237,7 +258,8 @@ describe('ComputerDock + ComputerSheet live desktop, fallback & steps modes', ()
     presentCalls = 0;
     dismissCalls = 0;
     probeStatus = 200;
-    useComputerSheetStore.setState({ openSessionId: null, initialTab: 'steps' });
+    wakeCalls = 0;
+    useComputerSheetStore.setState({ openSessionId: null, initialTab: 'steps', originRect: null });
     (globalThis as unknown as { fetch: typeof fetch }).fetch = (async () => ({
       ok: probeStatus >= 200 && probeStatus < 300,
       status: probeStatus,
@@ -275,11 +297,18 @@ describe('ComputerDock + ComputerSheet live desktop, fallback & steps modes', ()
       );
     });
 
-    // 1. Before tap: sheet unmounted, dock shows humanized domain, never raw env vars.
+    // 1. Before tap: sheet unmounted, dock shows humanized domain, never raw env vars,
+    // no step counter / caret text in the strip, while a11y keeps step count + detail.
     expect(presentCalls).toBe(0);
     expect(dismissCalls).toBe(0);
     expect(renderer.root.findByProps({ testID: 'computer-dock-label' }).props.children).toBe('Using Browser');
     expect(renderer.root.findByProps({ testID: 'computer-dock-detail' }).props.children).toBe('· github.com');
+    expect(collectText(renderer.toJSON())).not.toContain('1 step');
+    expect(
+      renderer.root.findByProps({ testID: 'session-computer-dock-button' }).props.accessibilityLabel,
+    ).toContain('1 step');
+    expect(renderer.root.findByProps({ testID: 'session-computer-dock' }).props.style.height).toBe(52);
+    expect(renderer.root.findByProps({ testID: 'computer-dock-band' }).props.style.height).toBe(44);
 
     // 2. Tap dock -> mounts sheet, probes /6901/ -> mounts WebView with resize-blocker bridge + thirdPartyCookiesEnabled.
     await act(async () => {
@@ -375,5 +404,89 @@ describe('ComputerDock + ComputerSheet live desktop, fallback & steps modes', ()
     act(() => {
       renderer.unmount();
     });
+  });
+
+  test('renders all 5 dock states with constant 52dp slot / 44dp band and inactive Wake action in sheet', async () => {
+    const turns = makeBrowserTurn();
+    const stateInputs = [
+      {
+        name: 'working',
+        state: deriveComputerState({ turns, isBusy: true, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
+        expectedOrb: 'computer-dock-orb-blue',
+        expectedLabel: 'Using Browser',
+      },
+      {
+        name: 'ready',
+        state: deriveComputerState({ turns, isBusy: false, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
+        expectedOrb: 'computer-dock-orb-green',
+        expectedLabel: 'Ready',
+      },
+      {
+        name: 'inactive',
+        state: deriveComputerState({ turns: [], isBusy: false, sandboxUrl: 'https://api.example.com/v1/p/e/8000', sandboxStatus: 'stopped' }),
+        expectedOrb: 'computer-dock-orb-grey',
+        expectedLabel: 'Computer is inactive',
+      },
+      {
+        name: 'waking',
+        state: deriveComputerState({
+          turns: [],
+          isBusy: false,
+          sandboxUrl: 'https://api.example.com/v1/p/e/8000',
+          reachability: { checked: true, reachable: false, connection: 'waking' },
+        }),
+        expectedOrb: 'computer-dock-orb-amber',
+        expectedLabel: 'Waking the computer',
+      },
+      {
+        name: 'error',
+        state: deriveComputerState({
+          turns: [],
+          isBusy: false,
+          connectError: { code: 'DAYTONA_ORG_SUSPENDED', title: 'Suspended', message: 'Out of credits' },
+        }),
+        expectedOrb: 'computer-dock-orb-red',
+        expectedLabel: 'Out of credits',
+      },
+    ];
+
+    for (const s of stateInputs) {
+      const view = deriveComputerDockView(s.state, 'en');
+      let r!: TestRenderer.ReactTestRenderer;
+      act(() => {
+        r = TestRenderer.create(
+          React.createElement(ComputerDockVisual, { view, isRtl: false, isDark: false, trayWidth: 380 }),
+        );
+      });
+      expect(r.root.findByProps({ testID: 'session-computer-dock' }).props.style.height).toBe(52);
+      expect(r.root.findByProps({ testID: 'computer-dock-band' }).props.style.height).toBe(44);
+      expect(r.root.findAllByProps({ testID: s.expectedOrb })).toHaveLength(1);
+      expect(r.root.findByProps({ testID: 'computer-dock-label' }).props.children).toBe(s.expectedLabel);
+      act(() => r.unmount());
+    }
+
+    // Inactive sheet shows Wake computer button that invokes startProjectSession
+    useComputerSheetStore.setState({ openSessionId: 'sess-stopped', initialTab: 'steps', originRect: null });
+    let sheetR!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      sheetR = TestRenderer.create(
+        React.createElement(ComputerSheet, {
+          sessionId: 'sess-stopped',
+          turns: [],
+          isBusy: false,
+          sandboxUrl: 'https://api.example.com/v1/p/e/8000',
+          sandboxStatus: 'stopped',
+          projectId: 'proj-1',
+          projectSessionId: 'psess-1',
+        }),
+      );
+    });
+    expect(sheetR.root.findAllByProps({ testID: 'computer-sheet-inactive' })).toHaveLength(1);
+    await act(async () => {
+      sheetR.root.findByProps({ testID: 'computer-sheet-wake-button' }).props.onPress();
+      await Promise.resolve();
+    });
+    expect(wakeCalls).toBe(1);
+    act(() => sheetR.unmount());
   });
 });

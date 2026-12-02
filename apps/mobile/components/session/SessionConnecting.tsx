@@ -75,6 +75,9 @@ import { turnStoppedBy } from '@/lib/session/turn-stop';
 import { formatImageElapsed, type ConnectFailureActionKind, type SessionImageStep } from '@/lib/session/connect-step';
 import { mintWireMessageId } from '@/lib/session/wire-message-id';
 import { notifyDaytonaReconnectRequired } from '@/lib/onboarding/daytona-client';
+import { ComputerDockShell, ComputerDockVisual } from '@/components/session/computer/ComputerDock';
+import { getComputerCopy, type ComputerDockView } from '@/lib/session/computer-steps';
+import { useLanguage } from '@/contexts';
 
 const DAYTONA_DASHBOARD_BILLING_URL = 'https://app.daytona.io/dashboard/billing';
 
@@ -181,10 +184,12 @@ export function SessionConnecting({
     return (
       <View style={{ flex: 1 }} className="bg-background">
         <FloatingComposerArea>
-          {imageStep ? <ImageStatus step={imageStep} /> : statusLabel ? <WakingStatus label={statusLabel} /> : null}
-          <View className="px-4 pb-3 pt-1">
-            <WakingComposer projectId={projectId} projectSessionId={projectSessionId} />
-          </View>
+          <WakingDockComposer
+            imageStep={imageStep}
+            statusLabel={statusLabel}
+            projectId={projectId}
+            projectSessionId={projectSessionId}
+          />
         </FloatingComposerArea>
       </View>
     );
@@ -254,10 +259,12 @@ export function SessionConnecting({
         <View style={{ height: insets.bottom }} />
       ) : (
         <FloatingComposerArea onHeight={setBottomHeight}>
-          {imageStep ? <ImageStatus step={imageStep} /> : statusLabel ? <WakingStatus label={statusLabel} /> : null}
-          <View className="px-4 pb-3 pt-1">
-            <WakingComposer projectId={projectId} projectSessionId={projectSessionId} />
-          </View>
+          <WakingDockComposer
+            imageStep={imageStep}
+            statusLabel={statusLabel}
+            projectId={projectId}
+            projectSessionId={projectSessionId}
+          />
         </FloatingComposerArea>
       )}
     </View>
@@ -293,18 +300,26 @@ function FloatingComposerArea({ children, onHeight }: { children: React.ReactNod
 }
 
 /**
- * Interactive composer while the computer wakes: lets the user type and queue
- * a message into the durable server inbox (`POST .../prompts`), which delivers
- * automatically as soon as the sandbox becomes ready. Falls back to disabled
- * only before a session id exists.
+ * Single 3-plane waking dock + composer: folds the waking status and the
+ * "Messages are queued" / "N messages queued" notice into ONE strip matching
+ * `ComputerDock` (no second banner above the composer).
  */
-function WakingComposer({
+function WakingDockComposer({
+  imageStep,
+  statusLabel,
   projectId,
   projectSessionId,
 }: {
+  imageStep?: SessionImageStep | null;
+  statusLabel?: string | null;
   projectId?: string;
   projectSessionId?: string;
 }) {
+  const { colorScheme } = useColorScheme();
+  const isDark = colorScheme === 'dark';
+  const { currentLanguage } = useLanguage();
+  const copy = React.useMemo(() => getComputerCopy(currentLanguage), [currentLanguage]);
+
   const [draft, setDraft] = React.useState('');
   const [sending, setSending] = React.useState(false);
   const [queuedCount, setQueuedCount] = React.useState(0);
@@ -336,49 +351,39 @@ function WakingComposer({
     }
   }, [draft, projectId, projectSessionId, sending]);
 
-  return (
-    <View style={{ gap: 6 }}>
-      {queuedCount > 0 ? (
-        <Text variant="muted" className="px-2 text-xs">
-          {queuedCount === 1
-            ? '1 message queued — will run automatically when ready.'
-            : `${queuedCount} messages queued — will run automatically when ready.`}
-        </Text>
-      ) : null}
-      {queueError ? (
-        <Text className="px-2 text-xs text-destructive">{queueError}</Text>
-      ) : null}
-      <Composer
-        value={draft}
-        onChangeText={setDraft}
-        onSubmit={() => void handleSubmit()}
-        disabled={!canQueue || sending}
-        onAttach={noop}
-      />
-    </View>
-  );
-}
+  const showWakingDock = !imageStep && Boolean(statusLabel || queuedCount > 0 || queueError);
+  const wakingView = React.useMemo<ComputerDockView>(() => {
+    const detail = queueError ?? copy.wakingQueued(queuedCount);
+    const label = copy.waking;
+    return {
+      dotColor: queueError ? 'red' : 'amber',
+      dotAnimated: false,
+      previewDimmed: false,
+      label,
+      detail,
+      accessibilityLabel: `${copy.computerTitle}: ${label}, ${detail}`,
+      preview: { kind: 'inactive', reason: queueError ? 'error' : 'waking' },
+    };
+  }, [copy, queuedCount, queueError]);
 
-/**
- * What the computer is doing: a card above the composer with the composer
- * card's own surface (`COMPOSER_CARD_CLASS`), so the two read as a pair. The
- * dot sits on the first line of text, the words on the composer's text inset.
- */
-function WakingStatus({ label }: { label: string }) {
   return (
-    <View className="px-4 pb-2" accessibilityLiveRegion="polite">
-      <View className={COMPOSER_CARD_CLASS}>
-        <View className="flex-row items-start gap-2.5 px-2 py-1">
-          {/* One text line tall (leading-5), so the dot centres on the first line. */}
-          <View className="h-5 justify-center">
-            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: THEME.accent.yellow }} />
-          </View>
-          <Text variant="muted" className="flex-1 leading-5" numberOfLines={2}>
-            {label}
-          </Text>
+    <>
+      {imageStep ? <ImageStatus step={imageStep} /> : null}
+      <ComputerDockShell active={showWakingDock}>
+        {showWakingDock ? (
+          <ComputerDockVisual view={wakingView} isRtl={copy.isRtl} isDark={isDark} />
+        ) : null}
+        <View style={{ zIndex: 1 }} className="px-4 pb-3 pt-1">
+          <Composer
+            value={draft}
+            onChangeText={setDraft}
+            onSubmit={() => void handleSubmit()}
+            disabled={!canQueue || sending}
+            onAttach={noop}
+          />
         </View>
-      </View>
-    </View>
+      </ComputerDockShell>
+    </>
   );
 }
 
@@ -488,12 +493,12 @@ function SavedThread({
             <ConnectErrorState error={error} onCancel={onCancel} onRestart={onRestart} restarting={restarting} sessionId={sessionId} />
           </View>
         ) : (
-          <>
-            {imageStep ? <ImageStatus step={imageStep} /> : statusLabel ? <WakingStatus label={statusLabel} /> : null}
-            <View className="px-4 pb-3 pt-1">
-              <WakingComposer projectId={projectId} projectSessionId={projectSessionId} />
-            </View>
-          </>
+          <WakingDockComposer
+            imageStep={imageStep}
+            statusLabel={statusLabel}
+            projectId={projectId}
+            projectSessionId={projectSessionId}
+          />
         )}
       </FloatingComposerArea>
 

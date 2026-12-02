@@ -10,7 +10,7 @@
  * Never streams video while only the dock is visible.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { authenticatedRequest } from '@kortix/sdk';
 
@@ -40,9 +40,20 @@ export function useDesktopThumbnail(
   enabled: boolean,
 ): string | null {
   const [uri, setUri] = useState<string | null>(null);
+  const lastUrlRef = useRef<string | null>(screenshotUrl);
   const [foreground, setForeground] = useState<boolean>(
     () => AppState.currentState === 'active',
   );
+
+  // Retain the last real frame when polling pauses (`working -> ready`), so
+  // the ready window shows the last real frame dimmed; reset only when
+  // switching to a different sandbox URL.
+  useEffect(() => {
+    if (lastUrlRef.current !== screenshotUrl) {
+      lastUrlRef.current = screenshotUrl;
+      setUri(null);
+    }
+  }, [screenshotUrl]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next: AppStateStatus) => {

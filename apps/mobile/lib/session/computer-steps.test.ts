@@ -104,7 +104,7 @@ describe('computer-steps pure reducer & mapper', () => {
     expect(dock.detail).toBeNull();
     expect(dock.dotColor).toBe('blue');
     expect(dock.dotAnimated).toBe(true);
-    expect(dock.compact).toBe(false);
+    expect(dock.previewDimmed).toBe(false);
     expect(dock.preview.kind).toBe('inactive');
   });
 
@@ -183,11 +183,50 @@ describe('computer-steps pure reducer & mapper', () => {
     expect(idleState.steps[2].humanDetail).toBe('index.ts');
     expect(idleState.steps[2].diffLines?.some((l) => l.type === 'added' && l.text === 'const b = 3;')).toBe(true);
 
-    // Idle dock is compact (slim strip), green solid dot
-    const idleDock = deriveComputerDockView(idleState, 'en');
-    expect(idleDock.compact).toBe(true);
-    expect(idleDock.dotColor).toBe('green');
-    expect(idleDock.dotAnimated).toBe(false);
+    // Ready dock: green static orb, "Ready", dimmed last preview, full a11y label with step count
+    const readyDock = deriveComputerDockView(idleState, 'en', undefined, 'data:image/png;base64,AAA');
+    expect(readyDock.dotColor).toBe('green');
+    expect(readyDock.dotAnimated).toBe(false);
+    expect(readyDock.previewDimmed).toBe(true);
+    expect(readyDock.label).toBe('Ready');
+    expect(readyDock.accessibilityLabel).toContain('3 steps');
+
+    // Waking dock: amber static orb, "Waking the computer" + queued notice folded in
+    const wakingState = deriveComputerState({
+      turns: [],
+      isBusy: false,
+      sandboxUrl: 'https://api.example.com/v1/p/ext-123/8000',
+      reachability: { checked: true, reachable: false, connection: 'waking' },
+    });
+    const wakingDock = deriveComputerDockView(wakingState, 'en', undefined, null, 2);
+    expect(wakingDock.dotColor).toBe('amber');
+    expect(wakingDock.dotAnimated).toBe(false);
+    expect(wakingDock.label).toBe('Waking the computer');
+    expect(wakingDock.detail).toBe('2 queued');
+
+    // Inactive (stopped/archived) dock: grey static orb, "Computer is inactive"
+    const stoppedState = deriveComputerState({
+      turns: [],
+      isBusy: false,
+      sandboxUrl: 'https://api.example.com/v1/p/ext-123/8000',
+      sandboxStatus: 'stopped',
+    });
+    const stoppedDock = deriveComputerDockView(stoppedState, 'en');
+    expect(stoppedDock.dotColor).toBe('grey');
+    expect(stoppedDock.dotAnimated).toBe(false);
+    expect(stoppedDock.label).toBe('Computer is inactive');
+
+    // Typed error dock: red static orb + short typed reason
+    const creditsErr = deriveComputerState({
+      turns: [],
+      isBusy: false,
+      connectError: { code: 'DAYTONA_ORG_SUSPENDED', title: 'Suspended', message: 'Add credits' },
+    });
+    const errDock = deriveComputerDockView(creditsErr, 'en');
+    expect(errDock.dotColor).toBe('red');
+    expect(errDock.dotAnimated).toBe(false);
+    expect(errDock.label).toBe('Out of credits');
+    expect(errDock.accessibilityLabel).toContain('Add credits');
 
     // Captions & titles in EN and AR
     expect(getComputerCopy('en').computerTitleFor('My Kortix')).toBe("My Kortix's computer");
@@ -217,9 +256,11 @@ describe('computer-steps pure reducer & mapper', () => {
       isBusy: false,
     });
     expect(restricted.status).toBe('network_restricted');
-    expect(deriveComputerDockView(restricted, 'en').detail).toBe(
-      'network restricted by your Daytona plan: google.com',
-    );
+    const nrDock = deriveComputerDockView(restricted, 'en');
+    expect(nrDock.dotColor).toBe('red');
+    expect(nrDock.label).toBe('Network restricted');
+    expect(nrDock.detail).toBe('google.com');
+    expect(nrDock.accessibilityLabel).toContain('network restricted by your Daytona plan: google.com');
 
     const huge = Array.from({ length: 50_000 }, (_, i) => `line ${i}: log`).join('\n');
     const trunc = truncateStepText(huge);
