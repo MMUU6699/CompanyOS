@@ -357,10 +357,14 @@ function WakingDockComposer({
     const label = copy.waking;
     return {
       dotColor: queueError ? 'red' : 'amber',
-      dotAnimated: false,
+      dotAnimated: !queueError,
+      pulseMode: queueError ? 'alert' : 'breathe',
       previewDimmed: false,
       label,
       detail,
+      stepCount: 0,
+      canOpenLiveDesktop: false,
+      canWake: false,
       accessibilityLabel: `${copy.computerTitle}: ${label}, ${detail}`,
       preview: { kind: 'inactive', reason: queueError ? 'error' : 'waking' },
     };

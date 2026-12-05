@@ -149,6 +149,10 @@ export interface ComputerState {
 
 export type ComputerDockDotColor = 'blue' | 'green' | 'grey' | 'amber' | 'red';
 
+export type ComputerPulseMode = 'heartbeat' | 'breathe' | 'steady' | 'dormant' | 'alert';
+
+export type ComputerSurfaceFilter = 'all' | ComputerSurface;
+
 export type ComputerDockPreview =
   | { kind: 'terminal'; lines: string[] }
   | { kind: 'browser'; host: string; pageTitle?: string; screenshotUrl?: string; restricted?: boolean }
@@ -162,10 +166,14 @@ export type ComputerDockPreview =
 export interface ComputerDockView {
   dotColor: ComputerDockDotColor;
   dotAnimated: boolean;
+  pulseMode: ComputerPulseMode;
   /** True when the window should dim its last real frame (e.g. `ready`). */
   previewDimmed: boolean;
   label: string;
   detail: string | null;
+  stepCount: number;
+  canOpenLiveDesktop: boolean;
+  canWake: boolean;
   accessibilityLabel: string;
   preview: ComputerDockPreview;
 }
@@ -174,6 +182,52 @@ export type ComputerTranslator = (
   key: string,
   options?: Record<string, string | number>,
 ) => string;
+
+/**
+ * Normalizes raw agent slugs (e.g. `mykortix`, `my-kortix`, `meta`) into
+ * clean display names (`My Kortix`, `Kortix`) so sheet titles and captions
+ * never expose raw lowercase internal identifiers.
+ */
+export function formatComputerOwnerName(agentName?: string | null): string {
+  const trimmed = agentName?.trim() ?? '';
+  if (!trimmed) return 'Kortix';
+  const normalized = trimmed.toLowerCase().replace(/[\s_-]+/g, '');
+  if (normalized === 'mykortix' || normalized === 'meta') return 'My Kortix';
+  if (normalized === 'kortix') return 'Kortix';
+  return trimmed;
+}
+
+/**
+ * Counts steps per surface so `ComputerSheet` can render filter chips only
+ * when activity actually spans multiple surfaces.
+ */
+export function computeSurfaceCounts(
+  steps: ReadonlyArray<ComputerStep>,
+): { total: number; bySurface: Record<ComputerSurface, number>; distinctSurfaces: number } {
+  const bySurface: Record<ComputerSurface, number> = {
+    browser: 0,
+    terminal: 0,
+    files: 0,
+    mcp: 0,
+  };
+  for (let i = 0; i < steps.length; i++) {
+    bySurface[steps[i].surface] += 1;
+  }
+  let distinctSurfaces = 0;
+  if (bySurface.browser > 0) distinctSurfaces += 1;
+  if (bySurface.terminal > 0) distinctSurfaces += 1;
+  if (bySurface.files > 0) distinctSurfaces += 1;
+  if (bySurface.mcp > 0) distinctSurfaces += 1;
+  return { total: steps.length, bySurface, distinctSurfaces };
+}
+
+export function filterStepsBySurface(
+  steps: ReadonlyArray<ComputerStep>,
+  filter: ComputerSurfaceFilter,
+): ComputerStep[] {
+  if (filter === 'all') return steps.slice();
+  return steps.filter((step) => step.surface === filter);
+}
 
 // ─── Localization & RTL ──────────────────────────────────────────────────────
 
@@ -188,6 +242,7 @@ export interface ComputerCopy {
   waking: string;
   wakingQueued: (queuedCount?: number) => string;
   wakeAction: string;
+  wakeShort: string;
   wakingAction: string;
   stopped: string;
   offline: string;
@@ -204,11 +259,20 @@ export interface ComputerCopy {
   waitingForInstructions: string;
   emptyTitle: string;
   emptyHint: string;
+  openLiveDesktop: string;
+  liveShort: string;
   offlineHint: string;
   stoppedHint: string;
   wakingHint: string;
   modeLive: string;
   modeSteps: string;
+  filterAll: string;
+  surfaceLabel: (surface: ComputerSurface) => string;
+  copyAction: string;
+  copiedAction: string;
+  stepListOpen: string;
+  stepListClose: string;
+  refreshStream: string;
   takeControl: string;
   controllingBanner: string;
   returnControl: string;
@@ -239,10 +303,24 @@ export interface ComputerCopy {
   closeLabel: string;
 }
 
+const EN_SURFACE_LABELS: Record<ComputerSurface, string> = {
+  browser: 'Browser',
+  terminal: 'Terminal',
+  files: 'Files',
+  mcp: 'Tools',
+};
+
+const AR_SURFACE_LABELS: Record<ComputerSurface, string> = {
+  browser: 'المتصفح',
+  terminal: 'الطرفية',
+  files: 'الملفات',
+  mcp: 'الأدوات',
+};
+
 const EN_COPY: ComputerCopy = {
   isRtl: false,
   computerTitle: "Kortix's computer",
-  computerTitleFor: (name) => `${name && name.trim() ? name.trim() : 'Kortix'}'s computer`,
+  computerTitleFor: (name) => `${formatComputerOwnerName(name)}'s computer`,
   working: 'Working',
   idle: 'Ready',
   readySubtitle: 'Ready',
@@ -255,6 +333,7 @@ const EN_COPY: ComputerCopy = {
         : `${count} queued`
       : 'Messages queued',
   wakeAction: 'Wake computer',
+  wakeShort: 'Wake',
   wakingAction: 'Waking…',
   stopped: 'Computer is inactive',
   offline: 'Offline',
@@ -275,11 +354,20 @@ const EN_COPY: ComputerCopy = {
   waitingForInstructions: 'Waiting for instructions',
   emptyTitle: 'Computer is ready',
   emptyHint: 'Terminal commands, browser sessions, and file edits appear here as they run.',
+  openLiveDesktop: 'Open live view',
+  liveShort: 'Live',
   offlineHint: 'Reconnect to the network to view live updates.',
   stoppedHint: 'Send a message to wake this session’s cloud computer.',
   wakingHint: 'Starting the sandbox runtime. Queued messages run automatically once ready.',
   modeLive: 'Live view',
   modeSteps: 'Steps',
+  filterAll: 'All',
+  surfaceLabel: (surface) => EN_SURFACE_LABELS[surface],
+  copyAction: 'Copy',
+  copiedAction: 'Copied',
+  stepListOpen: 'All steps',
+  stepListClose: 'Back to step',
+  refreshStream: 'Refresh stream',
   takeControl: 'Take control',
   controllingBanner: 'You are controlling',
   returnControl: 'Return control',
@@ -292,7 +380,7 @@ const EN_COPY: ComputerCopy = {
   desktopNoDesktopHint: 'This sandbox image does not run a graphical desktop. Use Steps to follow commands and files.',
   desktopUnreachableTitle: 'Desktop is not answering',
   desktopUnreachableHint: 'The session desktop may still be booting or disconnected.',
-  desktopIdleHint: 'Desktop is idle. Open a website or app to watch it here live.',
+  desktopIdleHint: 'Desktop is idle. Open a website or app to watch it live.',
   reconnect: 'Retry',
   retryStream: 'Retry stream',
   detailsShow: 'Details',
@@ -313,7 +401,7 @@ const EN_COPY: ComputerCopy = {
 const AR_COPY: ComputerCopy = {
   isRtl: true,
   computerTitle: 'حاسوب Kortix',
-  computerTitleFor: (name) => `حاسوب ${name && name.trim() ? name.trim() : 'Kortix'}`,
+  computerTitleFor: (name) => `حاسوب ${formatComputerOwnerName(name)}`,
   working: 'يعمل الآن',
   idle: 'جاهز',
   readySubtitle: 'جاهز',
@@ -326,6 +414,7 @@ const AR_COPY: ComputerCopy = {
         : `${count} رسائل في الانتظار`
       : 'الرسائل في الانتظار',
   wakeAction: 'تشغيل الحاسوب',
+  wakeShort: 'تشغيل',
   wakingAction: 'جارٍ التشغيل…',
   stopped: 'الحاسوب غير نشط',
   offline: 'غير متصل',
@@ -346,11 +435,20 @@ const AR_COPY: ComputerCopy = {
   waitingForInstructions: 'بانتظار التعليمات',
   emptyTitle: 'الحاسوب جاهز',
   emptyHint: 'ستظهر أوامر الطرفية وجلسات المتصفح وتعديلات الملفات هنا أثناء التنفيذ.',
+  openLiveDesktop: 'فتح العرض المباشر',
+  liveShort: 'مباشر',
   offlineHint: 'أعد الاتصال بالشبكة لمتابعة التحديثات المباشرة.',
   stoppedHint: 'أرسل رسالة لتشغيل الحاسوب السحابي لهذه الجلسة.',
   wakingHint: 'جارٍ تجهيز بيئة التشغيل. ستعمل الرسائل تلقائياً فور الجاهزية.',
   modeLive: 'عرض مباشر',
   modeSteps: 'الخطوات',
+  filterAll: 'الكل',
+  surfaceLabel: (surface) => AR_SURFACE_LABELS[surface],
+  copyAction: 'نسخ',
+  copiedAction: 'تم النسخ',
+  stepListOpen: 'كل الخطوات',
+  stepListClose: 'العودة للخطوة',
+  refreshStream: 'تحديث البث',
   takeControl: 'التحكم المباشر',
   controllingBanner: 'أنت تتحكم الآن',
   returnControl: 'إنهاء التحكم',
@@ -1439,7 +1537,7 @@ export function formatComputerSheetCaption(
   locale?: string | null,
 ): string {
   const copy = getComputerCopy(locale);
-  const name = agentName && agentName.trim() ? agentName.trim() : 'Kortix';
+  const name = formatComputerOwnerName(agentName);
   if (!step) return copy.waitingForInstructions;
 
   const isAr = copy.isRtl;
@@ -1559,6 +1657,7 @@ export function deriveComputerDockView(
   const copy = getComputerCopy(locale);
   const preview = buildMiniPreview(state, liveScreenshotUri);
   const stepCount = state.steps.length;
+  const hasDesktop = Boolean(state.desktopProxyUrl);
 
   switch (state.status) {
     case 'working': {
@@ -1567,9 +1666,13 @@ export function deriveComputerDockView(
       return {
         dotColor: 'blue',
         dotAnimated: true,
+        pulseMode: 'heartbeat',
         previewDimmed: false,
         label,
         detail,
+        stepCount,
+        canOpenLiveDesktop: hasDesktop,
+        canWake: false,
         accessibilityLabel: buildDockAccessibilityLabel(copy, label, detail, stepCount),
         preview,
       };
@@ -1580,9 +1683,13 @@ export function deriveComputerDockView(
       return {
         dotColor: 'red',
         dotAnimated: false,
+        pulseMode: 'alert',
         previewDimmed: true,
         label,
         detail,
+        stepCount,
+        canOpenLiveDesktop: hasDesktop,
+        canWake: false,
         accessibilityLabel: buildDockAccessibilityLabel(
           copy,
           label,
@@ -1597,10 +1704,14 @@ export function deriveComputerDockView(
       const detail = copy.wakingQueued(queuedCount);
       return {
         dotColor: 'amber',
-        dotAnimated: false,
+        dotAnimated: true,
+        pulseMode: 'breathe',
         previewDimmed: false,
         label,
         detail,
+        stepCount,
+        canOpenLiveDesktop: false,
+        canWake: false,
         accessibilityLabel: buildDockAccessibilityLabel(copy, label, detail, stepCount),
         preview,
       };
@@ -1611,9 +1722,13 @@ export function deriveComputerDockView(
       return {
         dotColor: 'red',
         dotAnimated: false,
+        pulseMode: 'alert',
         previewDimmed: false,
         label,
         detail,
+        stepCount,
+        canOpenLiveDesktop: false,
+        canWake: false,
         accessibilityLabel: buildDockAccessibilityLabel(
           copy,
           label,
@@ -1628,9 +1743,13 @@ export function deriveComputerDockView(
       return {
         dotColor: 'grey',
         dotAnimated: false,
+        pulseMode: 'dormant',
         previewDimmed: false,
         label,
         detail: null,
+        stepCount,
+        canOpenLiveDesktop: false,
+        canWake: false,
         accessibilityLabel: buildDockAccessibilityLabel(copy, label, null, stepCount),
         preview,
       };
@@ -1640,9 +1759,13 @@ export function deriveComputerDockView(
       return {
         dotColor: 'grey',
         dotAnimated: false,
+        pulseMode: 'dormant',
         previewDimmed: false,
         label,
         detail: null,
+        stepCount,
+        canOpenLiveDesktop: false,
+        canWake: true,
         accessibilityLabel: buildDockAccessibilityLabel(copy, label, null, stepCount),
         preview,
       };
@@ -1652,9 +1775,13 @@ export function deriveComputerDockView(
       return {
         dotColor: 'green',
         dotAnimated: false,
+        pulseMode: 'steady',
         previewDimmed: true,
         label,
         detail: null,
+        stepCount,
+        canOpenLiveDesktop: hasDesktop,
+        canWake: false,
         accessibilityLabel: buildDockAccessibilityLabel(copy, label, null, stepCount),
         preview,
       };
@@ -1666,9 +1793,13 @@ export function deriveComputerDockView(
       return {
         dotColor: 'green',
         dotAnimated: false,
+        pulseMode: 'steady',
         previewDimmed: true,
         label,
         detail,
+        stepCount,
+        canOpenLiveDesktop: hasDesktop,
+        canWake: false,
         accessibilityLabel: buildDockAccessibilityLabel(copy, label, detail, stepCount),
         preview,
       };

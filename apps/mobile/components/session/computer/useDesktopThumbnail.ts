@@ -17,23 +17,9 @@ import { authenticatedRequest } from '@kortix/sdk';
 import { API_URL } from '@/api/config';
 import { isTrustedProxyUrl } from '@/lib/utils/html-embed';
 
-const THUMBNAIL_POLL_MS = 2_000; // 0.5 fps (strictly <= 1 fps)
+import { arrayBufferToBase64 } from './base64';
 
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const b0 = bytes[i];
-    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
-    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
-    out += chars[b0 >> 2];
-    out += chars[((b0 & 3) << 4) | (b1 >> 4)];
-    out += i + 1 < bytes.length ? chars[((b1 & 15) << 2) | (b2 >> 6)] : '=';
-    out += i + 2 < bytes.length ? chars[b2 & 63] : '=';
-  }
-  return out;
-}
+const THUMBNAIL_POLL_MS = 2_000; // 0.5 fps (strictly <= 1 fps)
 
 export function useDesktopThumbnail(
   screenshotUrl: string | null,

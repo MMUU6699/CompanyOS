@@ -1,24 +1,19 @@
 /**
- * ComputerDock — 3-plane status tray + protruding miniature computer window.
+ * ComputerDock — Flush architectural computer banner above the Composer card.
  *
- * Design philosophy ("the computer is a window, not a badge"):
- * 1. Plane 1 (Status Tray, z=0): quiet, flat, hairline, theme-tinted muted
- *    surface behind the composer card. Constant 44dp visible band height across
- *    all active states; only mount/unmount animates.
- * 2. Plane 2 (Composer Card, z=1): primary surface (`SessionChatInput`,
- *    untouched). Never covered, never moves.
- * 3. Plane 3 (Computer Window, z=10): 60x40dp (3:2) miniature viewport rising
- *    8dp above the tray's top edge. The ONLY element with a shadow (soft
- *    elevation in light mode; lighter 1px rim + faint glow in dark mode).
- *
- * Android clipping & touch safety:
- * - Protrusion (8dp) + top shadow bleed (4dp) are reserved INSIDE the dock
- *   slot height (52dp, zero negative margins, zero `overflow: 'hidden'` on
- *   ancestors), so Android never clips the window/shadow and delivers touches
- *   across the full 52dp target (including the protruding top 8dp).
- * - Because `session-composer-area` measures the full 52dp slot via `onLayout`,
- *   the chat list's bottom inset (`endPaddingStyle`) automatically includes
- *   both the band and the protrusion.
+ * Design philosophy ("unified flat instrument, living core, zero clutter"):
+ * 1. Flush Concentric Crown: Sits cleanly inside the top `44dp` band of the
+ *    shared `rounded-3xl` hairline shell (`ComputerDockShell`) directly above
+ *    `SessionChatInput` — zero protruding floating box, zero drop shadow, full
+ *    light/dark and LTR/RTL parity with Kortix's flat surface ladder.
+ * 2. Living Biometric Core (`VitalPulseOrb`): 5-layer cardiac-rhythm indicator
+ *    that conveys live activity through asymmetric lub-dub pulse waves (working),
+ *    calm breathing (waking), poised crystalline presence (ready), hollow ring
+ *    (inactive/offline), or crisp alert framing (error).
+ * 3. Direct Functionality: Shows humanized live status + contextual detail
+ *    (optional flush inline micro-thumbnail during active browser streaming),
+ *    tabular step count, 1-tap `Live` quick-launch pill straight to Live view,
+ *    and 1-tap `Wake` when the cloud computer is sleeping.
  */
 
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -28,28 +23,24 @@ import Reanimated, {
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withRepeat,
-  withSequence,
   withTiming,
 } from 'react-native-reanimated';
 import { useColorScheme } from 'nativewind';
 import type { SessionLogTurn } from '@kortix/sdk';
 
-import { monoFont } from '@/components/session/tool/shared/styles';
+import { KortixLoader } from '@/components/kortix/kortix-loader';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import { useLanguage } from '@/contexts';
 import { useSandboxReachability } from '@/hooks/useSandboxReachability';
 import { haptics } from '@/lib/haptics';
-import { useOnlineStatus } from '@/lib/network/use-online-status';
 import {
-  CpuIcon,
-  FileCodeIcon,
-  GlobeIcon,
-  MonitorIcon,
-  WarningCircleIcon,
-  WifiSlashIcon,
+  CaretUpIcon,
+  LightningIcon,
+  MonitorPlayIcon,
 } from '@/lib/icons';
+import { useOnlineStatus } from '@/lib/network/use-online-status';
+import { startProjectSession } from '@/lib/projects/projects-client';
 import {
   computeComputerDockGeometry,
   resolveDockDirectionalLayout,
@@ -60,18 +51,18 @@ import {
   deriveComputerState,
   getComputerCopy,
   shouldShowComputerDock,
-  type ComputerDockDotColor,
-  type ComputerDockPreview,
   type ComputerDockView,
   type DeriveComputerStateInput,
 } from '@/lib/session/computer-steps';
 import { MOTION, THEME, withAlpha } from '@/lib/utils/theme';
 import {
   useComputerSheetStore,
+  type ComputerSheetTab,
   type ComputerWindowRect,
 } from '@/stores/computer-sheet-store';
 
 import { useDesktopThumbnail } from './useDesktopThumbnail';
+import { VitalPulseOrb } from './VitalPulseOrb';
 
 export interface ComputerDockProps {
   sessionId: string;
@@ -80,12 +71,13 @@ export interface ComputerDockProps {
   sandboxUrl?: string;
   sandboxStatus?: DeriveComputerStateInput['sandboxStatus'];
   queuedCount?: number;
+  projectId?: string;
+  projectSessionId?: string;
 }
 
 /**
- * Plane 1 (Status Tray) + Plane 2 (Composer wrapper) container.
- * Renders the quiet, flat, hairline tinted tray behind both `ComputerDock`
- * and `SessionChatInput` without modifying `SessionChatInput.tsx`.
+ * Shared concentric hairline shell wrapping the `44dp` Computer Bar crown and
+ * `SessionChatInput` below it without modifying `SessionChatInput.tsx`.
  */
 export function ComputerDockShell({
   active,
@@ -104,7 +96,6 @@ export function ComputerDockShell({
 
   return (
     <View style={{ position: 'relative' }} testID="session-computer-shell">
-      {/* Plane 1: Status Tray — quiet, flat, hairline, theme-tinted muted surface */}
       <View
         testID="session-computer-tray"
         pointerEvents="none"
@@ -126,117 +117,22 @@ export function ComputerDockShell({
   );
 }
 
-function resolveOrbColor(color: ComputerDockDotColor, isDark: boolean): string {
-  switch (color) {
-    case 'blue':
-      return THEME.accent.blue;
-    case 'green':
-      return THEME.accent.green;
-    case 'amber':
-      return THEME.accent.orange;
-    case 'red':
-      return THEME.accent.red;
-    case 'grey':
-    default:
-      return isDark ? THEME.dark.mutedForeground : THEME.light.mutedForeground;
-  }
-}
-
 /**
- * 10dp orb inside a 20dp soft glow halo.
- * Pulses ONLY when `animated` (working) and `!reducedMotion`.
+ * Flush inline live browser thumbnail (28x18dp, zero protrusion, zero shadow).
+ * Appears only when a real live desktop screenshot frame has been captured.
  */
-const StatusOrb = memo(function StatusOrb({
-  color,
-  animated,
+const InlineMicroPreview = memo(function InlineMicroPreview({
+  uri,
+  dimmed,
   isDark,
   reducedMotion,
   g,
 }: {
-  color: ComputerDockDotColor;
-  animated: boolean;
+  uri: string;
+  dimmed: boolean;
   isDark: boolean;
   reducedMotion: boolean;
   g: ComputerDockGeometry;
-}) {
-  const pulse = useSharedValue(1);
-  const shouldPulse = animated && !reducedMotion;
-
-  useEffect(() => {
-    if (shouldPulse) {
-      pulse.value = withRepeat(
-        withSequence(
-          withTiming(0.42, { duration: 900, easing: Easing.inOut(Easing.ease) }),
-          withTiming(1, { duration: 900, easing: Easing.inOut(Easing.ease) }),
-        ),
-        -1,
-        false,
-      );
-    } else {
-      pulse.value = 1;
-    }
-  }, [shouldPulse, pulse]);
-
-  const haloStyle = useAnimatedStyle(() => ({
-    opacity: shouldPulse ? 0.35 + 0.65 * pulse.value : 0.72,
-    transform: [{ scale: shouldPulse ? 0.86 + 0.24 * pulse.value : 1 }],
-  }));
-
-  const coreStyle = useAnimatedStyle(() => ({
-    opacity: shouldPulse ? 0.78 + 0.22 * pulse.value : 1,
-  }));
-
-  const orbColor = resolveOrbColor(color, isDark);
-  const haloColor = withAlpha(orbColor, isDark ? 0.28 : 0.22);
-
-  return (
-    <View
-      testID={`computer-dock-orb-${color}`}
-      style={{
-        width: g.orbSize,
-        height: g.orbSize,
-        alignItems: 'center',
-        justifyContent: 'center',
-        overflow: 'visible',
-      }}
-    >
-      <Reanimated.View
-        pointerEvents="none"
-        style={[
-          {
-            position: 'absolute',
-            width: g.orbHaloSize,
-            height: g.orbHaloSize,
-            borderRadius: g.orbHaloSize / 2,
-            backgroundColor: haloColor,
-          },
-          haloStyle,
-        ]}
-      />
-      <Reanimated.View
-        style={[
-          {
-            width: g.orbSize,
-            height: g.orbSize,
-            borderRadius: g.orbSize / 2,
-            backgroundColor: orbColor,
-          },
-          coreStyle,
-        ]}
-      />
-    </View>
-  );
-});
-
-/**
- * Crossfading live desktop thumbnail inside the 60x40 miniature window.
- */
-const CrossfadeScreenshot = memo(function CrossfadeScreenshot({
-  uri,
-  reducedMotion,
-}: {
-  uri: string;
-  reducedMotion: boolean;
 }) {
   const [prevUri, setPrevUri] = useState<string | null>(null);
   const currentRef = useRef<string>(uri);
@@ -263,11 +159,24 @@ const CrossfadeScreenshot = memo(function CrossfadeScreenshot({
   }));
 
   return (
-    <View style={{ width: '100%', height: '100%', position: 'relative' }}>
+    <View
+      testID="computer-dock-inline-preview"
+      style={{
+        width: g.previewWidth,
+        height: g.previewHeight,
+        borderRadius: g.previewRadius,
+        borderWidth: 1,
+        borderColor: isDark ? THEME.dark.border : THEME.light.border,
+        backgroundColor: isDark ? THEME.dark.background : THEME.light.background,
+        overflow: 'hidden',
+        opacity: dimmed ? 0.68 : 1,
+        flexShrink: 0,
+      }}
+    >
       {prevUri ? (
         <Image
           source={{ uri: prevUri }}
-          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
+          style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
           resizeMode="cover"
         />
       ) : null}
@@ -283,242 +192,6 @@ const CrossfadeScreenshot = memo(function CrossfadeScreenshot({
   );
 });
 
-/**
- * Plane 3 — 60x40dp (3:2) miniature computer window breaking 8dp above the tray.
- * Highest elevation; the ONLY element with a shadow (or lighter rim + glow in dark).
- */
-const MiniatureWindow = memo(function MiniatureWindow({
-  preview,
-  dimmed,
-  isDark,
-  reducedMotion,
-  g,
-}: {
-  preview: ComputerDockPreview;
-  dimmed: boolean;
-  isDark: boolean;
-  reducedMotion: boolean;
-  g: ComputerDockGeometry;
-}) {
-  const surfaceBg = isDark ? THEME.dark.card : THEME.light.background;
-  const borderColor = isDark
-    ? withAlpha(THEME.dark.foreground, 0.18)
-    : withAlpha(THEME.light.foreground, 0.08);
-  const innerBg = isDark ? THEME.dark.background : THEME.light.surface;
-
-  const shadowStyle = isDark
-    ? {
-        shadowColor: THEME.dark.foreground,
-        shadowOpacity: 0.14,
-        shadowRadius: 6,
-        shadowOffset: { width: 0, height: 2 },
-        elevation: 3,
-      }
-    : {
-        shadowColor: '#000000',
-        shadowOpacity: 0.14,
-        shadowRadius: 8,
-        shadowOffset: { width: 0, height: 3 },
-        elevation: 5,
-      };
-
-  const contentOpacity = dimmed ? 0.62 : 1;
-
-  return (
-    <View
-      testID="computer-dock-window"
-      style={[
-        {
-          width: g.windowWidth,
-          height: g.windowHeight,
-          borderRadius: g.windowRadius,
-          borderWidth: 1,
-          borderColor,
-          backgroundColor: surfaceBg,
-        },
-        shadowStyle,
-      ]}
-    >
-      <View
-        style={{
-          flex: 1,
-          borderRadius: g.windowRadius - 1,
-          overflow: 'hidden',
-          backgroundColor: innerBg,
-          opacity: contentOpacity,
-        }}
-      >
-        {preview.kind === 'browser' && preview.screenshotUrl ? (
-          <CrossfadeScreenshot uri={preview.screenshotUrl} reducedMotion={reducedMotion} />
-        ) : preview.kind === 'browser' ? (
-          <View
-            testID="computer-dock-window-browser"
-            style={{ flex: 1, padding: 5, justifyContent: 'space-between' }}
-          >
-            <View
-              style={{
-                height: 6,
-                borderRadius: 3,
-                backgroundColor: isDark
-                  ? withAlpha(THEME.dark.foreground, 0.1)
-                  : withAlpha(THEME.light.foreground, 0.07),
-              }}
-            />
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-              <Icon
-                as={preview.restricted ? WarningCircleIcon : GlobeIcon}
-                size={11}
-                color={
-                  preview.restricted
-                    ? THEME.accent.red
-                    : isDark
-                      ? THEME.dark.mutedForeground
-                      : THEME.light.mutedForeground
-                }
-              />
-              <Text
-                style={{
-                  fontSize: 7.5,
-                  lineHeight: 10,
-                  color: isDark ? THEME.dark.foreground : THEME.light.foreground,
-                  flex: 1,
-                }}
-                numberOfLines={1}
-                allowFontScaling={false}
-              >
-                {preview.host || 'browser'}
-              </Text>
-            </View>
-            <View
-              style={{
-                height: 5,
-                width: '72%',
-                borderRadius: 2.5,
-                backgroundColor: isDark
-                  ? withAlpha(THEME.dark.foreground, 0.08)
-                  : withAlpha(THEME.light.foreground, 0.05),
-              }}
-            />
-          </View>
-        ) : preview.kind === 'terminal' ? (
-          <View
-            testID="computer-dock-window-terminal"
-            style={{
-              flex: 1,
-              backgroundColor: THEME.dark.background,
-              paddingHorizontal: 5,
-              paddingVertical: 4,
-              justifyContent: 'center',
-              gap: 2,
-            }}
-          >
-            {preview.lines.slice(0, 3).map((line, idx) => (
-              <Text
-                key={idx}
-                numberOfLines={1}
-                allowFontScaling={false}
-                style={{
-                  fontFamily: monoFont,
-                  fontSize: 6.5,
-                  lineHeight: 9,
-                  color: idx === 0 ? THEME.dark.foreground : THEME.dark.mutedForeground,
-                }}
-              >
-                {line}
-              </Text>
-            ))}
-          </View>
-        ) : preview.kind === 'files' ? (
-          <View
-            testID="computer-dock-window-files"
-            style={{
-              flex: 1,
-              paddingHorizontal: 5,
-              paddingVertical: 4,
-              justifyContent: 'center',
-              alignItems: 'center',
-              gap: 3,
-            }}
-          >
-            <Icon
-              as={FileCodeIcon}
-              size={14}
-              color={isDark ? THEME.dark.mutedForeground : THEME.light.mutedForeground}
-            />
-            <Text
-              numberOfLines={1}
-              allowFontScaling={false}
-              style={{
-                fontFamily: monoFont,
-                fontSize: 7,
-                lineHeight: 9,
-                color: isDark ? THEME.dark.foreground : THEME.light.foreground,
-              }}
-            >
-              {preview.fileName}
-            </Text>
-          </View>
-        ) : preview.kind === 'mcp' ? (
-          <View
-            testID="computer-dock-window-tool"
-            style={{
-              flex: 1,
-              paddingHorizontal: 5,
-              justifyContent: 'center',
-              alignItems: 'center',
-              gap: 2,
-            }}
-          >
-            <Icon
-              as={CpuIcon}
-              size={14}
-              color={isDark ? THEME.dark.mutedForeground : THEME.light.mutedForeground}
-            />
-            <Text
-              numberOfLines={1}
-              allowFontScaling={false}
-              style={{
-                fontSize: 7,
-                lineHeight: 9,
-                color: isDark ? THEME.dark.mutedForeground : THEME.light.mutedForeground,
-              }}
-            >
-              {preview.label}
-            </Text>
-          </View>
-        ) : (
-          <View
-            testID="computer-dock-window-inactive"
-            style={{
-              flex: 1,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Icon
-              as={
-                preview.reason === 'offline'
-                  ? WifiSlashIcon
-                  : preview.reason === 'error' || preview.reason === 'network_restricted'
-                    ? WarningCircleIcon
-                    : MonitorIcon
-              }
-              size={18}
-              color={
-                preview.reason === 'error' || preview.reason === 'network_restricted'
-                  ? THEME.accent.red
-                  : isDark
-                    ? withAlpha(THEME.dark.mutedForeground, 0.72)
-                    : withAlpha(THEME.light.mutedForeground, 0.58)
-              }
-            />
-          </View>
-        )}
-      </View>
-    </View>
-  );
-});
-
 export type ComputerDockWindowRef = React.ComponentRef<typeof View>;
 
 export interface ComputerDockVisualProps {
@@ -527,14 +200,19 @@ export interface ComputerDockVisualProps {
   isDark: boolean;
   reducedMotion?: boolean;
   trayWidth?: number;
+  liveLabel?: string;
+  wakeLabel?: string;
+  wakingNow?: boolean;
   onPress?: () => void;
+  onOpenLive?: () => void;
+  onWake?: () => void;
   windowRef?: React.RefObject<ComputerDockWindowRef | null>;
 }
 
 /**
- * Pure presentational dock band + protruding window.
+ * Pure presentational flush Computer Bar.
  * Used by both `ComputerDock` (active thread) and `SessionConnecting` (waking
- * thread), and directly renderable in component tests & visual verification.
+ * thread), and directly renderable in component tests.
  */
 export const ComputerDockVisual = memo(function ComputerDockVisual({
   view,
@@ -542,11 +220,29 @@ export const ComputerDockVisual = memo(function ComputerDockVisual({
   isDark,
   reducedMotion = false,
   trayWidth,
+  liveLabel = 'Live',
+  wakeLabel = 'Wake',
+  wakingNow = false,
   onPress,
+  onOpenLive,
+  onWake,
   windowRef,
 }: ComputerDockVisualProps) {
   const g = useMemo(() => computeComputerDockGeometry(trayWidth), [trayWidth]);
   const dir = useMemo(() => resolveDockDirectionalLayout(g, isRtl), [g, isRtl]);
+
+  const showLiveButton = Boolean(view.canOpenLiveDesktop && onOpenLive);
+  const showWakeButton = Boolean(view.canWake && onWake);
+  const showStepCount = view.stepCount > 0;
+  const screenshotUri =
+    view.preview.kind === 'browser' && view.preview.screenshotUrl
+      ? view.preview.screenshotUrl
+      : null;
+
+  const badgeFill = withAlpha(
+    isDark ? THEME.dark.foreground : THEME.light.foreground,
+    isDark ? 0.1 : 0.06,
+  );
 
   return (
     <View
@@ -558,87 +254,75 @@ export const ComputerDockVisual = memo(function ComputerDockVisual({
         overflow: 'visible',
       }}
     >
-      <Pressable
-        testID="session-computer-dock-button"
-        accessibilityRole="button"
-        accessibilityLabel={view.accessibilityLabel}
-        onPress={onPress}
-        disabled={!onPress}
+      <View
+        ref={windowRef}
+        collapsable={false}
+        testID="computer-dock-band"
         style={{
           position: 'absolute',
-          left: 0,
-          right: 0,
-          top: 0,
-          height: g.tapTargetHeight,
-          overflow: 'visible',
+          top: g.trayTop,
+          left: g.trayHorizontalInset,
+          right: g.trayHorizontalInset,
+          height: g.bandHeight,
+          flexDirection: dir.flexDirection,
+          alignItems: 'center',
+          paddingHorizontal: g.rowPaddingHorizontal,
+          gap: g.rowGap,
         }}
-        className="active:opacity-85"
       >
-        {/* Plane 3: Protruding 60x40 miniature window (8dp above tray top) */}
-        <View
-          ref={windowRef}
-          collapsable={false}
-          pointerEvents="none"
+        {/* Primary tappable zone: Living Heart + optional inline preview + Status + Detail + Count */}
+        <Pressable
+          testID="session-computer-dock-button"
+          accessibilityRole="button"
+          accessibilityLabel={view.accessibilityLabel}
+          onPress={onPress}
+          disabled={!onPress}
           style={{
-            position: 'absolute',
-            top: g.windowTop,
-            left: dir.windowLeft,
-            right: dir.windowRight,
-            zIndex: 10,
-          }}
-        >
-          <MiniatureWindow
-            preview={view.preview}
-            dimmed={view.previewDimmed}
-            isDark={isDark}
-            reducedMotion={reducedMotion}
-            g={g}
-          />
-        </View>
-
-        {/* Status orb + label vertically centered in the 44dp BAND (NOT on the window) */}
-        <View
-          testID="computer-dock-band"
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            top: g.trayTop,
-            left: g.trayHorizontalInset,
-            right: g.trayHorizontalInset,
+            flex: 1,
+            minWidth: 0,
             height: g.bandHeight,
-            flexDirection: isRtl ? 'row-reverse' : 'row',
+            flexDirection: dir.flexDirection,
             alignItems: 'center',
-            paddingLeft: isRtl ? dir.statusRowInsetEnd : dir.statusRowInsetStart,
-            paddingRight: isRtl ? dir.statusRowInsetStart : dir.statusRowInsetEnd,
-            gap: g.labelGapFromOrb,
+            gap: g.rowGap,
           }}
+          className="active:opacity-75"
         >
-          <StatusOrb
+          <VitalPulseOrb
             color={view.dotColor}
-            animated={view.dotAnimated}
+            mode={view.pulseMode}
             isDark={isDark}
             reducedMotion={reducedMotion}
-            g={g}
+            size={g.orbStageSize}
           />
+
+          {screenshotUri ? (
+            <InlineMicroPreview
+              uri={screenshotUri}
+              dimmed={view.previewDimmed}
+              isDark={isDark}
+              reducedMotion={reducedMotion}
+              g={g}
+            />
+          ) : null}
 
           <View
             style={{
               flex: 1,
               minWidth: 0,
-              flexDirection: isRtl ? 'row-reverse' : 'row',
-              alignItems: 'baseline',
-              gap: 6,
+              flexDirection: dir.flexDirection,
+              alignItems: 'center',
+              gap: 5,
             }}
           >
             <Text
               testID="computer-dock-label"
               className="shrink-0 font-roobert-medium text-foreground"
               numberOfLines={1}
-              maxFontSizeMultiplier={1.35}
+              maxFontSizeMultiplier={1.3}
               style={{
                 fontSize: g.labelFontSize,
                 lineHeight: 20,
-                textAlign: isRtl ? 'right' : 'left',
+                textAlign: dir.textAlign,
               }}
             >
               {view.label}
@@ -650,19 +334,143 @@ export const ComputerDockVisual = memo(function ComputerDockVisual({
                 variant="muted"
                 className="shrink"
                 numberOfLines={1}
-                maxFontSizeMultiplier={1.35}
+                maxFontSizeMultiplier={1.3}
                 style={{
                   fontSize: g.detailFontSize,
                   lineHeight: 18,
-                  textAlign: isRtl ? 'right' : 'left',
+                  textAlign: dir.textAlign,
                 }}
               >
                 {`· ${view.detail}`}
               </Text>
             ) : null}
           </View>
-        </View>
-      </Pressable>
+
+          {showStepCount ? (
+            <View
+              testID="computer-dock-step-count"
+              style={{
+                minWidth: 20,
+                paddingHorizontal: 5,
+                paddingVertical: 1.5,
+                borderRadius: 6,
+                backgroundColor: badgeFill,
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Text
+                className="font-roobert-medium text-xs text-muted-foreground"
+                style={{ fontVariant: ['tabular-nums'], lineHeight: 15 }}
+                allowFontScaling={false}
+              >
+                {view.stepCount > 99 ? '99+' : String(view.stepCount)}
+              </Text>
+            </View>
+          ) : null}
+        </Pressable>
+
+        {/* Peer contextual action slot (never nested inside main Pressable) */}
+        {showWakeButton ? (
+          <Pressable
+            testID="computer-dock-wake-button"
+            accessibilityRole="button"
+            accessibilityLabel={wakeLabel}
+            disabled={wakingNow}
+            hitSlop={6}
+            onPress={onWake}
+            style={{
+              flexDirection: dir.flexDirection,
+              alignItems: 'center',
+              gap: 4,
+              paddingHorizontal: 10,
+              paddingVertical: 4,
+              borderRadius: 999,
+              backgroundColor: isDark ? THEME.dark.foreground : THEME.light.foreground,
+              opacity: wakingNow ? 0.65 : 1,
+              flexShrink: 0,
+            }}
+            className="active:opacity-80"
+          >
+            {wakingNow ? (
+              <KortixLoader size="small" />
+            ) : (
+              <Icon
+                as={LightningIcon}
+                size={12}
+                color={isDark ? THEME.dark.background : THEME.light.background}
+              />
+            )}
+            <Text
+              className="font-roobert-medium text-xs text-background"
+              style={{ lineHeight: 16 }}
+              numberOfLines={1}
+            >
+              {wakeLabel}
+            </Text>
+          </Pressable>
+        ) : showLiveButton ? (
+          <Pressable
+            testID="computer-dock-live-button"
+            accessibilityRole="button"
+            accessibilityLabel={liveLabel}
+            hitSlop={6}
+            onPress={onOpenLive}
+            style={{
+              flexDirection: dir.flexDirection,
+              alignItems: 'center',
+              gap: 4,
+              paddingHorizontal: 9,
+              paddingVertical: 4,
+              borderRadius: 999,
+              borderWidth: 1,
+              borderColor: isDark ? THEME.dark.border : THEME.light.border,
+              backgroundColor: isDark ? THEME.dark.background : THEME.light.background,
+              flexShrink: 0,
+            }}
+            className="active:opacity-75"
+          >
+            <Icon
+              as={MonitorPlayIcon}
+              size={12}
+              color={
+                view.pulseMode === 'heartbeat'
+                  ? THEME.accent.blue
+                  : isDark
+                    ? THEME.dark.foreground
+                    : THEME.light.foreground
+              }
+            />
+            <Text
+              className="font-roobert-medium text-xs text-foreground"
+              style={{ lineHeight: 16 }}
+              numberOfLines={1}
+            >
+              {liveLabel}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        {onPress ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={view.accessibilityLabel}
+            hitSlop={8}
+            onPress={onPress}
+            style={{
+              width: 20,
+              height: 24,
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+            className="active:opacity-60"
+          >
+            <Icon as={CaretUpIcon} size={13} className="text-muted-foreground" />
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   );
 });
@@ -674,6 +482,8 @@ function ComputerDockImpl({
   sandboxUrl,
   sandboxStatus,
   queuedCount,
+  projectId,
+  projectSessionId,
 }: ComputerDockProps) {
   const { currentLanguage, t } = useLanguage();
   const { colorScheme } = useColorScheme();
@@ -686,6 +496,7 @@ function ComputerDockImpl({
   const openComputer = useComputerSheetStore((s) => s.openComputer);
   const isSheetOpen = useComputerSheetStore((s) => s.openSessionId === sessionId);
   const windowRef = useRef<ComputerDockWindowRef | null>(null);
+  const [wakingNow, setWakingNow] = useState(false);
 
   const copy = useMemo(() => getComputerCopy(currentLanguage), [currentLanguage]);
   const g = useMemo(
@@ -720,7 +531,7 @@ function ComputerDockImpl({
     [state, currentLanguage, t, liveThumbUri, queuedCount],
   );
 
-  // Only appear/disappear animates; band height stays strictly constant across states.
+  // Only mount animates; band height stays strictly constant across states.
   const appearProgress = useSharedValue(reducedMotion ? 1 : 0);
   useEffect(() => {
     if (reducedMotion) {
@@ -735,24 +546,49 @@ function ComputerDockImpl({
 
   const appearStyle = useAnimatedStyle(() => ({
     opacity: appearProgress.value,
-    transform: [{ translateY: (1 - appearProgress.value) * 6 }],
+    transform: [{ translateY: (1 - appearProgress.value) * 4 }],
   }));
 
+  const openWithMeasuredRect = useCallback(
+    (tab: ComputerSheetTab) => {
+      haptics.tap();
+      const node = windowRef.current;
+      if (node && typeof node.measureInWindow === 'function') {
+        node.measureInWindow((x: number, y: number, width: number, height: number) => {
+          const rect: ComputerWindowRect | null =
+            width > 0 && height > 0 ? { x, y, width, height } : null;
+          openComputer(sessionId, tab, rect);
+        });
+        return;
+      }
+      openComputer(sessionId, tab, null);
+    },
+    [openComputer, sessionId],
+  );
+
   const handlePress = useCallback(() => {
-    haptics.tap();
-    const defaultTab =
+    const defaultTab: ComputerSheetTab =
       state.activeSurface === 'browser' && state.desktopProxyUrl ? 'desktop' : 'steps';
-    const node = windowRef.current;
-    if (node && typeof node.measureInWindow === 'function') {
-      node.measureInWindow((x: number, y: number, width: number, height: number) => {
-        const rect: ComputerWindowRect | null =
-          width > 0 && height > 0 ? { x, y, width, height } : null;
-        openComputer(sessionId, defaultTab, rect);
-      });
-      return;
+    openWithMeasuredRect(defaultTab);
+  }, [openWithMeasuredRect, state.activeSurface, state.desktopProxyUrl]);
+
+  const handleOpenLive = useCallback(() => {
+    openWithMeasuredRect('desktop');
+  }, [openWithMeasuredRect]);
+
+  const handleWake = useCallback(async () => {
+    if (!projectId || !projectSessionId || wakingNow) return;
+    haptics.tap();
+    setWakingNow(true);
+    try {
+      await startProjectSession(projectId, projectSessionId, { waitMs: 15_000 });
+    } catch {
+      // Open sheet so the user can see any detailed wake error / retry action.
+      openWithMeasuredRect('steps');
+    } finally {
+      setWakingNow(false);
     }
-    openComputer(sessionId, defaultTab, null);
-  }, [openComputer, sessionId, state.activeSurface, state.desktopProxyUrl]);
+  }, [projectId, projectSessionId, wakingNow, openWithMeasuredRect]);
 
   if (!shouldShowComputerDock({ turns, isBusy, sandboxUrl })) {
     return null;
@@ -766,7 +602,12 @@ function ComputerDockImpl({
         isDark={isDark}
         reducedMotion={reducedMotion}
         trayWidth={g.trayWidth}
+        liveLabel={copy.liveShort}
+        wakeLabel={wakingNow ? copy.wakingAction : copy.wakeShort}
+        wakingNow={wakingNow}
         onPress={handlePress}
+        onOpenLive={dockView.canOpenLiveDesktop ? handleOpenLive : undefined}
+        onWake={projectId && projectSessionId && dockView.canWake ? () => void handleWake() : undefined}
         windowRef={windowRef}
       />
     </Reanimated.View>

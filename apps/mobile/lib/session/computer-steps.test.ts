@@ -183,15 +183,19 @@ describe('computer-steps pure reducer & mapper', () => {
     expect(idleState.steps[2].humanDetail).toBe('index.ts');
     expect(idleState.steps[2].diffLines?.some((l) => l.type === 'added' && l.text === 'const b = 3;')).toBe(true);
 
-    // Ready dock: green static orb, "Ready", dimmed last preview, full a11y label with step count
+    // Ready dock: green steady orb, "Ready", dimmed last preview, stepCount=3, canOpenLiveDesktop=true
     const readyDock = deriveComputerDockView(idleState, 'en', undefined, 'data:image/png;base64,AAA');
     expect(readyDock.dotColor).toBe('green');
     expect(readyDock.dotAnimated).toBe(false);
+    expect(readyDock.pulseMode).toBe('steady');
     expect(readyDock.previewDimmed).toBe(true);
     expect(readyDock.label).toBe('Ready');
+    expect(readyDock.stepCount).toBe(3);
+    expect(readyDock.canOpenLiveDesktop).toBe(true);
+    expect(readyDock.canWake).toBe(false);
     expect(readyDock.accessibilityLabel).toContain('3 steps');
 
-    // Waking dock: amber static orb, "Waking the computer" + queued notice folded in
+    // Waking dock: amber breathing orb, "Waking the computer" + queued notice folded in
     const wakingState = deriveComputerState({
       turns: [],
       isBusy: false,
@@ -200,11 +204,12 @@ describe('computer-steps pure reducer & mapper', () => {
     });
     const wakingDock = deriveComputerDockView(wakingState, 'en', undefined, null, 2);
     expect(wakingDock.dotColor).toBe('amber');
-    expect(wakingDock.dotAnimated).toBe(false);
+    expect(wakingDock.dotAnimated).toBe(true);
+    expect(wakingDock.pulseMode).toBe('breathe');
     expect(wakingDock.label).toBe('Waking the computer');
     expect(wakingDock.detail).toBe('2 queued');
 
-    // Inactive (stopped/archived) dock: grey static orb, "Computer is inactive"
+    // Inactive (stopped/archived) dock: grey dormant orb, "Computer is inactive", canWake=true
     const stoppedState = deriveComputerState({
       turns: [],
       isBusy: false,
@@ -214,9 +219,11 @@ describe('computer-steps pure reducer & mapper', () => {
     const stoppedDock = deriveComputerDockView(stoppedState, 'en');
     expect(stoppedDock.dotColor).toBe('grey');
     expect(stoppedDock.dotAnimated).toBe(false);
+    expect(stoppedDock.pulseMode).toBe('dormant');
+    expect(stoppedDock.canWake).toBe(true);
     expect(stoppedDock.label).toBe('Computer is inactive');
 
-    // Typed error dock: red static orb + short typed reason
+    // Typed error dock: red alert orb + short typed reason
     const creditsErr = deriveComputerState({
       turns: [],
       isBusy: false,
@@ -225,13 +232,16 @@ describe('computer-steps pure reducer & mapper', () => {
     const errDock = deriveComputerDockView(creditsErr, 'en');
     expect(errDock.dotColor).toBe('red');
     expect(errDock.dotAnimated).toBe(false);
+    expect(errDock.pulseMode).toBe('alert');
     expect(errDock.label).toBe('Out of credits');
     expect(errDock.accessibilityLabel).toContain('Add credits');
 
-    // Captions & titles in EN and AR
+    // Captions & humanized titles in EN and AR (including raw `mykortix` slug normalization)
+    expect(getComputerCopy('en').computerTitleFor('mykortix')).toBe("My Kortix's computer");
+    expect(getComputerCopy('ar').computerTitleFor('mykortix')).toBe('حاسوب My Kortix');
     expect(getComputerCopy('en').computerTitleFor('My Kortix')).toBe("My Kortix's computer");
     expect(getComputerCopy('ar').computerTitleFor('My Kortix')).toBe('حاسوب My Kortix');
-    expect(formatComputerSheetCaption('My Kortix', idleState.steps[1], 'en')).toBe(
+    expect(formatComputerSheetCaption('mykortix', idleState.steps[1], 'en')).toBe(
       'My Kortix is using Browser · github.com',
     );
     expect(formatComputerSheetCaption('My Kortix', idleState.steps[1], 'ar')).toBe(

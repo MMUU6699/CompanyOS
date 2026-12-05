@@ -3,22 +3,25 @@
  *
  * - Host-gated mounting (`if (!isOpen) return null`) guarantees `BottomSheetModal`
  *   calls `present()` once on mount and never `dismiss()` before `present()`.
- * - Title: `<agent>'s computer`.
+ * - Normalized title: `My Kortix's computer` / `حاسوب My Kortix` (never raw slugs).
+ * - Single-boundary segmented switcher (`Live view` | `Steps`) matching Kortix's
+ *   flat neutral surface ladder.
  * - Live view (`LiveDesktopViewport`):
  *   1. Probes `/v1/p/:externalId/6901/` before mounting WebView to distinguish
  *      connecting / live / unreachable / no-desktop clearly.
- *   2. Injects a pre-load WebSocket bridge that blocks outbound `sz,w,h`
- *      resize commands so the phone can NEVER hijack the desktop's size.
- *   3. Monitors WebSocket + WebCodecs (`VideoDecoder`) + first frame paint with
- *      a 4.5 s watchdog; if Android WebView lacks WebCodecs H.264 or fails to
- *      paint, automatically falls back to an authenticated 0.8 fps live
- *      `/6901/screenshot` stream (honestly labelled "Live snapshot · View only")
- *      so the user NEVER sees a silent black screen.
- *   4. Follows the web control model: view-only shield by default, explicit
- *      "Take control" -> "You are controlling" -> "Return control" when live
- *      stream is active; unmounts cleanly on close or app background.
- * - Steps view: calm per-surface renderers (Browser / Terminal / Files / Tool),
- *   zero blank cards, collapsed `Details` for verbose outputs, timeline scrubber.
+ *   2. Injects a pre-load bridge (`buildVoxlMobileBridgeJs`) that blocks outbound
+ *      `sz,w,h` resize commands, suppresses voxl's redundant native HUD pills,
+ *      matches Kortix's viewport background, and monitors first frame paint with
+ *      a 4.5 s watchdog before falling back to authenticated 0.8 fps live
+ *      snapshots (`Live snapshot · View only`).
+ *   3. Places status + controls (VitalPulseOrb, Refresh, Take/Return control,
+ *      Full screen) in a clean flush bar BELOW the screen so 0% of the desktop
+ *      or XFCE taskbar is obstructed.
+ * - Steps view (`StepsInspectorPane`):
+ *   - Clean empty state with `VitalPulseOrb` + 1-tap `Open live view` action.
+ *   - Multi-surface filter chips (`All`, `Browser`, `Terminal`, `Files`, `Tools`).
+ *   - 1-tap Copy action (commands/output/URL/file content) via `expo-clipboard`.
+ *   - Chronological step list jump picker + timeline scrubber.
  */
 
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -28,6 +31,7 @@ import {
   Image,
   Linking,
   Pressable,
+  ScrollView,
   View,
   type AppStateStatus,
   type NativeScrollEvent,
@@ -42,6 +46,7 @@ import Reanimated, {
   withTiming,
 } from 'react-native-reanimated';
 import type { BottomSheetModal } from '@gorhom/bottom-sheet';
+import * as Clipboard from 'expo-clipboard';
 import { useColorScheme } from 'nativewind';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -59,46 +64,59 @@ import { Text } from '@/components/ui/text';
 import { useLanguage } from '@/contexts';
 import { useSandboxReachability } from '@/hooks/useSandboxReachability';
 import { haptics } from '@/lib/haptics';
-import { useOnlineStatus } from '@/lib/network/use-online-status';
 import {
   ArrowCounterClockwiseIcon,
   ArrowSquareOutIcon,
+  ArrowsOutSimpleIcon,
   CaretDownIcon,
   CaretLeftIcon,
   CaretRightIcon,
   CaretUpIcon,
+  CheckIcon,
+  CopyIcon,
   CpuIcon,
   FileCodeIcon,
   GlobeIcon,
+  ListIcon,
   LockIcon,
   LockOpenIcon,
   MonitorIcon,
+  MonitorPlayIcon,
   TerminalWindowIcon,
   WarningCircleIcon,
   WifiSlashIcon,
   type AppIcon,
 } from '@/lib/icons';
+import { useOnlineStatus } from '@/lib/network/use-online-status';
 import { notifyDaytonaReconnectRequired } from '@/lib/onboarding/daytona-client';
+import { startProjectSession } from '@/lib/projects/projects-client';
 import { isScrollPinnedToEnd } from '@/lib/session/activity';
 import {
+  computeSurfaceCounts,
+  deriveComputerDockView,
   deriveComputerState,
+  filterStepsBySurface,
   formatComputerSheetCaption,
   getComputerCopy,
   isLocalhostPreviewUrl,
   resolveComputerStepIndex,
   type ComputerCopy,
+  type ComputerStep,
   type ComputerSurface,
+  type ComputerSurfaceFilter,
   type DeriveComputerStateInput,
 } from '@/lib/session/computer-steps';
 import { allowBrowserNavigation, isTrustedProxyUrl } from '@/lib/utils/html-embed';
-import { MOTION, THEME } from '@/lib/utils/theme';
-import { startProjectSession } from '@/lib/projects/projects-client';
+import { MOTION, THEME, withAlpha } from '@/lib/utils/theme';
 import {
   useComputerSheetStore,
   type ComputerWindowRect,
 } from '@/stores/computer-sheet-store';
 import { useTabStore } from '@/stores/tab-store';
 import { useToolPreviewStore } from '@/stores/tool-preview-store';
+
+import { arrayBufferToBase64 } from './base64';
+import { VitalPulseOrb } from './VitalPulseOrb';
 
 const DAYTONA_BILLING_URL = 'https://app.daytona.io/dashboard/billing';
 const SNAP_POINTS = ['92%'];
@@ -122,15 +140,21 @@ const SURFACE_ICONS: Record<ComputerSurface, AppIcon> = {
   mcp: CpuIcon,
 };
 
+const SURFACE_ORDER: ReadonlyArray<ComputerSurface> = ['browser', 'terminal', 'files', 'mcp'];
+
 /**
  * Injected BEFORE voxl's `client.js` loads:
  * 1. Drops outbound `sz,...` resize commands on WebSocket.send so the mobile
  *    viewer NEVER hijacks or shrinks the desktop's resolution.
- * 2. Reports WebCodecs availability, WebSocket open/close/error, and first
+ * 2. Suppresses voxl's own floating HUD/toolbar chrome and matches Kortix's
+ *    viewport ground so zero stray dark buttons or harsh black bars appear.
+ * 3. Reports WebCodecs availability, WebSocket open/close/error, and first
  *    painted frame back to React Native so a silent black screen can never
  *    linger.
  */
-const VOXL_MOBILE_BRIDGE_JS = `
+export function buildVoxlMobileBridgeJs(canvasBg: string): string {
+  const safeBg = JSON.stringify(canvasBg);
+  return `
 (function() {
   if (window.__kortixVoxlBridge) return;
   window.__kortixVoxlBridge = true;
@@ -142,14 +166,61 @@ const VOXL_MOBILE_BRIDGE_JS = `
     } catch (e) {}
   }
 
+  var canvasBg = ${safeBg};
+  function applyEmbedChromeReset() {
+    try {
+      var styleId = 'kortix-voxl-embed-style';
+      if (!document.getElementById(styleId)) {
+        var style = document.createElement('style');
+        style.id = styleId;
+        style.textContent = [
+          'html, body { background: ' + canvasBg + ' !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; }',
+          'body > button, body > nav, body > aside, body > header, body > footer,',
+          '[role="toolbar"], .toolbar, .controls, .hud, .floating, .fab, #toolbar, #controls, #hud, #menu, #fab {',
+          '  display: none !important; opacity: 0 !important; pointer-events: none !important;',
+          '}'
+        ].join('\\n');
+        (document.head || document.documentElement).appendChild(style);
+      }
+      if (document.body) {
+        var nodes = document.body.querySelectorAll('div, button, nav, aside, section');
+        for (var i = 0; i < nodes.length; i++) {
+          var el = nodes[i];
+          if (!el || el.tagName === 'CANVAS' || el.tagName === 'VIDEO') continue;
+          if (el.querySelector && el.querySelector('canvas, video')) continue;
+          var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+          if (!cs) continue;
+          if ((cs.position === 'fixed' || cs.position === 'absolute') && (el.tagName === 'BUTTON' || (el.querySelector && el.querySelector('button, svg')))) {
+            el.style.setProperty('display', 'none', 'important');
+            el.style.setProperty('pointer-events', 'none', 'important');
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', applyEmbedChromeReset);
+  } else {
+    applyEmbedChromeReset();
+  }
+  window.addEventListener('load', applyEmbedChromeReset);
+  if (typeof MutationObserver === 'function') {
+    var obs = new MutationObserver(function() { applyEmbedChromeReset(); });
+    var startObs = function() {
+      if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+    };
+    if (document.body) startObs();
+    else document.addEventListener('DOMContentLoaded', startObs);
+  }
+
   var reportedLive = false;
   var reportedFallback = false;
-  var decodedFrames = 0;
-  var drawnFrames = 0;
 
   function reportLive() {
     if (reportedLive || reportedFallback) return;
     reportedLive = true;
+    applyEmbedChromeReset();
     post({ type: 'voxl_live' });
   }
   function reportFallback(reason) {
@@ -167,7 +238,6 @@ const VOXL_MOBILE_BRIDGE_JS = `
       var origOutput = wrappedInit.output;
       var origError = wrappedInit.error;
       wrappedInit.output = function(frame) {
-        decodedFrames += 1;
         reportLive();
         if (typeof origOutput === 'function') return origOutput.apply(this, arguments);
       };
@@ -189,7 +259,6 @@ const VOXL_MOBILE_BRIDGE_JS = `
     window.CanvasRenderingContext2D.prototype.drawImage = function() {
       var res = origDrawImage.apply(this, arguments);
       if (this && this.canvas && this.canvas.width > 0 && this.canvas.height > 0) {
-        drawnFrames += 1;
         reportLive();
       }
       return res;
@@ -242,21 +311,24 @@ const VOXL_MOBILE_BRIDGE_JS = `
 })();
 true;
 `;
+}
 
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const b0 = bytes[i];
-    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
-    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
-    out += chars[b0 >> 2];
-    out += chars[((b0 & 3) << 4) | (b1 >> 4)];
-    out += i + 1 < bytes.length ? chars[((b1 & 15) << 2) | (b2 >> 6)] : '=';
-    out += i + 2 < bytes.length ? chars[b2 & 63] : '=';
+function stepCopyPayload(step: ComputerStep): string {
+  if (step.surface === 'terminal') {
+    const parts: string[] = [];
+    if (step.command) parts.push(`$ ${step.command}`);
+    if (step.output.text) parts.push(step.output.text);
+    if (step.errorText) parts.push(step.errorText);
+    return parts.join('\n').trim();
   }
-  return out;
+  if (step.surface === 'browser') {
+    return step.url || step.output.text || step.humanDetail;
+  }
+  if (step.surface === 'files') {
+    if (step.output.text) return step.output.text;
+    return step.filePath || step.humanDetail;
+  }
+  return step.output.text || step.argsPreview || step.humanDetail;
 }
 
 export interface ComputerSheetProps {
@@ -357,12 +429,12 @@ function ComputerSheetModal({
   const reducedMotion = Boolean(useReducedMotion());
 
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
+  const [surfaceFilter, setSurfaceFilter] = useState<ComputerSurfaceFilter>('all');
+  const [showStepList, setShowStepList] = useState(false);
   const [mode, setMode] = useState<SheetMode>(initialMode);
   const [wakingNow, setWakingNow] = useState(false);
   const [wakeError, setWakeError] = useState<string | null>(null);
 
-  // Continuity entrance: subtly expand/fade the viewport from the dock window's
-  // measured rect (or clean slide-up + crossfade when unmeasured/reducedMotion).
   const entrance = useSharedValue(reducedMotion ? 1 : 0);
   useEffect(() => {
     if (reducedMotion) {
@@ -375,8 +447,8 @@ function ComputerSheetModal({
     });
   }, [entrance, reducedMotion]);
 
-  const initialScale = originRect ? 0.94 : 0.98;
-  const initialOffsetY = originRect ? 18 : 10;
+  const initialScale = originRect ? 0.96 : 0.985;
+  const initialOffsetY = originRect ? 12 : 8;
   const viewportEntranceStyle = useAnimatedStyle(() => ({
     flex: 1,
     opacity: entrance.value,
@@ -386,7 +458,6 @@ function ComputerSheetModal({
     ],
   }));
 
-  // Present once on mount (never dismiss before present).
   useEffect(() => {
     modalRef.current?.present();
   }, []);
@@ -428,6 +499,24 @@ function ComputerSheetModal({
     [turns, isBusy, isOffline, sandboxUrl, sandboxStatus, reachability, currentLanguage],
   );
 
+  const dockSummary = useMemo(
+    () => deriveComputerDockView(state, currentLanguage),
+    [state, currentLanguage],
+  );
+
+  const surfaceCounts = useMemo(() => computeSurfaceCounts(state.steps), [state.steps]);
+  const filteredSteps = useMemo(
+    () => filterStepsBySurface(state.steps, surfaceFilter),
+    [state.steps, surfaceFilter],
+  );
+
+  // Reset surface filter if the filtered surface disappears.
+  useEffect(() => {
+    if (surfaceFilter !== 'all' && surfaceCounts.bySurface[surfaceFilter] === 0) {
+      setSurfaceFilter('all');
+    }
+  }, [surfaceFilter, surfaceCounts]);
+
   const handleWakeComputer = useCallback(async () => {
     if (!projectId || !projectSessionId || wakingNow) return;
     haptics.tap();
@@ -443,8 +532,8 @@ function ComputerSheetModal({
   }, [projectId, projectSessionId, wakingNow, copy.desktopUnreachableHint]);
 
   const resolved = useMemo(
-    () => resolveComputerStepIndex(state.steps, selectedStepId),
-    [state.steps, selectedStepId],
+    () => resolveComputerStepIndex(filteredSteps, selectedStepId),
+    [filteredSteps, selectedStepId],
   );
 
   const canShowLiveDesktop = Boolean(state.desktopProxyUrl);
@@ -455,35 +544,49 @@ function ComputerSheetModal({
   const handleStepPrev = useCallback(() => {
     if (resolved.index <= 0) return;
     haptics.tap();
-    const target = state.steps[resolved.index - 1];
+    const target = filteredSteps[resolved.index - 1];
     if (target) {
       setSelectedStepId(target.id);
+      setShowStepList(false);
       setMode('steps');
     }
-  }, [resolved.index, state.steps]);
+  }, [resolved.index, filteredSteps]);
 
   const handleStepNext = useCallback(() => {
-    if (resolved.index < 0 || resolved.index >= state.steps.length - 1) return;
+    if (resolved.index < 0 || resolved.index >= filteredSteps.length - 1) return;
     haptics.tap();
     const nextIdx = resolved.index + 1;
-    if (nextIdx >= state.steps.length - 1) {
+    setShowStepList(false);
+    if (nextIdx >= filteredSteps.length - 1) {
       setSelectedStepId(null);
     } else {
-      setSelectedStepId(state.steps[nextIdx]?.id ?? null);
+      setSelectedStepId(filteredSteps[nextIdx]?.id ?? null);
     }
-  }, [resolved.index, state.steps]);
+  }, [resolved.index, filteredSteps]);
 
   const handleJumpLive = useCallback(() => {
     haptics.tap();
     setSelectedStepId(null);
+    setShowStepList(false);
     if (state.activeSurface === 'browser' && state.desktopProxyUrl) {
       setMode('live');
     }
   }, [state.activeSurface, state.desktopProxyUrl]);
 
-  const total = state.steps.length;
+  const handleSelectStepFromList = useCallback((stepId: string, isLast: boolean) => {
+    haptics.tap();
+    setSelectedStepId(isLast ? null : stepId);
+    setShowStepList(false);
+  }, []);
+
+  const total = filteredSteps.length;
+  const allTotal = state.steps.length;
   const progressPct = total <= 1 ? 100 : Math.round(((resolved.index + 1) / total) * 100);
   const CaptionIcon = resolved.step ? SURFACE_ICONS[resolved.step.surface] : MonitorIcon;
+  const countFill = withAlpha(
+    isDark ? THEME.dark.foreground : THEME.light.foreground,
+    isDark ? 0.1 : 0.06,
+  );
 
   return (
     <KortixBottomSheetModal
@@ -503,14 +606,14 @@ function ComputerSheetModal({
       >
         <SheetTitleRow title={title} onClose={handleRequestClose} />
 
-        {/* Mode switcher (Live view vs Steps) */}
-        {canShowLiveDesktop && state.status !== 'offline' && state.status !== 'error' ? (
-          <View className="px-4 pb-2.5">
+        {/* Single-boundary flat segmented mode switcher (no double border) */}
+        {canShowLiveDesktop && state.status !== 'offline' && state.status !== 'error' && state.status !== 'stopped' ? (
+          <View className="px-4 pb-3">
             <View
               className={
                 copy.isRtl
-                  ? 'flex-row-reverse rounded-full border border-border bg-muted/40 p-1'
-                  : 'flex-row rounded-full border border-border bg-muted/40 p-1'
+                  ? 'flex-row-reverse rounded-full bg-secondary p-1'
+                  : 'flex-row rounded-full bg-secondary p-1'
               }
             >
               {(
@@ -530,24 +633,43 @@ function ComputerSheetModal({
                       haptics.tap();
                       setMode(tab.id);
                     }}
-                    className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-full py-1.5 ${
-                      selected ? 'border border-border bg-background' : ''
-                    }`}
+                    className={`flex-1 items-center justify-center gap-1.5 rounded-full py-2 ${
+                      copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+                    } ${selected ? 'bg-background' : ''}`}
                   >
                     <Icon
                       as={tab.icon}
-                      size={13}
+                      size={14}
                       className={selected ? 'text-foreground' : 'text-muted-foreground'}
                     />
                     <Text
-                      className={`text-[12px] ${
-                        selected
-                          ? 'font-roobert-medium text-foreground'
-                          : 'text-muted-foreground'
+                      variant="small"
+                      className={`leading-5 ${
+                        selected ? 'text-foreground' : 'text-muted-foreground'
                       }`}
                     >
                       {tab.label}
                     </Text>
+                    {tab.id === 'steps' && allTotal > 0 ? (
+                      <View
+                        style={{
+                          minWidth: 18,
+                          paddingHorizontal: 5,
+                          paddingVertical: 1,
+                          borderRadius: 999,
+                          backgroundColor: countFill,
+                          alignItems: 'center',
+                        }}
+                      >
+                        <Text
+                          className="font-roobert-medium text-xs text-muted-foreground"
+                          style={{ fontVariant: ['tabular-nums'], lineHeight: 14 }}
+                          allowFontScaling={false}
+                        >
+                          {allTotal > 99 ? '99+' : String(allTotal)}
+                        </Text>
+                      </View>
+                    ) : null}
                   </Pressable>
                 );
               })}
@@ -563,28 +685,38 @@ function ComputerSheetModal({
               title={copy.offline}
               message={copy.offlineHint}
               copy={copy}
+              orbColor="grey"
+              orbMode="dormant"
+              isDark={isDark}
+              reducedMotion={reducedMotion}
             />
           ) : state.status === 'stopped' ? (
             <View testID="computer-sheet-inactive" className="flex-1 justify-center px-6">
-              <View className="items-center gap-3 rounded-3xl border border-border bg-card p-5">
-                <View className="h-11 w-11 items-center justify-center rounded-2xl border border-border bg-background">
-                  <Icon as={MonitorIcon} size={20} className="text-muted-foreground" />
-                </View>
-                <Text className="text-center text-[15px] font-roobert-medium text-foreground">
+              <View className="items-center gap-3 rounded-xl border border-border bg-card p-6">
+                <VitalPulseOrb
+                  color="grey"
+                  mode="dormant"
+                  isDark={isDark}
+                  reducedMotion={reducedMotion}
+                  size={30}
+                />
+                <Text variant="large" className="text-center">
                   {copy.inactive}
                 </Text>
-                <Text className="text-center text-[13px] leading-5 text-muted-foreground">
+                <Text variant="muted" className="text-center leading-5">
                   {copy.stoppedHint}
                 </Text>
                 {wakeError ? (
-                  <Text className="text-center text-[12px] text-destructive">{wakeError}</Text>
+                  <Text variant="small" className="text-center text-destructive leading-5">
+                    {wakeError}
+                  </Text>
                 ) : null}
                 {projectId && projectSessionId ? (
                   <Button
                     testID="computer-sheet-wake-button"
                     variant="default"
                     size="sm"
-                    className="mt-1 rounded-full px-5"
+                    className="mt-1 rounded-full"
                     disabled={wakingNow}
                     onPress={() => void handleWakeComputer()}
                   >
@@ -595,40 +727,48 @@ function ComputerSheetModal({
             </View>
           ) : state.status === 'error' && state.error ? (
             <View className="flex-1 justify-center px-6">
-              <View className="gap-3 rounded-3xl border border-border bg-card p-4">
-                <View className="flex-row items-center gap-2">
-                  <Icon as={WarningCircleIcon} size={18} color={THEME.accent.red} />
-                  <Text className="flex-1 text-[15px] font-roobert-medium text-foreground">
+              <View className="gap-3 rounded-xl border border-border bg-card p-5">
+                <View className={copy.isRtl ? 'flex-row-reverse items-center gap-2.5' : 'flex-row items-center gap-2.5'}>
+                  <VitalPulseOrb
+                    color="red"
+                    mode="alert"
+                    isDark={isDark}
+                    reducedMotion={reducedMotion}
+                    size={24}
+                  />
+                  <Text variant="large" className="flex-1">
                     {state.error.title}
                   </Text>
                 </View>
-                <Text className="text-[13px] leading-5 text-muted-foreground">
+                <Text variant="muted" className="leading-5">
                   {state.error.message}
                 </Text>
-                <View className="flex-row gap-2 pt-1">
-                  {state.error.action === 'reconnect' ? (
-                    <Button
-                      variant="default"
-                      size="sm"
-                      className="flex-1 rounded-full"
-                      onPress={() => {
-                        handleRequestClose();
-                        notifyDaytonaReconnectRequired();
-                      }}
-                    >
-                      <Text>{copy.reconnectDaytona}</Text>
-                    </Button>
-                  ) : state.error.action === 'billing' ? (
-                    <Button
-                      variant="default"
-                      size="sm"
-                      className="flex-1 rounded-full"
-                      onPress={() => void Linking.openURL(DAYTONA_BILLING_URL)}
-                    >
-                      <Text>{copy.openDaytonaBilling}</Text>
-                    </Button>
-                  ) : null}
-                </View>
+                {state.error.action === 'reconnect' || state.error.action === 'billing' ? (
+                  <View className="flex-row gap-2 pt-1">
+                    {state.error.action === 'reconnect' ? (
+                      <Button
+                        variant="default"
+                        size="sm"
+                        className="flex-1 rounded-full"
+                        onPress={() => {
+                          handleRequestClose();
+                          notifyDaytonaReconnectRequired();
+                        }}
+                      >
+                        <Text>{copy.reconnectDaytona}</Text>
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="default"
+                        size="sm"
+                        className="flex-1 rounded-full"
+                        onPress={() => void Linking.openURL(DAYTONA_BILLING_URL)}
+                      >
+                        <Text>{copy.openDaytonaBilling}</Text>
+                      </Button>
+                    )}
+                  </View>
+                ) : null}
               </View>
             </View>
           ) : effectiveMode === 'live' && state.desktopProxyUrl ? (
@@ -636,7 +776,9 @@ function ComputerSheetModal({
               desktopProxyUrl={state.desktopProxyUrl}
               screenshotProxyUrl={state.desktopScreenshotUrl}
               title={title}
-              pageBackground={pageBackground}
+              isDark={isDark}
+              reducedMotion={reducedMotion}
+              isWorking={state.status === 'working'}
               copy={copy}
               networkRestricted={state.networkRestricted}
               restrictedHost={state.restrictedHost}
@@ -646,14 +788,33 @@ function ComputerSheetModal({
             <StepsInspectorPane
               sessionId={sessionId}
               state={state}
+              dockSummary={dockSummary}
+              filteredSteps={filteredSteps}
               resolved={resolved}
+              surfaceCounts={surfaceCounts}
+              surfaceFilter={surfaceFilter}
+              onSurfaceFilterChange={(next) => {
+                haptics.tap();
+                setSurfaceFilter(next);
+                setSelectedStepId(null);
+                setShowStepList(false);
+              }}
+              showStepList={showStepList}
+              onSelectStepFromList={handleSelectStepFromList}
+              canOpenLiveDesktop={canShowLiveDesktop}
+              onOpenLiveDesktop={() => {
+                haptics.tap();
+                setMode('live');
+              }}
+              isDark={isDark}
+              reducedMotion={reducedMotion}
               copy={copy}
             />
           )}
         </Reanimated.View>
 
-        {/* Bottom Caption + Timeline Scrubber */}
-        {state.status !== 'offline' && state.status !== 'error' ? (
+        {/* Bottom Caption + Timeline Scrubber (only when steps exist; avoids empty redundancy) */}
+        {state.status !== 'offline' && state.status !== 'error' && state.status !== 'stopped' && total > 0 ? (
           <View className="gap-2.5 px-4 pt-3">
             <View
               className={
@@ -662,12 +823,13 @@ function ComputerSheetModal({
                   : 'flex-row items-center gap-2'
               }
             >
-              <View className="h-6 w-6 items-center justify-center rounded-lg border border-border bg-card">
+              <View className="h-6 w-6 items-center justify-center rounded-md bg-secondary">
                 <Icon as={CaptionIcon} size={13} className="text-muted-foreground" />
               </View>
               <Text
                 testID="computer-sheet-caption"
-                className="flex-1 text-[12.5px] font-roobert-medium text-foreground"
+                variant="small"
+                className="flex-1 leading-5"
                 numberOfLines={1}
                 style={copy.isRtl ? { textAlign: 'right' } : undefined}
               >
@@ -675,69 +837,90 @@ function ComputerSheetModal({
               </Text>
             </View>
 
-            {total > 0 ? (
-              <>
-                <View className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                  <View
-                    style={{ width: `${progressPct}%` }}
-                    className="h-full rounded-full bg-foreground"
-                  />
-                </View>
+            <View className="h-1 w-full overflow-hidden rounded-full bg-secondary">
+              <View
+                style={{ width: `${progressPct}%` }}
+                className="h-full rounded-full bg-foreground"
+              />
+            </View>
 
-                <View
-                  className={
-                    copy.isRtl
-                      ? 'flex-row-reverse items-center justify-between'
-                      : 'flex-row items-center justify-between'
+            <View
+              className={
+                copy.isRtl
+                  ? 'flex-row-reverse items-center justify-between'
+                  : 'flex-row items-center justify-between'
+              }
+            >
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="rounded-full"
+                disabled={resolved.index <= 0}
+                accessibilityLabel="Previous step"
+                onPress={handleStepPrev}
+              >
+                <Icon as={copy.isRtl ? CaretRightIcon : CaretLeftIcon} size={16} />
+              </Button>
+
+              <View className={copy.isRtl ? 'flex-row-reverse items-center gap-2' : 'flex-row items-center gap-2'}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    resolved.isLive ? copy.live : copy.stepOf(resolved.index + 1, total)
                   }
+                  onPress={resolved.isLive ? undefined : handleJumpLive}
+                  className="flex-row items-center gap-2 rounded-full bg-secondary px-3 py-1.5 active:opacity-75"
                 >
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="rounded-full"
-                    disabled={resolved.index <= 0}
-                    accessibilityLabel="Previous step"
-                    onPress={handleStepPrev}
-                  >
-                    <Icon as={copy.isRtl ? CaretRightIcon : CaretLeftIcon} size={18} />
-                  </Button>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      resolved.isLive ? copy.live : copy.stepOf(resolved.index + 1, total)
+                  <VitalPulseOrb
+                    color={resolved.isLive ? (state.status === 'working' ? 'blue' : 'green') : 'grey'}
+                    mode={
+                      resolved.isLive
+                        ? state.status === 'working'
+                          ? 'heartbeat'
+                          : 'steady'
+                        : 'dormant'
                     }
-                    onPress={resolved.isLive ? undefined : handleJumpLive}
-                    className="flex-row items-center gap-2 rounded-full border border-border bg-card px-3.5 py-1.5 active:opacity-75"
+                    isDark={isDark}
+                    reducedMotion={reducedMotion}
+                    size={14}
+                  />
+                  <Text
+                    variant="small"
+                    className="leading-5"
+                    style={{ fontVariant: ['tabular-nums'] }}
                   >
-                    <View
-                      style={{
-                        width: 7,
-                        height: 7,
-                        borderRadius: 3.5,
-                        backgroundColor: resolved.isLive
-                          ? THEME.accent.green
-                          : THEME.light.mutedForeground,
-                      }}
-                    />
-                    <Text className="text-[12px] font-roobert-medium tabular-nums text-foreground">
-                      {resolved.isLive ? copy.live : copy.stepOf(resolved.index + 1, total)}
-                    </Text>
-                  </Pressable>
+                    {resolved.isLive ? copy.live : copy.stepOf(resolved.index + 1, total)}
+                  </Text>
+                </Pressable>
 
+                {effectiveMode === 'steps' && total > 1 ? (
                   <Button
-                    variant="ghost"
-                    size="icon"
+                    testID="computer-step-list-toggle"
+                    variant={showStepList ? 'default' : 'secondary'}
+                    size="icon-sm"
                     className="rounded-full"
-                    disabled={resolved.isLive || resolved.index >= total - 1}
-                    accessibilityLabel="Next step"
-                    onPress={handleStepNext}
+                    accessibilityLabel={showStepList ? copy.stepListClose : copy.stepListOpen}
+                    onPress={() => {
+                      haptics.tap();
+                      setShowStepList((v) => !v);
+                    }}
                   >
-                    <Icon as={copy.isRtl ? CaretLeftIcon : CaretRightIcon} size={18} />
+                    <Icon as={ListIcon} size={14} />
                   </Button>
-                </View>
-              </>
-            ) : null}
+                ) : null}
+              </View>
+
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="rounded-full"
+                disabled={resolved.isLive || resolved.index >= total - 1}
+                accessibilityLabel="Next step"
+                onPress={handleStepNext}
+              >
+                <Icon as={copy.isRtl ? CaretLeftIcon : CaretRightIcon} size={16} />
+              </Button>
+            </View>
           </View>
         ) : null}
       </View>
@@ -745,13 +928,15 @@ function ComputerSheetModal({
   );
 }
 
-// ─── Live Proxied Desktop Viewer (Zero Silent Black Screen) ──────────────────
+// ─── Live Proxied Desktop Viewer (Zero Overlap, Zero Silent Black Screen) ────
 
 function LiveDesktopViewport({
   desktopProxyUrl,
   screenshotProxyUrl,
   title,
-  pageBackground,
+  isDark,
+  reducedMotion,
+  isWorking,
   copy,
   networkRestricted,
   restrictedHost,
@@ -760,7 +945,9 @@ function LiveDesktopViewport({
   desktopProxyUrl: string;
   screenshotProxyUrl: string | null;
   title: string;
-  pageBackground: string;
+  isDark: boolean;
+  reducedMotion: boolean;
+  isWorking: boolean;
   copy: ComputerCopy;
   networkRestricted: boolean;
   restrictedHost: string | null;
@@ -776,6 +963,9 @@ function LiveDesktopViewport({
   const [attempt, setAttempt] = useState(0);
   const [control, setControl] = useState(false);
   const [snapshotUri, setSnapshotUri] = useState<string | null>(null);
+
+  const canvasBg = isDark ? THEME.dark.card : THEME.light.card;
+  const voxlBridgeJs = useMemo(() => buildVoxlMobileBridgeJs(canvasBg), [canvasBg]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next: AppStateStatus) => {
@@ -917,12 +1107,18 @@ function LiveDesktopViewport({
     headers !== null &&
     (phase === 'stream_connecting' || phase === 'stream_live');
 
+  const isLiveOrSnapshot = phase === 'stream_live' || phase === 'snapshot_live';
+
   return (
     <View testID="computer-live-desktop" style={{ flex: 1 }} className="gap-2 px-4">
       {networkRestricted ? (
-        <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-card px-3 py-2">
+        <View
+          className={`items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 ${
+            copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+          }`}
+        >
           <Icon as={WarningCircleIcon} size={14} color={THEME.accent.orange} />
-          <Text className="flex-1 text-[12px] text-foreground" numberOfLines={2}>
+          <Text variant="small" className="flex-1 leading-5" numberOfLines={2}>
             {copy.networkRestrictedHost(restrictedHost)}
           </Text>
         </View>
@@ -930,217 +1126,237 @@ function LiveDesktopViewport({
 
       <View
         style={{ flex: 1 }}
-        className={`relative overflow-hidden rounded-3xl border bg-card ${
+        className={`overflow-hidden rounded-xl border bg-card ${
           control ? 'border-foreground' : 'border-border'
         }`}
       >
-        {!trusted || !foreground || phase === 'connecting' ? (
-          <View testID="desktop-state-connecting" className="flex-1 items-center justify-center gap-2.5 px-6">
-            <KortixLoader size="small" />
-            <Text variant="muted" className="text-center text-[12.5px]">
-              {copy.desktopConnecting}
-            </Text>
-          </View>
-        ) : phase === 'no_desktop' ? (
-          <StatusNotice
-            icon={MonitorIcon}
-            title={copy.desktopNoDesktopTitle}
-            message={copy.desktopNoDesktopHint}
-            copy={copy}
-          />
-        ) : phase === 'unreachable' ? (
-          <View testID="desktop-state-unreachable" className="flex-1 items-center justify-center gap-3 px-6">
-            <View className="h-11 w-11 items-center justify-center rounded-2xl border border-border bg-background">
-              <Icon as={MonitorIcon} size={20} className="text-muted-foreground" />
+        {/* Flush non-overlapping top strip (only when controlling or idle) */}
+        {control && phase === 'stream_live' ? (
+          <View
+            testID="desktop-controlling-strip"
+            className={`items-center justify-between gap-2 bg-foreground px-3.5 py-2 ${
+              copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+            }`}
+          >
+            <View className={copy.isRtl ? 'flex-row-reverse items-center gap-2' : 'flex-row items-center gap-2'}>
+              <Icon as={LockOpenIcon} size={13} className="text-background" />
+              <Text variant="small" className="leading-5 text-background">
+                {copy.controllingBanner}
+              </Text>
             </View>
-            <Text className="text-center text-[14px] font-roobert-medium text-foreground">
-              {copy.desktopUnreachableTitle}
-            </Text>
-            <Text variant="muted" className="text-center text-[12.5px] leading-5">
-              {copy.desktopUnreachableHint}
-            </Text>
-            <Button variant="secondary" size="sm" className="rounded-full" onPress={handleRetry}>
-              <Icon as={ArrowCounterClockwiseIcon} size={13} />
-              <Text className="text-[12px]">{copy.reconnect}</Text>
-            </Button>
-          </View>
-        ) : phase === 'snapshot_live' ? (
-          <View testID="desktop-state-snapshot" style={{ flex: 1 }} className="bg-background">
-            {snapshotUri ? (
-              <Image
-                source={{ uri: snapshotUri }}
-                style={{ flex: 1, width: '100%', height: '100%' }}
-                resizeMode="contain"
-                accessibilityLabel={title}
-              />
-            ) : (
-              <View className="flex-1 items-center justify-center gap-2">
-                <KortixLoader size="small" />
-                <Text variant="muted" className="text-[12px]">
-                  {copy.desktopConnecting}
-                </Text>
-              </View>
-            )}
-
-            {/* Honest view-only footer in snapshot fallback mode */}
-            <View
-              pointerEvents="box-none"
-              style={{
-                position: 'absolute',
-                left: 10,
-                right: 10,
-                bottom: 10,
-                flexDirection: copy.isRtl ? 'row-reverse' : 'row',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={copy.returnControl}
+              onPress={() => {
+                haptics.tap();
+                setControl(false);
               }}
+              hitSlop={6}
+              className="rounded-full bg-background px-2.5 py-0.5 active:opacity-80"
             >
-              <View className="flex-row items-center gap-1.5 rounded-full border border-border bg-background/90 px-3 py-1.5">
-                <View
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: 3,
-                    backgroundColor: THEME.accent.green,
-                  }}
-                />
-                <Text className="text-[11.5px] font-roobert-medium text-foreground">
-                  {copy.snapshotFallbackBadge}
-                </Text>
-              </View>
-
-              <Button
-                variant="secondary"
-                size="sm"
-                className="rounded-full border border-border"
-                onPress={handleRetry}
-              >
-                <Icon as={ArrowCounterClockwiseIcon} size={12} />
-                <Text className="text-[11.5px]">{copy.retryStream}</Text>
-              </Button>
-            </View>
+              <Text variant="small" className="leading-5 text-foreground">
+                {copy.returnControl}
+              </Text>
+            </Pressable>
           </View>
-        ) : showWebView ? (
-          <>
-            <WebView
-              key={`voxl-${attempt}`}
-              source={{
-                uri: desktopProxyUrl,
-                headers,
-              }}
-              originWhitelist={['*']}
-              onShouldStartLoadWithRequest={allowBrowserNavigation}
-              injectedJavaScriptBeforeContentLoaded={VOXL_MOBILE_BRIDGE_JS}
-              onMessage={handleWebViewMessage}
-              onHttpError={(ev) => {
-                if (ev.nativeEvent.statusCode >= 400) {
-                  setPhase(screenshotProxyUrl ? 'snapshot_live' : 'unreachable');
-                }
-              }}
-              onError={() => {
-                setPhase(screenshotProxyUrl ? 'snapshot_live' : 'unreachable');
-              }}
-              javaScriptEnabled
-              domStorageEnabled
-              sharedCookiesEnabled
-              thirdPartyCookiesEnabled
-              mixedContentMode="never"
-              allowsInlineMediaPlayback
-              mediaPlaybackRequiresUserAction={false}
-              style={{ flex: 1, backgroundColor: pageBackground }}
-            />
-
-            {/* Connecting overlay stays visible until voxl actually paints a frame */}
-            {phase === 'stream_connecting' ? (
-              <View className="absolute inset-0 items-center justify-center gap-2.5 bg-card px-6">
-                <KortixLoader size="small" />
-                <Text variant="muted" className="text-center text-[12.5px]">
-                  {copy.desktopConnecting}
-                </Text>
-              </View>
-            ) : null}
-
-            {/* View-only shield by default (matches web SessionDesktop) */}
-            {phase === 'stream_live' && !control ? (
-              <Pressable
-                testID="desktop-view-shield"
-                accessibilityRole="button"
-                accessibilityLabel={copy.takeControl}
-                onPress={() => {
-                  haptics.tap();
-                  setControl(true);
-                }}
-                style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
-              />
-            ) : null}
-
-            {/* Live control bar once stream is painted */}
-            {phase === 'stream_live' ? (
-              <View
-                pointerEvents="box-none"
-                style={{
-                  position: 'absolute',
-                  left: 10,
-                  right: 10,
-                  bottom: 10,
-                  flexDirection: copy.isRtl ? 'row-reverse' : 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                }}
-              >
-                <View className="flex-row items-center gap-2">
-                  {control ? (
-                    <View className="rounded-full bg-foreground px-2.5 py-1">
-                      <Text className="text-[11px] font-roobert-medium text-background">
-                        {copy.controllingBanner}
-                      </Text>
-                    </View>
-                  ) : null}
-                  <Button
-                    testID="desktop-control-toggle"
-                    variant={control ? 'secondary' : 'default'}
-                    size="sm"
-                    className="rounded-full border border-border"
-                    onPress={() => {
-                      haptics.tap();
-                      setControl((c) => !c);
-                    }}
-                  >
-                    <Icon as={control ? LockIcon : LockOpenIcon} size={13} />
-                    <Text className="text-[12px]">
-                      {control ? copy.returnControl : copy.takeControl}
-                    </Text>
-                  </Button>
-                </View>
-
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="rounded-full border border-border"
-                  onPress={() => {
-                    haptics.tap();
-                    openPreview(desktopProxyUrl, title);
-                  }}
-                >
-                  <Icon as={ArrowSquareOutIcon} size={13} />
-                  <Text className="text-[12px]">{copy.openFullScreen}</Text>
-                </Button>
-              </View>
-            ) : null}
-          </>
+        ) : isIdleDesktop && isLiveOrSnapshot ? (
+          <View
+            testID="desktop-idle-strip"
+            className="border-b border-border bg-background px-3.5 py-2"
+          >
+            <Text
+              variant="muted"
+              className="text-center leading-5"
+              numberOfLines={1}
+              style={copy.isRtl ? { writingDirection: 'rtl' } : undefined}
+            >
+              {copy.desktopIdleHint}
+            </Text>
+          </View>
         ) : null}
 
-        {isIdleDesktop && (phase === 'stream_live' || phase === 'snapshot_live') ? (
-          <View
-            pointerEvents="none"
-            style={{ position: 'absolute', top: 10, left: 10, right: 10, alignItems: 'center' }}
-          >
-            <View className="rounded-full border border-border bg-background/90 px-3 py-1">
-              <Text className="text-[11px] text-muted-foreground" numberOfLines={1}>
-                {copy.desktopIdleHint}
+        {/* Unobstructed desktop screen surface */}
+        <View style={{ flex: 1, position: 'relative', backgroundColor: canvasBg }}>
+          {!trusted || !foreground || phase === 'connecting' ? (
+            <View testID="desktop-state-connecting" className="flex-1 items-center justify-center gap-2.5 px-6">
+              <KortixLoader size="small" />
+              <Text variant="muted" className="text-center">
+                {copy.desktopConnecting}
               </Text>
+            </View>
+          ) : phase === 'no_desktop' ? (
+            <StatusNotice
+              icon={MonitorIcon}
+              title={copy.desktopNoDesktopTitle}
+              message={copy.desktopNoDesktopHint}
+              copy={copy}
+              orbColor="grey"
+              orbMode="dormant"
+              isDark={isDark}
+              reducedMotion={reducedMotion}
+            />
+          ) : phase === 'unreachable' ? (
+            <View testID="desktop-state-unreachable" className="flex-1 items-center justify-center gap-3 px-6">
+              <VitalPulseOrb
+                color="red"
+                mode="alert"
+                isDark={isDark}
+                reducedMotion={reducedMotion}
+                size={28}
+              />
+              <Text variant="large" className="text-center">
+                {copy.desktopUnreachableTitle}
+              </Text>
+              <Text variant="muted" className="text-center leading-5">
+                {copy.desktopUnreachableHint}
+              </Text>
+              <Button variant="secondary" size="sm" className="rounded-full" onPress={handleRetry}>
+                <Icon as={ArrowCounterClockwiseIcon} size={13} />
+                <Text>{copy.reconnect}</Text>
+              </Button>
+            </View>
+          ) : phase === 'snapshot_live' ? (
+            <View testID="desktop-state-snapshot" style={{ flex: 1, backgroundColor: canvasBg }}>
+              {snapshotUri ? (
+                <Image
+                  source={{ uri: snapshotUri }}
+                  style={{ flex: 1, width: '100%', height: '100%' }}
+                  resizeMode="contain"
+                  accessibilityLabel={title}
+                />
+              ) : (
+                <View className="flex-1 items-center justify-center gap-2">
+                  <KortixLoader size="small" />
+                  <Text variant="muted">{copy.desktopConnecting}</Text>
+                </View>
+              )}
+            </View>
+          ) : showWebView ? (
+            <>
+              <WebView
+                key={`voxl-${attempt}`}
+                source={{
+                  uri: desktopProxyUrl,
+                  headers,
+                }}
+                originWhitelist={['*']}
+                onShouldStartLoadWithRequest={allowBrowserNavigation}
+                injectedJavaScriptBeforeContentLoaded={voxlBridgeJs}
+                onMessage={handleWebViewMessage}
+                onHttpError={(ev) => {
+                  if (ev.nativeEvent.statusCode >= 400) {
+                    setPhase(screenshotProxyUrl ? 'snapshot_live' : 'unreachable');
+                  }
+                }}
+                onError={() => {
+                  setPhase(screenshotProxyUrl ? 'snapshot_live' : 'unreachable');
+                }}
+                javaScriptEnabled
+                domStorageEnabled
+                sharedCookiesEnabled
+                thirdPartyCookiesEnabled
+                mixedContentMode="never"
+                allowsInlineMediaPlayback
+                mediaPlaybackRequiresUserAction={false}
+                style={{ flex: 1, backgroundColor: canvasBg }}
+              />
+
+              {phase === 'stream_connecting' ? (
+                <View className="absolute inset-0 items-center justify-center gap-2.5 bg-card px-6">
+                  <KortixLoader size="small" />
+                  <Text variant="muted" className="text-center">
+                    {copy.desktopConnecting}
+                  </Text>
+                </View>
+              ) : null}
+
+              {/* View-only shield by default (matches web SessionDesktop) */}
+              {phase === 'stream_live' && !control ? (
+                <Pressable
+                  testID="desktop-view-shield"
+                  accessibilityRole="button"
+                  accessibilityLabel={copy.takeControl}
+                  onPress={() => {
+                    haptics.tap();
+                    setControl(true);
+                  }}
+                  style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
+                />
+              ) : null}
+            </>
+          ) : null}
+        </View>
+
+        {/* Dedicated flush bottom toolbar — 0% overlap over XFCE dock or voxl UI */}
+        {isLiveOrSnapshot ? (
+          <View
+            testID="desktop-control-bar"
+            className={`items-center justify-between gap-2 border-t border-border bg-background px-3 py-2 ${
+              copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+            }`}
+          >
+            <View
+              className={`min-w-0 flex-1 items-center gap-2 ${
+                copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+              }`}
+            >
+              <VitalPulseOrb
+                color={isWorking ? 'blue' : 'green'}
+                mode={isWorking ? 'heartbeat' : 'steady'}
+                isDark={isDark}
+                reducedMotion={reducedMotion}
+                size={16}
+              />
+              <Text
+                variant="small"
+                className="shrink leading-5 text-muted-foreground"
+                numberOfLines={1}
+              >
+                {phase === 'snapshot_live' ? copy.snapshotFallbackBadge : copy.liveStreamBadge}
+              </Text>
+            </View>
+
+            <View className={copy.isRtl ? 'flex-row-reverse items-center gap-1.5' : 'flex-row items-center gap-1.5'}>
+              <Button
+                testID="desktop-refresh-button"
+                variant="ghost"
+                size="icon-sm"
+                className="rounded-full"
+                accessibilityLabel={phase === 'snapshot_live' ? copy.retryStream : copy.refreshStream}
+                onPress={handleRetry}
+              >
+                <Icon as={ArrowCounterClockwiseIcon} size={15} className="text-muted-foreground" />
+              </Button>
+
+              {phase === 'stream_live' ? (
+                <Button
+                  testID="desktop-control-toggle"
+                  variant={control ? 'secondary' : 'default'}
+                  size="sm"
+                  className="rounded-full"
+                  onPress={() => {
+                    haptics.tap();
+                    setControl((c) => !c);
+                  }}
+                >
+                  <Icon as={control ? LockIcon : LockOpenIcon} size={13} />
+                  <Text>{control ? copy.returnControl : copy.takeControl}</Text>
+                </Button>
+              ) : null}
+
+              <Button
+                testID="desktop-fullscreen-button"
+                variant="secondary"
+                size="icon-sm"
+                className="rounded-full"
+                accessibilityLabel={copy.openFullScreen}
+                onPress={() => {
+                  haptics.tap();
+                  openPreview(desktopProxyUrl, title);
+                }}
+              >
+                <Icon as={ArrowsOutSimpleIcon} size={14} />
+              </Button>
             </View>
           </View>
         ) : null}
@@ -1154,12 +1370,34 @@ function LiveDesktopViewport({
 function StepsInspectorPane({
   sessionId,
   state,
+  dockSummary,
+  filteredSteps,
   resolved,
+  surfaceCounts,
+  surfaceFilter,
+  onSurfaceFilterChange,
+  showStepList,
+  onSelectStepFromList,
+  canOpenLiveDesktop,
+  onOpenLiveDesktop,
+  isDark,
+  reducedMotion,
   copy,
 }: {
   sessionId: string;
   state: ReturnType<typeof deriveComputerState>;
+  dockSummary: ReturnType<typeof deriveComputerDockView>;
+  filteredSteps: ReadonlyArray<ComputerStep>;
   resolved: ReturnType<typeof resolveComputerStepIndex>;
+  surfaceCounts: ReturnType<typeof computeSurfaceCounts>;
+  surfaceFilter: ComputerSurfaceFilter;
+  onSurfaceFilterChange: (filter: ComputerSurfaceFilter) => void;
+  showStepList: boolean;
+  onSelectStepFromList: (stepId: string, isLast: boolean) => void;
+  canOpenLiveDesktop: boolean;
+  onOpenLiveDesktop: () => void;
+  isDark: boolean;
+  reducedMotion: boolean;
   copy: ComputerCopy;
 }) {
   const scrollRef = useRef<any>(null);
@@ -1167,6 +1405,7 @@ function StepsInspectorPane({
   const openPreview = useToolPreviewStore((s) => s.openPreview);
   const openFilePreview = useToolFilePreviewStore((s) => s.openPreview);
   const [showDetails, setShowDetails] = useState(false);
+  const [copiedStepId, setCopiedStepId] = useState<string | null>(null);
 
   const step = resolved.step;
 
@@ -1189,6 +1428,19 @@ function StepsInspectorPane({
     );
   }, []);
 
+  const handleCopyStep = useCallback(async (target: ComputerStep) => {
+    const payload = stepCopyPayload(target);
+    if (!payload) return;
+    haptics.tap();
+    try {
+      await Clipboard.setStringAsync(payload);
+      setCopiedStepId(target.id);
+      setTimeout(() => {
+        setCopiedStepId((curr) => (curr === target.id ? null : curr));
+      }, 1_600);
+    } catch {}
+  }, []);
+
   if (!step) {
     if (state.status === 'waking') {
       return (
@@ -1196,18 +1448,11 @@ function StepsInspectorPane({
           icon={MonitorIcon}
           title={copy.waking}
           message={copy.wakingHint}
-          loading
           copy={copy}
-        />
-      );
-    }
-    if (state.status === 'stopped') {
-      return (
-        <StatusNotice
-          icon={MonitorIcon}
-          title={copy.stopped}
-          message={copy.stoppedHint}
-          copy={copy}
+          orbColor="amber"
+          orbMode="breathe"
+          isDark={isDark}
+          reducedMotion={reducedMotion}
         />
       );
     }
@@ -1217,6 +1462,24 @@ function StepsInspectorPane({
         title={copy.emptyTitle}
         message={copy.emptyHint}
         copy={copy}
+        orbColor={dockSummary.dotColor}
+        orbMode={dockSummary.pulseMode}
+        isDark={isDark}
+        reducedMotion={reducedMotion}
+        action={
+          canOpenLiveDesktop ? (
+            <Button
+              testID="computer-empty-open-live"
+              variant="secondary"
+              size="sm"
+              className="mt-1 rounded-full"
+              onPress={onOpenLiveDesktop}
+            >
+              <Icon as={MonitorPlayIcon} size={14} />
+              <Text>{copy.openLiveDesktop}</Text>
+            </Button>
+          ) : null
+        }
       />
     );
   }
@@ -1226,247 +1489,372 @@ function StepsInspectorPane({
   const isBrowserOrTool = step.surface === 'browser' || step.surface === 'mcp';
   const hasCollapsibleDetails =
     isBrowserOrTool && Boolean(step.output.text || step.argsPreview || (step.surface === 'browser' && step.command));
+  const canCopy = Boolean(stepCopyPayload(step));
+  const isCopied = copiedStepId === step.id;
 
   return (
-    <View testID="computer-steps-pane" style={{ flex: 1 }} className="px-4">
-      <View style={{ flex: 1 }} className="overflow-hidden rounded-3xl border border-border bg-card">
-        <View
-          className={
-            copy.isRtl
-              ? 'flex-row-reverse items-center justify-between gap-2 border-b border-border px-3.5 py-2.5'
-              : 'flex-row items-center justify-between gap-2 border-b border-border px-3.5 py-2.5'
-          }
+    <View testID="computer-steps-pane" style={{ flex: 1 }} className="gap-2.5 px-4">
+      {/* Surface Filter Chips — appears only when multiple surfaces ran */}
+      {surfaceCounts.distinctSurfaces >= 2 ? (
+        <ScrollView
+          testID="computer-surface-filters"
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          className="flex-grow-0"
+          contentContainerStyle={{
+            gap: 6,
+            flexDirection: copy.isRtl ? 'row-reverse' : 'row',
+          }}
         >
-          <View
-            className={
-              copy.isRtl
-                ? 'min-w-0 flex-1 flex-row-reverse items-center gap-2'
-                : 'min-w-0 flex-1 flex-row items-center gap-2'
-            }
-          >
-            {step.status === 'running' ? (
-              <SessionDotMatrix sessionId={sessionId} size={13} />
-            ) : (
-              <Icon as={SurfaceIcon} size={15} className="text-muted-foreground" />
-            )}
-            <Text
-              testID="computer-step-header-title"
-              className="shrink text-[13px] font-roobert-medium text-foreground"
-              numberOfLines={1}
-            >
-              {step.title}
-            </Text>
-            <Text variant="muted" className="flex-1 text-[12px]" numberOfLines={1}>
-              {step.humanDetail}
-            </Text>
-          </View>
-
-          {hasRealLocalPreview && step.url ? (
-            <Button
-              testID="computer-open-preview-btn"
-              variant="secondary"
-              size="sm"
-              className="rounded-full"
-              onPress={() => openPreview(step.url!, step.pageTitle || step.humanDetail)}
-            >
-              <Icon as={ArrowSquareOutIcon} size={13} />
-              <Text className="text-[12px]">{copy.openPreview}</Text>
-            </Button>
-          ) : step.surface === 'files' && step.diffStats ? (
-            <View className="flex-row items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2 py-0.5">
-              <Text className="text-[11px] tabular-nums" style={{ color: THEME.accent.green }}>
-                {`+${step.diffStats.additions}`}
-              </Text>
-              <Text className="text-[11px] tabular-nums" style={{ color: THEME.accent.red }}>
-                {`-${step.diffStats.deletions}`}
-              </Text>
-            </View>
-          ) : step.surface === 'terminal' && typeof step.exitCode === 'number' ? (
-            <View className="rounded-full border border-border bg-muted/40 px-2 py-0.5">
-              <Text className="text-[11px] tabular-nums text-muted-foreground">
-                {`exit ${step.exitCode}`}
-              </Text>
-            </View>
-          ) : null}
-        </View>
-
-        <SheetScrollView
-          ref={scrollRef}
-          style={{ flex: 1 }}
-          contentContainerStyle={{ padding: 14, gap: 10 }}
-          onScroll={handleScroll}
-        >
-          {step.networkRestricted ? (
-            <View className="flex-row items-start gap-2 rounded-2xl border border-border bg-muted/50 px-3 py-2.5">
-              <Icon as={WarningCircleIcon} size={15} color={THEME.accent.orange} />
-              <View className="min-w-0 flex-1 gap-0.5">
-                <Text className="text-[12.5px] font-roobert-medium text-foreground">
-                  {copy.networkRestrictedHost(step.restrictedHost)}
-                </Text>
-                <Text className="text-[12px] leading-4 text-muted-foreground">
-                  {copy.networkRestrictedHint(step.restrictedHost)}
-                </Text>
-              </View>
-            </View>
-          ) : null}
-
-          {step.surface === 'browser' && step.url ? (
-            <View className="flex-row items-center gap-2 rounded-2xl border border-border bg-muted/40 px-3 py-2">
-              <Icon as={GlobeIcon} size={14} className="text-muted-foreground" />
-              <View className="min-w-0 flex-1">
-                {step.pageTitle ? (
-                  <Text className="text-[12.5px] font-roobert-medium text-foreground" numberOfLines={1}>
-                    {step.pageTitle}
-                  </Text>
-                ) : null}
-                <Text className="text-[11.5px] text-muted-foreground" numberOfLines={1}>
-                  {step.url}
-                </Text>
-              </View>
-            </View>
-          ) : null}
-
-          {step.screenshotUrl ? (
-            <View className="overflow-hidden rounded-2xl border border-border bg-background">
-              <Image
-                source={{ uri: step.screenshotUrl }}
-                style={{ width: '100%', height: 220 }}
-                resizeMode="cover"
-                accessibilityLabel={step.pageTitle || step.humanDetail}
-              />
-            </View>
-          ) : null}
-
-          {step.surface === 'terminal' && step.command ? (
-            <View className="rounded-2xl border border-border bg-muted/40 px-3 py-2">
-              <Text style={{ fontFamily: monoFont, fontSize: 12, lineHeight: 18 }} className="text-foreground">
-                {`$ ${step.command}`}
-              </Text>
-            </View>
-          ) : null}
-
-          {step.filePath ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => openFilePreview(step.filePath!)}
-              className="flex-row items-center gap-2 rounded-2xl border border-border bg-muted/40 px-3 py-2 active:opacity-75"
-            >
-              <Icon as={FileCodeIcon} size={14} className="text-muted-foreground" />
-              <Text className="flex-1 text-[12px] text-foreground" numberOfLines={1}>
-                {step.filePath}
-              </Text>
-              <Icon as={ArrowSquareOutIcon} size={13} className="text-muted-foreground" />
-            </Pressable>
-          ) : null}
-
-          {step.diffLines && step.diffLines.length > 0 ? (
-            <View className="overflow-hidden rounded-2xl border border-border bg-background p-2.5">
-              {step.diffLines.map((line, idx) => (
-                <Text
-                  key={`${step.id}-diff-${idx}`}
-                  selectable
-                  style={{
-                    fontFamily: monoFont,
-                    fontSize: 11.5,
-                    lineHeight: 17,
-                    color:
-                      line.type === 'added'
-                        ? THEME.accent.green
-                        : line.type === 'removed'
-                          ? THEME.accent.red
-                          : undefined,
-                  }}
-                  className={line.type === 'unchanged' ? 'text-muted-foreground' : undefined}
-                >
-                  {`${line.type === 'added' ? '+' : line.type === 'removed' ? '-' : ' '} ${line.text}`}
-                </Text>
-              ))}
-            </View>
-          ) : null}
-
-          {step.errorText ? (
-            <View className="rounded-2xl border border-destructive/30 bg-destructive/10 p-3">
-              <Text style={{ fontFamily: monoFont, fontSize: 12, lineHeight: 18 }} className="text-destructive">
-                {step.errorText}
-              </Text>
-            </View>
-          ) : null}
-
-          {!isBrowserOrTool && step.output.text && !(step.diffLines && step.diffLines.length > 0) ? (
-            <Text
-              selectable
-              style={{ fontFamily: monoFont, fontSize: 12, lineHeight: 18.5 }}
-              className="text-foreground"
-            >
-              {step.output.text}
-            </Text>
-          ) : step.status === 'running' && !step.screenshotUrl ? (
-            <View className="flex-row items-center gap-2 py-2">
-              <SessionDotMatrix sessionId={sessionId} size={13} />
-              <Text variant="muted" className="text-[13px]">
-                {copy.working}
-              </Text>
-            </View>
-          ) : null}
-
-          {hasCollapsibleDetails ? (
-            <View className="gap-2">
+          {(
+            [
+              { id: 'all' as const, label: copy.filterAll, count: surfaceCounts.total },
+              ...SURFACE_ORDER.filter((s) => surfaceCounts.bySurface[s] > 0).map((s) => ({
+                id: s,
+                label: copy.surfaceLabel(s),
+                count: surfaceCounts.bySurface[s],
+              })),
+            ]
+          ).map((chip) => {
+            const active = surfaceFilter === chip.id;
+            return (
               <Pressable
-                testID="computer-details-toggle"
-                accessibilityRole="button"
-                accessibilityState={{ expanded: showDetails }}
-                onPress={() => {
-                  haptics.tap();
-                  setShowDetails((v) => !v);
-                }}
-                className="flex-row items-center justify-between rounded-2xl border border-border bg-background px-3 py-2 active:opacity-75"
+                key={chip.id}
+                testID={`computer-filter-${chip.id}`}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                onPress={() => onSurfaceFilterChange(chip.id)}
+                className={`flex-row items-center gap-1.5 rounded-full px-3 py-1.5 ${
+                  active ? 'bg-foreground' : 'bg-secondary'
+                }`}
               >
-                <Text className="text-[12px] font-roobert-medium text-muted-foreground">
-                  {showDetails ? copy.detailsHide : copy.detailsShow}
-                </Text>
-                <Icon
-                  as={showDetails ? CaretUpIcon : CaretDownIcon}
-                  size={13}
-                  className="text-muted-foreground"
-                />
-              </Pressable>
-
-              {showDetails ? (
-                <View
-                  testID="computer-details-body"
-                  className="gap-2 rounded-2xl border border-border bg-background p-3"
+                <Text
+                  variant="small"
+                  className={`leading-5 ${active ? 'text-background' : 'text-foreground'}`}
                 >
-                  {step.argsPreview ? (
+                  {chip.label}
+                </Text>
+                <Text
+                  className={`font-roobert-medium text-xs ${
+                    active ? 'text-background' : 'text-muted-foreground'
+                  }`}
+                  style={{ fontVariant: ['tabular-nums'] }}
+                >
+                  {String(chip.count)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : null}
+
+      <View style={{ flex: 1 }} className="overflow-hidden rounded-xl border border-border bg-card">
+        {showStepList ? (
+          <SheetScrollView
+            testID="computer-step-list-view"
+            style={{ flex: 1 }}
+            contentContainerStyle={{ padding: 8, gap: 4 }}
+          >
+            {filteredSteps.map((item, idx) => {
+              const ItemIcon = SURFACE_ICONS[item.surface];
+              const isCurrent = item.id === step.id;
+              const isLast = idx === filteredSteps.length - 1;
+              return (
+                <Pressable
+                  key={item.id}
+                  testID={`computer-step-list-item-${idx}`}
+                  accessibilityRole="button"
+                  onPress={() => onSelectStepFromList(item.id, isLast)}
+                  className={`items-center gap-2.5 rounded-xl px-3 py-2.5 ${
+                    copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+                  } ${isCurrent ? 'bg-background' : 'active:bg-accent'}`}
+                >
+                  <View className="h-7 w-7 items-center justify-center rounded-lg bg-secondary">
+                    <Icon as={ItemIcon} size={14} className="text-foreground" />
+                  </View>
+                  <View className="min-w-0 flex-1">
                     <Text
+                      variant="small"
+                      className="leading-5"
+                      numberOfLines={1}
+                      style={copy.isRtl ? { textAlign: 'right' } : undefined}
+                    >
+                      {item.title}
+                    </Text>
+                    <Text
+                      variant="muted"
+                      numberOfLines={1}
+                      style={copy.isRtl ? { textAlign: 'right' } : undefined}
+                    >
+                      {item.humanDetail}
+                    </Text>
+                  </View>
+                  <Text
+                    className="font-roobert-medium text-xs text-muted-foreground"
+                    style={{ fontVariant: ['tabular-nums'] }}
+                  >
+                    {`#${idx + 1}`}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </SheetScrollView>
+        ) : (
+          <>
+            <View
+              className={
+                copy.isRtl
+                  ? 'flex-row-reverse items-center justify-between gap-2 border-b border-border px-3.5 py-2.5'
+                  : 'flex-row items-center justify-between gap-2 border-b border-border px-3.5 py-2.5'
+              }
+            >
+              <View
+                className={
+                  copy.isRtl
+                    ? 'min-w-0 flex-1 flex-row-reverse items-center gap-2'
+                    : 'min-w-0 flex-1 flex-row items-center gap-2'
+                }
+              >
+                {step.status === 'running' ? (
+                  <SessionDotMatrix sessionId={sessionId} size={13} />
+                ) : (
+                  <Icon as={SurfaceIcon} size={15} className="text-muted-foreground" />
+                )}
+                <Text
+                  testID="computer-step-header-title"
+                  variant="small"
+                  className="shrink leading-5"
+                  numberOfLines={1}
+                >
+                  {step.title}
+                </Text>
+                <Text variant="muted" className="flex-1" numberOfLines={1}>
+                  {step.humanDetail}
+                </Text>
+              </View>
+
+              <View className={copy.isRtl ? 'flex-row-reverse items-center gap-1.5' : 'flex-row items-center gap-1.5'}>
+                {hasRealLocalPreview && step.url ? (
+                  <Button
+                    testID="computer-open-preview-btn"
+                    variant="secondary"
+                    size="sm"
+                    className="rounded-full"
+                    onPress={() => openPreview(step.url!, step.pageTitle || step.humanDetail)}
+                  >
+                    <Icon as={ArrowSquareOutIcon} size={13} />
+                    <Text>{copy.openPreview}</Text>
+                  </Button>
+                ) : step.surface === 'files' && step.diffStats ? (
+                  <View className="flex-row items-center gap-1.5 rounded-full bg-secondary px-2 py-0.5">
+                    <Text className="text-xs" style={{ color: THEME.accent.green, fontVariant: ['tabular-nums'] }}>
+                      {`+${step.diffStats.additions}`}
+                    </Text>
+                    <Text className="text-xs" style={{ color: THEME.accent.red, fontVariant: ['tabular-nums'] }}>
+                      {`-${step.diffStats.deletions}`}
+                    </Text>
+                  </View>
+                ) : step.surface === 'terminal' && typeof step.exitCode === 'number' ? (
+                  <View className="rounded-full bg-secondary px-2 py-0.5">
+                    <Text className="text-xs text-muted-foreground" style={{ fontVariant: ['tabular-nums'] }}>
+                      {`exit ${step.exitCode}`}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {canCopy ? (
+                  <Button
+                    testID="computer-step-copy-button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="rounded-full"
+                    accessibilityLabel={isCopied ? copy.copiedAction : copy.copyAction}
+                    onPress={() => void handleCopyStep(step)}
+                  >
+                    <Icon
+                      as={isCopied ? CheckIcon : CopyIcon}
+                      size={14}
+                      color={isCopied ? THEME.accent.green : undefined}
+                      className={isCopied ? undefined : 'text-muted-foreground'}
+                    />
+                  </Button>
+                ) : null}
+              </View>
+            </View>
+
+            <SheetScrollView
+              ref={scrollRef}
+              style={{ flex: 1 }}
+              contentContainerStyle={{ padding: 14, gap: 10 }}
+              onScroll={handleScroll}
+            >
+              {step.networkRestricted ? (
+                <View className="flex-row items-start gap-2 rounded-xl bg-secondary px-3 py-2.5">
+                  <Icon as={WarningCircleIcon} size={15} color={THEME.accent.orange} />
+                  <View className="min-w-0 flex-1 gap-0.5">
+                    <Text variant="small" className="leading-5">
+                      {copy.networkRestrictedHost(step.restrictedHost)}
+                    </Text>
+                    <Text variant="muted" className="leading-4">
+                      {copy.networkRestrictedHint(step.restrictedHost)}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+
+              {step.surface === 'browser' && step.url ? (
+                <View className="flex-row items-center gap-2 rounded-xl bg-secondary px-3 py-2">
+                  <Icon as={GlobeIcon} size={14} className="text-muted-foreground" />
+                  <View className="min-w-0 flex-1">
+                    {step.pageTitle ? (
+                      <Text variant="small" className="leading-5" numberOfLines={1}>
+                        {step.pageTitle}
+                      </Text>
+                    ) : null}
+                    <Text variant="muted" numberOfLines={1}>
+                      {step.url}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+
+              {step.screenshotUrl ? (
+                <View className="overflow-hidden rounded-xl border border-border bg-background">
+                  <Image
+                    source={{ uri: step.screenshotUrl }}
+                    style={{ width: '100%', height: 220 }}
+                    resizeMode="cover"
+                    accessibilityLabel={step.pageTitle || step.humanDetail}
+                  />
+                </View>
+              ) : null}
+
+              {step.surface === 'terminal' && step.command ? (
+                <View className="rounded-xl bg-secondary px-3 py-2">
+                  <Text style={{ fontFamily: monoFont, fontSize: 12, lineHeight: 18 }} className="text-foreground">
+                    {`$ ${step.command}`}
+                  </Text>
+                </View>
+              ) : null}
+
+              {step.filePath ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => openFilePreview(step.filePath!)}
+                  className="flex-row items-center gap-2 rounded-xl bg-secondary px-3 py-2 active:opacity-75"
+                >
+                  <Icon as={FileCodeIcon} size={14} className="text-muted-foreground" />
+                  <Text variant="small" className="flex-1 leading-5" numberOfLines={1}>
+                    {step.filePath}
+                  </Text>
+                  <Icon as={ArrowSquareOutIcon} size={13} className="text-muted-foreground" />
+                </Pressable>
+              ) : null}
+
+              {step.diffLines && step.diffLines.length > 0 ? (
+                <View className="overflow-hidden rounded-xl border border-border bg-background p-2.5">
+                  {step.diffLines.map((line, idx) => (
+                    <Text
+                      key={`${step.id}-diff-${idx}`}
                       selectable
-                      style={{ fontFamily: monoFont, fontSize: 11, lineHeight: 16.5 }}
+                      style={{
+                        fontFamily: monoFont,
+                        fontSize: 11.5,
+                        lineHeight: 17,
+                        color:
+                          line.type === 'added'
+                            ? THEME.accent.green
+                            : line.type === 'removed'
+                              ? THEME.accent.red
+                              : undefined,
+                      }}
+                      className={line.type === 'unchanged' ? 'text-muted-foreground' : undefined}
+                    >
+                      {`${line.type === 'added' ? '+' : line.type === 'removed' ? '-' : ' '} ${line.text}`}
+                    </Text>
+                  ))}
+                </View>
+              ) : null}
+
+              {step.errorText ? (
+                <View className="rounded-xl bg-kortix-red/15 p-3">
+                  <Text style={{ fontFamily: monoFont, fontSize: 12, lineHeight: 18 }} className="text-foreground">
+                    {step.errorText}
+                  </Text>
+                </View>
+              ) : null}
+
+              {!isBrowserOrTool && step.output.text && !(step.diffLines && step.diffLines.length > 0) ? (
+                <Text
+                  selectable
+                  style={{ fontFamily: monoFont, fontSize: 12, lineHeight: 18.5 }}
+                  className="text-foreground"
+                >
+                  {step.output.text}
+                </Text>
+              ) : step.status === 'running' && !step.screenshotUrl ? (
+                <View className="flex-row items-center gap-2 py-2">
+                  <SessionDotMatrix sessionId={sessionId} size={13} />
+                  <Text variant="muted">{copy.working}</Text>
+                </View>
+              ) : null}
+
+              {hasCollapsibleDetails ? (
+                <View className="gap-2">
+                  <Pressable
+                    testID="computer-details-toggle"
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: showDetails }}
+                    onPress={() => {
+                      haptics.tap();
+                      setShowDetails((v) => !v);
+                    }}
+                    className="flex-row items-center justify-between rounded-xl border border-border bg-background px-3 py-2 active:opacity-75"
+                  >
+                    <Text variant="muted">{showDetails ? copy.detailsHide : copy.detailsShow}</Text>
+                    <Icon
+                      as={showDetails ? CaretUpIcon : CaretDownIcon}
+                      size={13}
                       className="text-muted-foreground"
+                    />
+                  </Pressable>
+
+                  {showDetails ? (
+                    <View
+                      testID="computer-details-body"
+                      className="gap-2 rounded-xl border border-border bg-background p-3"
                     >
-                      {step.argsPreview}
-                    </Text>
-                  ) : null}
-                  {step.output.text ? (
-                    <Text
-                      selectable
-                      style={{ fontFamily: monoFont, fontSize: 11.5, lineHeight: 17 }}
-                      className="text-foreground"
-                    >
-                      {step.output.text}
-                    </Text>
+                      {step.argsPreview ? (
+                        <Text
+                          selectable
+                          style={{ fontFamily: monoFont, fontSize: 11, lineHeight: 16.5 }}
+                          className="text-muted-foreground"
+                        >
+                          {step.argsPreview}
+                        </Text>
+                      ) : null}
+                      {step.output.text ? (
+                        <Text
+                          selectable
+                          style={{ fontFamily: monoFont, fontSize: 11.5, lineHeight: 17 }}
+                          className="text-foreground"
+                        >
+                          {step.output.text}
+                        </Text>
+                      ) : null}
+                    </View>
                   ) : null}
                 </View>
               ) : null}
-            </View>
-          ) : null}
 
-          {step.output.truncated ? (
-            <View className="rounded-xl border border-border bg-muted/40 px-3 py-1.5">
-              <Text className="text-[11px] text-muted-foreground">
-                {copy.truncatedNotice(step.output.omittedChars)}
-              </Text>
-            </View>
-          ) : null}
-        </SheetScrollView>
+              {step.output.truncated ? (
+                <View className="rounded-xl bg-secondary px-3 py-1.5">
+                  <Text variant="muted">{copy.truncatedNotice(step.output.omittedChars)}</Text>
+                </View>
+              ) : null}
+            </SheetScrollView>
+          </>
+        )}
       </View>
     </View>
   );
@@ -1475,41 +1863,52 @@ function StepsInspectorPane({
 // ─── Shared Status Notice ────────────────────────────────────────────────────
 
 function StatusNotice({
-  icon,
   title,
   message,
-  loading,
   copy,
+  orbColor,
+  orbMode,
+  isDark,
+  reducedMotion,
+  action,
 }: {
   icon: AppIcon;
   title: string;
   message: string;
-  loading?: boolean;
   copy: ComputerCopy;
+  orbColor: 'blue' | 'green' | 'grey' | 'amber' | 'red';
+  orbMode: 'heartbeat' | 'breathe' | 'steady' | 'dormant' | 'alert';
+  isDark: boolean;
+  reducedMotion: boolean;
+  action?: React.ReactNode;
 }) {
   return (
-    <View className="flex-1 items-center justify-center px-8">
-      <View className="w-full max-w-[320px] items-center gap-3 rounded-3xl border border-border bg-card p-6">
-        {loading ? (
-          <KortixLoader size="small" />
-        ) : (
-          <View className="h-11 w-11 items-center justify-center rounded-2xl border border-border bg-background">
-            <Icon as={icon} size={20} className="text-muted-foreground" />
-          </View>
-        )}
+    <View className="flex-1 items-center justify-center px-6">
+      <View className="w-full max-w-[320px] items-center gap-3 rounded-xl border border-border bg-card p-6">
+        <View className="h-12 w-12 items-center justify-center rounded-xl bg-background">
+          <VitalPulseOrb
+            color={orbColor}
+            mode={orbMode}
+            isDark={isDark}
+            reducedMotion={reducedMotion}
+            size={28}
+          />
+        </View>
         <Text
-          className="text-center text-[15px] font-roobert-medium text-foreground"
+          variant="large"
+          className="text-center"
           style={copy.isRtl ? { writingDirection: 'rtl' } : undefined}
         >
           {title}
         </Text>
         <Text
           variant="muted"
-          className="text-center text-[13px] leading-5"
+          className="text-center leading-5"
           style={copy.isRtl ? { writingDirection: 'rtl' } : undefined}
         >
           {message}
         </Text>
+        {action}
       </View>
     </View>
   );

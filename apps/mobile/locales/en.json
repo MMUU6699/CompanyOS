@@ -1414,6 +1414,8 @@
     "waking": "Waking the computer",
     "offline": "Offline",
     "networkRestricted": "Network restricted",
-    "error": "Error"
+    "error": "Error",
+    "liveShort": "Live",
+    "wakeShort": "Wake"
   }
 }

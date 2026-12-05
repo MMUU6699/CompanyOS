@@ -16,8 +16,12 @@ buildscript {
   }
 }
 
+def useWindowsShortPaths =
+    System.getProperty('os.name').toLowerCase().contains('windows') &&
+    new File('E:/').exists()
+
 allprojects {
-  if (project != rootProject && project.name != "app") {
+  if (useWindowsShortPaths && project != rootProject && project.name != "app") {
     def shortKey = Integer.toHexString(project.name.hashCode())
     project.layout.buildDirectory.set(new File("E:/b/android/${project.name}"))
     project.plugins.withId("com.android.library") {
@@ -52,7 +56,7 @@ allprojects {
         }
       }
     }
-  } else if (project.name == "app") {
+  } else if (useWindowsShortPaths && project.name == "app") {
     project.tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") }.configureEach { appCmakeTask ->
       appCmakeTask.doFirst {
         rootProject.subprojects.each { sub ->

@@ -2461,6 +2461,8 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
                   isBusy={isBusy}
                   sandboxUrl={sandboxUrl}
                   queuedCount={queuedMessages.length}
+                  projectId={projectId}
+                  projectSessionId={projectSessionId}
                 />
               )}
 
