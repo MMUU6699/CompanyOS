@@ -20,7 +20,7 @@ import {
   inboxSendState,
 } from '../session-lifecycle';
 import { mintWireMessageId } from '../wire-message-id';
-import type { HumainVoiceProfile, VoiceLanguage } from './humain-voice-client';
+import type { HumainVoiceProfile, VoiceEmotion, VoiceLanguage } from './humain-voice-client';
 
 export const VOICE_MAX_CALL_DURATION_MS = 30 * 60_000; // 30 minutes
 export const VOICE_IDLE_TIMEOUT_MS = 3 * 60_000; // 3 minutes without speech/activity
@@ -38,6 +38,7 @@ export interface ActiveVoiceCall {
   agentName: string | null;
   language: VoiceLanguage;
   voiceId?: string;
+  emotion: VoiceEmotion;
   voices: HumainVoiceProfile[];
   loaded: Parameters<typeof loadVisibleSession>[0];
   createdAt: number;
@@ -101,6 +102,7 @@ export function createVoiceCall(params: {
   agentName: string | null;
   language: VoiceLanguage;
   voiceId?: string;
+  emotion?: VoiceEmotion;
   voices: HumainVoiceProfile[];
   loaded: Parameters<typeof loadVisibleSession>[0];
   replaceExisting?: boolean;
@@ -134,6 +136,7 @@ export function createVoiceCall(params: {
     agentName: params.agentName,
     language: params.language,
     voiceId: params.voiceId,
+    emotion: params.emotion ?? 'neutral',
     voices: params.voices,
     loaded: params.loaded,
     createdAt: now,

@@ -19,6 +19,20 @@ import { SocketIoWsClient } from './socketio-ws';
 
 export type VoiceLanguage = 'codeswitch' | 'ar' | 'en' | 'auto';
 
+export const HUMAIN_ARABIC_DIALECTS = ['ars', 'apc', 'arz', 'ary'] as const;
+export type VoiceDialect = (typeof HUMAIN_ARABIC_DIALECTS)[number];
+
+export const HUMAIN_VOICE_EMOTIONS = [
+  'neutral',
+  'happy',
+  'sad',
+  'angry',
+  'fearful',
+  'surprised',
+  'whisper',
+] as const;
+export type VoiceEmotion = (typeof HUMAIN_VOICE_EMOTIONS)[number];
+
 export const HUMAIN_ASR_SAMPLE_RATE = 16_000;
 export const HUMAIN_TTS_SAMPLE_RATE = 24_000;
 export const HUMAIN_TTS_MAX_CODE_POINTS = 1_200; // safely under HUMAIN's 1,500 inclusive default
@@ -38,6 +52,20 @@ export interface HumainVoiceProfile {
   languages: string[];
   emotions: string[];
   styles: string[];
+}
+
+export function normalizeVoiceEmotion(
+  raw: unknown,
+  voice?: HumainVoiceProfile | null,
+): VoiceEmotion | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const candidate = raw.trim().toLowerCase();
+  if (!candidate) return undefined;
+  const allowed: readonly string[] =
+    voice && voice.emotions.length > 0 ? voice.emotions : HUMAIN_VOICE_EMOTIONS;
+  const match = allowed.find((item) => item.toLowerCase() === candidate);
+  if (!match) return undefined;
+  return match.toLowerCase() as VoiceEmotion;
 }
 
 export interface HumainTranscriptionEvent {

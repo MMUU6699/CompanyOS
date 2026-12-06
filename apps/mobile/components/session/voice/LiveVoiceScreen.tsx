@@ -6,7 +6,7 @@
  * modes, and RTL Arabic + LTR English support.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColorScheme } from 'nativewind';
@@ -29,9 +29,19 @@ import { ParticlesOrb } from './ParticlesOrb';
 import {
   useLiveVoiceCall,
   type MobileVoiceError,
-  type MobileVoiceLanguage,
   type MobileVoicePhase,
 } from './useLiveVoiceCall';
+import {
+  filterVoicesByDialect,
+  formatVoiceDisplayName,
+  formatVoiceGender,
+  getAvailableDialects,
+  getDialectLabel,
+  getEmotionLabel,
+  getEmotionsForVoice,
+  pickVoiceForDialect,
+  resolveActiveDialect,
+} from './voice-options';
 
 function formatElapsed(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -89,6 +99,7 @@ export function LiveVoiceScreen({
   const { currentLanguage } = useLanguage();
   const isAr = currentLanguage === 'ar';
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedDialect, setSelectedDialect] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   const voice = useLiveVoiceCall({
@@ -108,6 +119,34 @@ export function LiveVoiceScreen({
     return () => clearInterval(id);
   }, [visible, voice.connectedAt, voice.phase]);
 
+  const activeVoice = useMemo(
+    () => voice.voices.find((v) => v.id === voice.voiceId) ?? null,
+    [voice.voices, voice.voiceId],
+  );
+
+  const availableDialects = useMemo(() => getAvailableDialects(voice.voices), [voice.voices]);
+
+  const effectiveDialect = useMemo(
+    () => resolveActiveDialect(voice.voices, voice.voiceId, selectedDialect),
+    [voice.voices, voice.voiceId, selectedDialect],
+  );
+
+  const dialectVoices = useMemo(
+    () => filterVoicesByDialect(voice.voices, effectiveDialect),
+    [voice.voices, effectiveDialect],
+  );
+
+  const availableEmotions = useMemo(() => getEmotionsForVoice(activeVoice), [activeVoice]);
+
+  const handleSelectDialect = (dialect: string) => {
+    haptics.tap();
+    setSelectedDialect(dialect);
+    const picked = pickVoiceForDialect(voice.voices, dialect, voice.voiceId);
+    if (picked && picked.id !== voice.voiceId) {
+      voice.setVoiceId(picked.id);
+    }
+  };
+
   const handleClose = () => {
     haptics.tap();
     setSettingsOpen(false);
@@ -118,12 +157,11 @@ export function LiveVoiceScreen({
   const displayName = agentName?.trim() || 'Kortix';
   const statusLabel = getPhaseCopy(voice.phase, voice.muted, isAr);
 
-  const langBadgeLabel: Record<MobileVoiceLanguage, string> = {
-    codeswitch: isAr ? 'تلقائي' : 'Auto',
-    ar: 'عربي',
-    en: 'EN',
-    auto: isAr ? 'تلقائي' : 'Auto',
-  };
+  const settingsPillLabel = activeVoice
+    ? formatVoiceDisplayName(activeVoice, isAr)
+    : isAr
+      ? 'إعدادات الصوت'
+      : 'Voice';
 
   return (
     <Modal
@@ -141,13 +179,13 @@ export function LiveVoiceScreen({
           paddingHorizontal: 20,
         }}
       >
-        {/* Top calm bar */}
-        <View className={`items-center justify-between ${isAr ? 'flex-row-reverse' : 'flex-row'}`}>
+        {/* Top calm bar — single agent title on start, single voice settings trigger on end */}
+        <View className={`items-center justify-between gap-3 ${isAr ? 'flex-row-reverse' : 'flex-row'}`}>
           <View className="min-w-0 flex-1">
-            <Text variant="small" className="font-roobert-medium text-foreground" numberOfLines={1}>
+            <Text variant="small" className="font-roobert-medium leading-5 text-foreground" numberOfLines={1}>
               {displayName}
             </Text>
-            <Text variant="muted" className="text-xs">
+            <Text variant="muted" className="text-xs leading-4">
               {voice.connectedAt
                 ? formatElapsed(now - voice.connectedAt)
                 : isAr
@@ -159,85 +197,218 @@ export function LiveVoiceScreen({
           <Pressable
             testID="live-voice-settings-toggle"
             accessibilityRole="button"
-            accessibilityLabel={isAr ? 'إعدادات اللغة والصوت' : 'Voice language and settings'}
+            accessibilityState={{ expanded: settingsOpen }}
+            accessibilityLabel={isAr ? 'إعدادات الصوت واللهجة والأسلوب' : 'Voice, dialect, and tone settings'}
             onPress={() => {
               haptics.tap();
               setSettingsOpen((v) => !v);
             }}
-            className="flex-row items-center gap-1.5 rounded-full border border-border bg-secondary px-3 py-1.5 active:opacity-75"
+            className={`items-center gap-1.5 rounded-full border border-border px-3.5 py-2 active:opacity-75 ${
+              settingsOpen ? 'bg-primary' : 'bg-secondary'
+            } ${isAr ? 'flex-row-reverse' : 'flex-row'}`}
           >
-            <Icon as={SlidersHorizontalIcon} size={14} className="text-foreground" />
-            <Text variant="small" className="text-xs text-foreground">
-              {langBadgeLabel[voice.language]}
+            <Icon
+              as={SlidersHorizontalIcon}
+              size={14}
+              className={settingsOpen ? 'text-primary-foreground' : 'text-foreground'}
+            />
+            <Text
+              variant="small"
+              className={`leading-5 ${settingsOpen ? 'text-primary-foreground' : 'text-foreground'}`}
+              numberOfLines={1}
+            >
+              {settingsPillLabel}
             </Text>
           </Pressable>
         </View>
 
-        {/* Inline calm language & voice selector sheet */}
+        {/* Calm scrollable HUMAIN Voice settings sheet: language, Arabic dialect, voice, and delivery emotion */}
         {settingsOpen ? (
-          <View className="mt-3 rounded-xl border border-border bg-card p-3.5 gap-3">
-            <Text variant="muted" className="text-xs">
-              {isAr ? 'لغة التعرّف الصوتي' : 'Speech language'}
-            </Text>
-            <View className={`gap-2 ${isAr ? 'flex-row-reverse' : 'flex-row'}`}>
-              {(['codeswitch', 'ar', 'en'] as const).map((lang) => {
-                const selected = voice.language === lang;
-                return (
-                  <Pressable
-                    key={lang}
-                    accessibilityRole="button"
-                    onPress={() => {
-                      haptics.tap();
-                      voice.setLanguage(lang);
-                    }}
-                    className={`flex-1 items-center rounded-xl py-2 ${
-                      selected ? 'bg-primary' : 'bg-secondary'
-                    }`}
-                  >
-                    <Text
-                      variant="small"
-                      className={selected ? 'text-primary-foreground font-roobert-medium' : 'text-foreground'}
-                    >
-                      {lang === 'codeswitch' ? (isAr ? 'عربي + EN' : 'Auto AR/EN') : lang === 'ar' ? 'العربية' : 'English'}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+          <View
+            testID="live-voice-settings-panel"
+            className="mt-3 rounded-xl border border-border bg-card p-3.5"
+          >
+            <View className={`mb-2.5 items-center justify-between ${isAr ? 'flex-row-reverse' : 'flex-row'}`}>
+              <Text variant="small" className="font-roobert-medium leading-5 text-foreground">
+                {isAr ? 'إعدادات الصوت' : 'Voice settings'}
+              </Text>
+              <Pressable
+                testID="live-voice-settings-close"
+                accessibilityRole="button"
+                accessibilityLabel={isAr ? 'إغلاق إعدادات الصوت' : 'Close voice settings'}
+                onPress={() => {
+                  haptics.tap();
+                  setSettingsOpen(false);
+                }}
+                hitSlop={8}
+                className="items-center justify-center rounded-full bg-secondary p-1.5 active:opacity-75"
+              >
+                <Icon as={XIcon} size={14} className="text-foreground" />
+              </Pressable>
             </View>
 
-            {voice.voices.length > 0 ? (
-              <View className="gap-1.5">
-                <Text variant="muted" className="text-xs">
-                  {isAr ? 'الصوت' : 'Voice'}
+            <ScrollView
+              style={{ maxHeight: 332 }}
+              contentContainerStyle={{ gap: 14, paddingBottom: 4 }}
+              showsVerticalScrollIndicator={false}
+            >
+              {/* 1. Speech recognition language */}
+              <View className="gap-2">
+                <Text variant="muted" className={`text-xs leading-4 ${isAr ? 'text-right' : 'text-left'}`}>
+                  {isAr ? 'لغة التعرّف الصوتي' : 'Speech language'}
                 </Text>
-                <View className="flex-row flex-wrap gap-1.5">
-                  {voice.voices.map((v) => {
-                    const selected = voice.voiceId === v.id;
+                <View className={`gap-2 ${isAr ? 'flex-row-reverse' : 'flex-row'}`}>
+                  {(['codeswitch', 'ar', 'en'] as const).map((lang) => {
+                    const selected = voice.language === lang;
                     return (
                       <Pressable
-                        key={v.id}
+                        key={lang}
+                        testID={`live-voice-lang-${lang}`}
                         accessibilityRole="button"
+                        accessibilityState={{ selected }}
                         onPress={() => {
                           haptics.tap();
-                          voice.setVoiceId(v.id);
-                          setSettingsOpen(false);
+                          voice.setLanguage(lang);
                         }}
-                        className={`rounded-full px-3 py-1.5 ${
+                        className={`flex-1 items-center justify-center rounded-xl px-2 py-2 ${
                           selected ? 'bg-primary' : 'bg-secondary'
                         }`}
                       >
                         <Text
                           variant="small"
-                          className={selected ? 'text-primary-foreground text-xs' : 'text-foreground text-xs'}
+                          className={`leading-5 ${
+                            selected ? 'font-roobert-medium text-primary-foreground' : 'text-foreground'
+                          }`}
+                          numberOfLines={1}
                         >
-                          {v.label}
+                          {lang === 'codeswitch'
+                            ? isAr
+                              ? 'عربي + EN'
+                              : 'Auto AR/EN'
+                            : lang === 'ar'
+                              ? 'العربية'
+                              : 'English'}
                         </Text>
                       </Pressable>
                     );
                   })}
                 </View>
               </View>
-            ) : null}
+
+              {/* 2. HUMAIN Arabic dialect (ars Saudi, apc Levantine, arz Egyptian, ary Moroccan) */}
+              {availableDialects.length > 0 ? (
+                <View className="gap-2">
+                  <Text variant="muted" className={`text-xs leading-4 ${isAr ? 'text-right' : 'text-left'}`}>
+                    {isAr ? 'اللهجة العربية' : 'Arabic dialect'}
+                  </Text>
+                  <View className={`flex-wrap gap-1.5 ${isAr ? 'flex-row-reverse' : 'flex-row'}`}>
+                    {availableDialects.map((dialect) => {
+                      const selected = effectiveDialect === dialect;
+                      return (
+                        <Pressable
+                          key={dialect}
+                          testID={`live-voice-dialect-${dialect}`}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          onPress={() => handleSelectDialect(dialect)}
+                          className={`rounded-full px-3.5 py-1.5 ${
+                            selected ? 'bg-primary' : 'bg-secondary'
+                          }`}
+                        >
+                          <Text
+                            variant="small"
+                            className={`leading-5 ${
+                              selected ? 'font-roobert-medium text-primary-foreground' : 'text-foreground'
+                            }`}
+                          >
+                            {getDialectLabel(dialect, isAr)}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* 3. HUMAIN Nebula speaker voices in selected dialect */}
+              {dialectVoices.length > 0 ? (
+                <View className="gap-2">
+                  <Text variant="muted" className={`text-xs leading-4 ${isAr ? 'text-right' : 'text-left'}`}>
+                    {isAr ? 'الصوت' : 'Voice'}
+                  </Text>
+                  <View className={`flex-wrap gap-1.5 ${isAr ? 'flex-row-reverse' : 'flex-row'}`}>
+                    {dialectVoices.map((v) => {
+                      const selected = voice.voiceId === v.id;
+                      const genderLabel = formatVoiceGender(v.gender, isAr);
+                      const label = genderLabel
+                        ? `${formatVoiceDisplayName(v, isAr)} · ${genderLabel}`
+                        : formatVoiceDisplayName(v, isAr);
+                      return (
+                        <Pressable
+                          key={v.id}
+                          testID={`live-voice-profile-${v.label}`}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          onPress={() => {
+                            haptics.tap();
+                            if (v.dialect) setSelectedDialect(v.dialect);
+                            voice.setVoiceId(v.id);
+                          }}
+                          className={`rounded-full px-3.5 py-1.5 ${
+                            selected ? 'bg-primary' : 'bg-secondary'
+                          }`}
+                        >
+                          <Text
+                            variant="small"
+                            className={`leading-5 ${
+                              selected ? 'font-roobert-medium text-primary-foreground' : 'text-foreground'
+                            }`}
+                          >
+                            {label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
+
+              {/* 4. HUMAIN delivery emotion (`generation_config.emotion`) */}
+              <View className="gap-2">
+                <Text variant="muted" className={`text-xs leading-4 ${isAr ? 'text-right' : 'text-left'}`}>
+                  {isAr ? 'أسلوب الإلقاء' : 'Delivery tone'}
+                </Text>
+                <View className={`flex-wrap gap-1.5 ${isAr ? 'flex-row-reverse' : 'flex-row'}`}>
+                  {availableEmotions.map((emotionKey) => {
+                    const selected = voice.emotion === emotionKey;
+                    return (
+                      <Pressable
+                        key={emotionKey}
+                        testID={`live-voice-emotion-${emotionKey}`}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        onPress={() => {
+                          haptics.tap();
+                          voice.setEmotion(emotionKey);
+                        }}
+                        className={`rounded-full px-3.5 py-1.5 ${
+                          selected ? 'bg-primary' : 'bg-secondary'
+                        }`}
+                      >
+                        <Text
+                          variant="small"
+                          className={`leading-5 ${
+                            selected ? 'font-roobert-medium text-primary-foreground' : 'text-foreground'
+                          }`}
+                        >
+                          {getEmotionLabel(emotionKey, isAr)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            </ScrollView>
           </View>
         ) : null}
 
@@ -255,7 +426,7 @@ export function LiveVoiceScreen({
             <Text
               testID="live-voice-status"
               variant="muted"
-              className="mt-2 text-sm font-roobert-medium text-muted-foreground"
+              className="mt-2 text-sm font-roobert-medium leading-5 text-muted-foreground"
             >
               {statusLabel}
             </Text>
@@ -263,7 +434,7 @@ export function LiveVoiceScreen({
 
           {voice.permissionNotice ? (
             <View className="max-w-full rounded-xl border border-border bg-secondary px-4 py-2.5">
-              <Text variant="small" className="text-center text-foreground">
+              <Text variant="small" className="text-center leading-5 text-foreground">
                 {voice.permissionNotice}
               </Text>
             </View>
@@ -325,115 +496,89 @@ export function LiveVoiceScreen({
           ) : null}
         </View>
 
-        {/* Bottom calm controls matching spacious reference rhythm:
-            Centered primary Mic Mute/Interrupt button above utility row
-            (Active agent pill on start · Speaker toggle + End Call X on end). */}
-        <View className="gap-5">
-          <View className="items-center">
-            <Pressable
-              testID="live-voice-mic-toggle"
-              accessibilityRole="button"
-              accessibilityLabel={
-                voice.phase === 'speaking'
+        {/* Bottom calm symmetric control cluster: Speaker toggle · Primary Mic Mute/Interrupt · End Call X */}
+        <View className={`items-center justify-center gap-6 pb-1 ${isAr ? 'flex-row-reverse' : 'flex-row'}`}>
+          <Pressable
+            testID="live-voice-speaker-toggle"
+            accessibilityRole="button"
+            accessibilityLabel={
+              voice.speakerOn
+                ? isAr
+                  ? 'التبديل إلى سماعة الأذن'
+                  : 'Switch to earpiece'
+                : isAr
+                  ? 'تشغيل مكبر الصوت'
+                  : 'Switch to speaker'
+            }
+            accessibilityState={{ selected: voice.speakerOn }}
+            onPress={() => {
+              haptics.tap();
+              voice.toggleSpeaker();
+            }}
+            className={`items-center justify-center rounded-full border border-border active:opacity-80 ${
+              voice.speakerOn ? 'bg-secondary' : 'bg-card'
+            }`}
+            style={{ width: 48, height: 48 }}
+          >
+            <Icon
+              as={voice.speakerOn ? SpeakerHighIcon : SpeakerSlashIcon}
+              size={20}
+              className="text-foreground"
+            />
+          </Pressable>
+
+          <Pressable
+            testID="live-voice-mic-toggle"
+            accessibilityRole="button"
+            accessibilityLabel={
+              voice.phase === 'speaking'
+                ? isAr
+                  ? 'مقاطعة والتحدث'
+                  : 'Interrupt and speak'
+                : voice.muted
                   ? isAr
-                    ? 'مقاطعة والتحدث'
-                    : 'Interrupt and speak'
-                  : voice.muted
-                    ? isAr
-                      ? 'إلغاء كتم الميكروفون'
-                      : 'Unmute microphone'
-                    : isAr
-                      ? 'كتم الميكروفون'
-                      : 'Mute microphone'
-              }
-              disabled={voice.phase === 'connecting' || voice.phase === 'permission_denied'}
-              onPress={() => {
-                haptics.tap();
-                if (voice.phase === 'speaking') voice.interrupt();
-                else voice.toggleMute();
-              }}
-              className={`items-center justify-center rounded-full active:opacity-85 ${
-                voice.muted ? 'border border-border bg-secondary' : 'bg-primary'
-              } ${voice.phase === 'connecting' || voice.phase === 'permission_denied' ? 'opacity-40' : ''}`}
-              style={{ width: 64, height: 64 }}
-            >
-              <Icon
-                as={voice.muted ? MicrophoneSlashIcon : MicrophoneIcon}
-                size={26}
-                className={voice.muted ? 'text-foreground' : 'text-primary-foreground'}
-              />
-            </Pressable>
-          </View>
+                    ? 'إلغاء كتم الميكروفون'
+                    : 'Unmute microphone'
+                  : isAr
+                    ? 'كتم الميكروفون'
+                    : 'Mute microphone'
+            }
+            disabled={voice.phase === 'connecting' || voice.phase === 'permission_denied'}
+            onPress={() => {
+              haptics.tap();
+              if (voice.phase === 'speaking') voice.interrupt();
+              else voice.toggleMute();
+            }}
+            className={`items-center justify-center rounded-full active:opacity-85 ${
+              voice.muted ? 'border border-border bg-secondary' : 'bg-primary'
+            } ${voice.phase === 'connecting' || voice.phase === 'permission_denied' ? 'opacity-40' : ''}`}
+            style={{ width: 64, height: 64 }}
+          >
+            <Icon
+              as={voice.muted ? MicrophoneSlashIcon : MicrophoneIcon}
+              size={26}
+              className={voice.muted ? 'text-foreground' : 'text-primary-foreground'}
+            />
+          </Pressable>
 
-          <View className={`items-center justify-between ${isAr ? 'flex-row-reverse' : 'flex-row'}`}>
-            {/* Active Kortix agent badge */}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={isAr ? 'إعدادات اللغة والصوت' : 'Voice language and settings'}
-              onPress={() => {
-                haptics.tap();
-                setSettingsOpen((v) => !v);
-              }}
-              className="max-w-[55%] flex-row items-center gap-1.5 rounded-full border border-border bg-secondary px-4 active:opacity-80"
-              style={{ height: 48 }}
-            >
-              <Text variant="small" className="font-roobert-medium text-foreground" numberOfLines={1}>
-                {displayName}
-              </Text>
-            </Pressable>
-
-            <View className={`items-center gap-3 ${isAr ? 'flex-row-reverse' : 'flex-row'}`}>
-              {/* Speaker / Earpiece output toggle */}
-              <Pressable
-                testID="live-voice-speaker-toggle"
-                accessibilityRole="button"
-                accessibilityLabel={
-                  voice.speakerOn
-                    ? isAr
-                      ? 'التبديل إلى سماعة الأذن'
-                      : 'Switch to earpiece'
-                    : isAr
-                      ? 'تشغيل مكبر الصوت'
-                      : 'Switch to speaker'
-                }
-                accessibilityState={{ selected: voice.speakerOn }}
-                onPress={() => {
-                  haptics.tap();
-                  voice.toggleSpeaker();
-                }}
-                className={`items-center justify-center rounded-full border border-border active:opacity-80 ${
-                  voice.speakerOn ? 'bg-secondary' : 'bg-card'
-                }`}
-                style={{ width: 48, height: 48 }}
-              >
-                <Icon
-                  as={voice.speakerOn ? SpeakerHighIcon : SpeakerSlashIcon}
-                  size={20}
-                  className="text-foreground"
-                />
-              </Pressable>
-
-              {/* End call */}
-              <Pressable
-                testID="live-voice-end"
-                accessibilityRole="button"
-                accessibilityLabel={isAr ? 'إنهاء المكالمة الصوتية' : 'End live voice call'}
-                onPress={handleClose}
-                className="items-center justify-center rounded-full active:opacity-85"
-                style={{
-                  width: 48,
-                  height: 48,
-                  backgroundColor: THEME.accent.red,
-                }}
-              >
-                <Icon
-                  as={XIcon}
-                  size={20}
-                  color={isDark ? THEME.dark.destructiveForeground : THEME.light.destructiveForeground}
-                />
-              </Pressable>
-            </View>
-          </View>
+          <Pressable
+            testID="live-voice-end"
+            accessibilityRole="button"
+            accessibilityLabel={isAr ? 'إنهاء المكالمة الصوتية' : 'End live voice call'}
+            onPress={handleClose}
+            className="items-center justify-center rounded-full active:opacity-85"
+            style={{
+              width: 48,
+              height: 48,
+              backgroundColor: THEME.accent.red,
+            }}
+          >
+            <Icon
+              as={XIcon}
+              size={20}
+              color={isDark ? THEME.dark.destructiveForeground : THEME.light.destructiveForeground}
+            />
+          </Pressable>
         </View>
       </View>
     </Modal>

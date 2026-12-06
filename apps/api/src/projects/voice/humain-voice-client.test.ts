@@ -115,6 +115,7 @@ describe('HUMAIN Voice Socket.IO v4 wire protocol against mock server', () => {
   let baseUrl = '';
   let capturedApiKey = '';
   let capturedOrigin = '';
+  let capturedTtsPayload: Record<string, unknown> | null = null;
   let seenPongs = 0;
 
   beforeAll(() => {
@@ -156,7 +157,7 @@ describe('HUMAIN Voice Socket.IO v4 wire protocol against mock server', () => {
                         profile: {
                           speaker: { gender: 'male', dialect: 'arz' },
                           languages: ['ar', 'en'],
-                          emotions: ['neutral', 'happy'],
+                          emotions: ['neutral', 'happy', 'whisper'],
                           styles: ['conversational'],
                         },
                       },
@@ -164,6 +165,7 @@ describe('HUMAIN Voice Socket.IO v4 wire protocol against mock server', () => {
                   ])}`,
                 );
               } else if (event === 'tts') {
+                capturedTtsPayload = payload;
                 const reqId = String(payload.id);
                 const chunk1 = new Uint8Array(17 + 4);
                 chunk1.set(uuidToBytes(reqId), 0);
@@ -218,7 +220,7 @@ describe('HUMAIN Voice Socket.IO v4 wire protocol against mock server', () => {
     server.stop(true);
   });
 
-  test('authenticates with x-api-key + Origin, lists voices, streams ASR + Nebula TTS binary chunks', async () => {
+  test('authenticates with x-api-key + Origin, lists voices, streams ASR + Nebula TTS binary chunks with emotion', async () => {
     clearHumainVoiceCache();
     const cfg = {
       apiKey: 'test-synthetic-server-key',
@@ -261,14 +263,16 @@ describe('HUMAIN Voice Socket.IO v4 wire protocol against mock server', () => {
         ['مرحبا Kortix', true],
       ]);
 
-      // Nebula TTS binary stream -> WAV
+      // Nebula TTS binary stream -> WAV with generation_config.emotion
       const synth = await synthesizeHumainSpeechWav({
         socket,
         text: 'أهلا بك في Kortix',
         voiceId: voices[0]!.id,
+        emotion: 'happy',
       });
       expect(synth.pcmBytes).toBe(8);
       expect(synth.wav.byteLength).toBe(44 + 8);
+      expect(capturedTtsPayload?.generation_config).toEqual({ emotion: 'happy' });
       expect(seenPongs).toBeGreaterThanOrEqual(1);
     } finally {
       socket.close();

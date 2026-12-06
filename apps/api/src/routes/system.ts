@@ -21,7 +21,7 @@ const API_VERSION = process.env.KORTIX_VERSION || 'dev';
 // Exact source commit the image was built from (baked at build, preserved across
 // the prod retag — unlike KORTIX_VERSION which prod overrides to the clean tag).
 // Lets the team verify precisely which code is live. 'unknown' for local dev.
-const API_COMMIT = process.env.KORTIX_COMMIT || 'unknown';
+const API_COMMIT = process.env.KORTIX_COMMIT || process.env.RAILWAY_GIT_COMMIT_SHA || 'unknown';
 // When this process booted — confirms a deploy actually rolled fresh pods.
 const STARTED_AT = new Date().toISOString();
 

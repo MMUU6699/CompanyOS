@@ -32,15 +32,18 @@ import { projectsApp } from '../lib/app';
 import {
   HUMAIN_ASR_SAMPLE_RATE,
   HUMAIN_TTS_SAMPLE_RATE,
+  HUMAIN_VOICE_EMOTIONS,
   HumainVoiceError,
   isHumainVoiceConfigured,
   listHumainVoices,
+  normalizeVoiceEmotion,
   pickDefaultHumainVoice,
   resolveHumainVoiceConfig,
   sanitizeTextForSpeech,
   synthesizeHumainSpeechWav,
   transcribeAudioClipHttp,
   type HumainVoiceProfile,
+  type VoiceEmotion,
   type VoiceLanguage,
 } from '../voice/humain-voice-client';
 import {
@@ -56,6 +59,7 @@ import {
 } from '../voice/session-voice-bridge';
 
 const VoiceLanguageSchema = z.enum(['codeswitch', 'ar', 'en', 'auto']);
+const VoiceEmotionSchema = z.enum(HUMAIN_VOICE_EMOTIONS);
 
 const VoiceProfileSchema = z.object({
   id: z.string(),
@@ -74,6 +78,8 @@ const VoiceConfigSchema = z.object({
   sample_rate_in: z.number(),
   sample_rate_out: z.number(),
   languages: z.array(VoiceLanguageSchema),
+  emotions: z.array(VoiceEmotionSchema),
+  default_emotion: VoiceEmotionSchema,
   voices: z.array(VoiceProfileSchema),
   default_voice_id: z.string().nullable(),
   limits: z.object({
@@ -91,6 +97,7 @@ const VoiceStartResponseSchema = z.object({
   sample_rate_out: z.number(),
   language: VoiceLanguageSchema,
   voice_id: z.string().nullable(),
+  emotion: VoiceEmotionSchema,
   voices: z.array(VoiceProfileSchema),
   agent: z.string().nullable(),
   expires_at: z.string(),
@@ -171,6 +178,8 @@ export function registerSessionVoiceRoutes(): void {
         sample_rate_in: HUMAIN_ASR_SAMPLE_RATE,
         sample_rate_out: HUMAIN_TTS_SAMPLE_RATE,
         languages: ['codeswitch', 'ar', 'en', 'auto'] as VoiceLanguage[],
+        emotions: [...HUMAIN_VOICE_EMOTIONS] as VoiceEmotion[],
+        default_emotion: 'neutral' as VoiceEmotion,
         voices,
         default_voice_id: defaultVoice,
         limits: {
@@ -297,6 +306,8 @@ export function registerSessionVoiceRoutes(): void {
       const language = parseLanguage(body.language);
       const requestedVoice = typeof body.voice_id === 'string' ? body.voice_id : null;
       const voiceId = pickDefaultHumainVoice(voices, requestedVoice, cfg.defaultVoice);
+      const activeVoice = voices.find((v) => v.id === voiceId) ?? null;
+      const emotion: VoiceEmotion = normalizeVoiceEmotion(body.emotion, activeVoice) ?? 'neutral';
       const replaceExisting = body.replace_existing === true;
 
       const created = createVoiceCall({
@@ -307,6 +318,7 @@ export function registerSessionVoiceRoutes(): void {
         agentName: requestedAgent ?? visible.row.agentName ?? null,
         language,
         voiceId,
+        emotion,
         voices,
         loaded,
         replaceExisting,
@@ -331,6 +343,7 @@ export function registerSessionVoiceRoutes(): void {
         sample_rate_out: HUMAIN_TTS_SAMPLE_RATE,
         language: created.value.call.language,
         voice_id: created.value.call.voiceId ?? null,
+        emotion: created.value.call.emotion,
         voices: created.value.call.voices,
         agent: created.value.call.agentName,
         expires_at: new Date(created.value.ticketExpiresAt).toISOString(),
@@ -387,6 +400,7 @@ export function registerSessionVoiceRoutes(): void {
       let turnId: string = randomUUID();
       let language: VoiceLanguage = call.language;
       let voiceId = call.voiceId;
+      let requestedEmotion: unknown;
 
       const contentType = (c.req.header('content-type') || '').toLowerCase();
       if (contentType.includes('multipart/form-data')) {
@@ -394,9 +408,11 @@ export function registerSessionVoiceRoutes(): void {
         const audioPart = form.get('audio');
         const langField = form.get('language');
         const voiceField = form.get('voice_id');
+        const emotionField = form.get('emotion');
         const turnField = form.get('turn_id');
         if (typeof langField === 'string') language = parseLanguage(langField);
         if (typeof voiceField === 'string' && voiceField.trim()) voiceId = voiceField.trim();
+        if (typeof emotionField === 'string') requestedEmotion = emotionField;
         if (typeof turnField === 'string' && turnField.trim().length > 0 && turnField.trim().length <= 64) {
           turnId = turnField.trim();
         }
@@ -433,6 +449,7 @@ export function registerSessionVoiceRoutes(): void {
         const body = await readJsonObject(c);
         if (typeof body.language === 'string') language = parseLanguage(body.language);
         if (typeof body.voice_id === 'string' && body.voice_id.trim()) voiceId = body.voice_id.trim();
+        if (typeof body.emotion === 'string') requestedEmotion = body.emotion;
         if (typeof body.turn_id === 'string' && body.turn_id.trim().length > 0 && body.turn_id.trim().length <= 64) {
           turnId = body.turn_id.trim();
         }
@@ -441,6 +458,9 @@ export function registerSessionVoiceRoutes(): void {
 
       call.language = language;
       if (voiceId) call.voiceId = voiceId;
+      const activeVoice = call.voices.find((v) => v.id === call.voiceId) ?? null;
+      const normalizedEmotion = normalizeVoiceEmotion(requestedEmotion, activeVoice);
+      if (normalizedEmotion) call.emotion = normalizedEmotion;
 
       if (!userTranscript) {
         return c.json({
@@ -482,6 +502,7 @@ export function registerSessionVoiceRoutes(): void {
           const synth = await synthesizeHumainSpeechWav({
             text: spokenText,
             voiceId: call.voiceId,
+            emotion: call.emotion,
             signal: c.req.raw.signal,
           });
           if (synth.pcmBytes > 0) {

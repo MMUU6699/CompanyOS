@@ -25,7 +25,7 @@ export const SANDBOX_VERSION = process.env.SANDBOX_VERSION || 'unknown';
  * report the release it is part of (apps/cli/src/cli-version.ts).
  */
 export const RELEASE_VERSION = process.env.KORTIX_VERSION || 'dev';
-export const RELEASE_COMMIT = process.env.KORTIX_COMMIT || '';
+export const RELEASE_COMMIT = process.env.KORTIX_COMMIT || process.env.RAILWAY_GIT_COMMIT_SHA || '';
 
 /**
  * The environment of a child process: this process's environment plus

@@ -25,8 +25,9 @@ import { Button } from '../../primitives/button';
 import { callTime } from './call-ring';
 import { ParticlesOrb } from './particles-orb';
 import {
+  LIVE_VOICE_EMOTIONS,
   useLiveVoiceSession,
-  type LiveVoiceLanguage,
+  type LiveVoiceEmotion,
   type LiveVoicePhase,
 } from './use-live-voice-session';
 
@@ -41,12 +42,29 @@ const PHASE_LABEL: Record<LiveVoicePhase, string> = {
   ended: 'Call ended',
 };
 
-const LANGUAGE_LABELS: Record<LiveVoiceLanguage, string> = {
-  codeswitch: 'Auto (AR / EN)',
-  ar: 'العربية',
-  en: 'English',
-  auto: 'Auto',
+const DIALECT_LABELS: Record<string, string> = {
+  ars: 'Saudi (ars)',
+  apc: 'Levantine (apc)',
+  arz: 'Egyptian (arz)',
+  ary: 'Moroccan (ary)',
 };
+
+const DIALECT_ORDER = ['ars', 'apc', 'arz', 'ary'] as const;
+
+const EMOTION_LABELS: Record<LiveVoiceEmotion, string> = {
+  neutral: 'Neutral',
+  happy: 'Happy',
+  sad: 'Sad',
+  angry: 'Angry',
+  fearful: 'Fearful',
+  surprised: 'Surprised',
+  whisper: 'Whisper',
+};
+
+function formatWebVoiceLabel(label: string): string {
+  const clean = label.trim().replace(/^mul_/i, '').replace(/[_-]+/g, ' ');
+  return clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : label;
+}
 
 export interface LiveVoiceScreenProps {
   projectId: string;
@@ -63,6 +81,7 @@ export function LiveVoiceScreen({ projectId, sessionId, agent, onClose }: LiveVo
     active: true,
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [selectedDialect, setSelectedDialect] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const isDark =
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true;
@@ -88,6 +107,36 @@ export function LiveVoiceScreen({ projectId, sessionId, agent, onClose }: LiveVo
   const displayName = agent ? agentDisplayName(agent) : 'Kortix';
   const statusText =
     voice.muted && voice.phase === 'listening' ? 'Muted' : PHASE_LABEL[voice.phase];
+
+  const activeVoice = voice.voices.find((v) => v.id === voice.voiceId) ?? null;
+  const availableDialects = [
+    ...DIALECT_ORDER.filter((d) => voice.voices.some((v) => v.dialect?.toLowerCase() === d)),
+    ...Array.from(
+      new Set(
+        voice.voices
+          .map((v) => v.dialect?.toLowerCase())
+          .filter(
+            (d): d is string =>
+              typeof d === 'string' && d.length > 0 && !(DIALECT_ORDER as readonly string[]).includes(d),
+          ),
+      ),
+    ),
+  ];
+  const effectiveDialect =
+    activeVoice?.dialect?.toLowerCase() ??
+    (selectedDialect && availableDialects.includes(selectedDialect) ? selectedDialect : availableDialects[0] ?? null);
+  const dialectVoices = effectiveDialect
+    ? voice.voices.filter((v) => v.dialect?.toLowerCase() === effectiveDialect)
+    : voice.voices;
+  const availableEmotions = (
+    activeVoice?.emotions?.filter((e): e is LiveVoiceEmotion =>
+      (LIVE_VOICE_EMOTIONS as readonly string[]).includes(e),
+    ) ?? []
+  ).length > 0
+    ? (activeVoice!.emotions!.filter((e): e is LiveVoiceEmotion =>
+        (LIVE_VOICE_EMOTIONS as readonly string[]).includes(e),
+      ) as LiveVoiceEmotion[])
+    : [...LIVE_VOICE_EMOTIONS];
 
   const handleHangUp = () => {
     voice.endCall();
@@ -119,15 +168,15 @@ export function LiveVoiceScreen({ projectId, sessionId, agent, onClose }: LiveVo
             size="sm"
             onClick={() => setSettingsOpen((v) => !v)}
             aria-expanded={settingsOpen}
-            aria-label="Voice language and settings"
+            aria-label="Voice, dialect, and tone settings"
             className="rounded-full"
           >
             <SlidersHorizontalIcon className="size-4" />
-            <span className="text-xs">{LANGUAGE_LABELS[voice.language]}</span>
+            <span className="text-xs">{activeVoice ? formatWebVoiceLabel(activeVoice.label) : 'Voice'}</span>
           </Button>
 
           {settingsOpen ? (
-            <div className="bg-popover border-border absolute top-full right-0 z-20 mt-2 w-60 rounded-xl border p-3 shadow-lg">
+            <div className="bg-popover border-border absolute top-full right-0 z-20 mt-2 w-72 rounded-xl border p-3 shadow-lg">
               <p className="text-muted-foreground mb-2 text-xs font-medium">Speech language</p>
               <div className="grid grid-cols-3 gap-1.5">
                 {(['codeswitch', 'ar', 'en'] as const).map((lang) => (
@@ -142,22 +191,45 @@ export function LiveVoiceScreen({ projectId, sessionId, agent, onClose }: LiveVo
                         : 'bg-secondary text-foreground hover:bg-secondary/80',
                     )}
                   >
-                    {lang === 'codeswitch' ? 'Auto' : lang === 'ar' ? 'عربي' : 'EN'}
+                    {lang === 'codeswitch' ? 'Auto' : lang === 'ar' ? 'عربي' : 'English'}
                   </button>
                 ))}
               </div>
-              {voice.voices.length > 0 ? (
+              {availableDialects.length > 0 ? (
+                <div className="mt-3">
+                  <p className="text-muted-foreground mb-1.5 text-xs font-medium">Arabic dialect</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {availableDialects.map((dialect) => (
+                      <button
+                        key={dialect}
+                        type="button"
+                        onClick={() => {
+                          setSelectedDialect(dialect);
+                          const match = voice.voices.find((v) => v.dialect?.toLowerCase() === dialect);
+                          if (match) voice.setVoiceId(match.id);
+                        }}
+                        className={cn(
+                          'rounded-full px-2.5 py-1 text-xs font-medium transition-colors',
+                          effectiveDialect === dialect
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-secondary text-foreground hover:bg-secondary/80',
+                        )}
+                      >
+                        {DIALECT_LABELS[dialect] ?? dialect}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              {dialectVoices.length > 0 ? (
                 <div className="mt-3">
                   <p className="text-muted-foreground mb-1.5 text-xs font-medium">Voice</p>
                   <div className="flex max-h-36 flex-col gap-1 overflow-y-auto">
-                    {voice.voices.map((v) => (
+                    {dialectVoices.map((v) => (
                       <button
                         key={v.id}
                         type="button"
-                        onClick={() => {
-                          voice.setVoiceId(v.id);
-                          setSettingsOpen(false);
-                        }}
+                        onClick={() => voice.setVoiceId(v.id)}
                         className={cn(
                           'flex items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
                           voice.voiceId === v.id
@@ -165,13 +237,33 @@ export function LiveVoiceScreen({ projectId, sessionId, agent, onClose }: LiveVo
                             : 'hover:bg-secondary text-foreground',
                         )}
                       >
-                        <span className="truncate">{v.label}</span>
+                        <span className="truncate">{formatWebVoiceLabel(v.label)}</span>
                         {v.gender ? <span className="opacity-70">{v.gender}</span> : null}
                       </button>
                     ))}
                   </div>
                 </div>
               ) : null}
+              <div className="mt-3">
+                <p className="text-muted-foreground mb-1.5 text-xs font-medium">Delivery tone</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {availableEmotions.map((emotionKey) => (
+                    <button
+                      key={emotionKey}
+                      type="button"
+                      onClick={() => voice.setEmotion(emotionKey)}
+                      className={cn(
+                        'rounded-full px-2.5 py-1 text-xs font-medium transition-colors',
+                        voice.emotion === emotionKey
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-secondary text-foreground hover:bg-secondary/80',
+                      )}
+                    >
+                      {EMOTION_LABELS[emotionKey]}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           ) : null}
         </div>

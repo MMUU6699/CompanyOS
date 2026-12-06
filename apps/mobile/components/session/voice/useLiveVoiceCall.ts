@@ -40,6 +40,13 @@ import {
   type MobileTranscriptEntry,
 } from './orb-math';
 
+import {
+  normalizeMobileVoiceEmotion,
+  type MobileVoiceEmotion,
+  type MobileVoiceProfile,
+} from './voice-options';
+
+export type { MobileVoiceEmotion, MobileVoiceProfile };
 export type MobileVoiceLanguage = 'codeswitch' | 'ar' | 'en' | 'auto';
 
 export type MobileVoicePhase =
@@ -51,14 +58,6 @@ export type MobileVoicePhase =
   | 'permission_denied'
   | 'error'
   | 'ended';
-
-export interface MobileVoiceProfile {
-  id: string;
-  label: string;
-  gender?: string;
-  dialect?: string;
-  languages: string[];
-}
 
 export interface MobileVoiceError {
   code: string;
@@ -108,6 +107,7 @@ export function useLiveVoiceCall({
   const [speakerOn, setSpeakerOn] = useState(true);
   const [language, setLanguageState] = useState<MobileVoiceLanguage>('codeswitch');
   const [voiceId, setVoiceIdState] = useState<string | null>(null);
+  const [emotion, setEmotionState] = useState<MobileVoiceEmotion>('neutral');
   const [voices, setVoices] = useState<MobileVoiceProfile[]>([]);
   const [transcript, setTranscript] = useState<MobileTranscriptEntry[]>([]);
   const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
@@ -120,6 +120,7 @@ export function useLiveVoiceCall({
   const speakerOnRef = useRef(true);
   const languageRef = useRef<MobileVoiceLanguage>('codeswitch');
   const voiceIdRef = useRef<string | null>(null);
+  const emotionRef = useRef<MobileVoiceEmotion>('neutral');
   const isArRef = useRef(isAr);
   isArRef.current = isAr;
   const phaseRef = useRef<MobileVoicePhase>('connecting');
@@ -427,6 +428,7 @@ export function useLiveVoiceCall({
         ws_path: string;
         voices: MobileVoiceProfile[];
         voice_id: string | null;
+        emotion?: string;
       };
 
       try {
@@ -440,6 +442,7 @@ export function useLiveVoiceCall({
             agent: agentName ?? undefined,
             language: languageRef.current,
             voice_id: voiceIdRef.current ?? undefined,
+            emotion: emotionRef.current,
             replace_existing: true,
           }),
         });
@@ -500,6 +503,11 @@ export function useLiveVoiceCall({
         voiceIdRef.current = startPayload.voice_id;
         setVoiceIdState(startPayload.voice_id);
       }
+      const startEmotion = normalizeMobileVoiceEmotion(startPayload.emotion);
+      if (startEmotion) {
+        emotionRef.current = startEmotion;
+        setEmotionState(startEmotion);
+      }
 
       // 3) Connect full-duplex /v1/voice/ws with first-frame opaque ticket auth.
       const ws = new WebSocket(`${wsOrigin}${startPayload.ws_path}`);
@@ -538,6 +546,18 @@ export function useLiveVoiceCall({
         switch (msg.type) {
           case 'ready': {
             reconnectTries = 0;
+            if (Array.isArray(msg.voices) && msg.voices.length > 0) {
+              setVoices(msg.voices as MobileVoiceProfile[]);
+            }
+            if (typeof msg.voice_id === 'string' && msg.voice_id) {
+              voiceIdRef.current = msg.voice_id;
+              setVoiceIdState(msg.voice_id);
+            }
+            const readyEmotion = normalizeMobileVoiceEmotion(msg.emotion);
+            if (readyEmotion) {
+              emotionRef.current = readyEmotion;
+              setEmotionState(readyEmotion);
+            }
             await configureAudioRouting(speakerOnRef.current);
             if (disposed || wsRef.current !== ws) return;
             try {
@@ -555,6 +575,23 @@ export function useLiveVoiceCall({
             }
             setConnectedAt((prev) => prev ?? Date.now());
             setPhase('listening');
+            return;
+          }
+          case 'config_updated': {
+            const lang = msg.language;
+            if (lang === 'codeswitch' || lang === 'ar' || lang === 'en' || lang === 'auto') {
+              languageRef.current = lang;
+              setLanguageState(lang);
+            }
+            if (typeof msg.voice_id === 'string' && msg.voice_id) {
+              voiceIdRef.current = msg.voice_id;
+              setVoiceIdState(msg.voice_id);
+            }
+            const updatedEmotion = normalizeMobileVoiceEmotion(msg.emotion);
+            if (updatedEmotion) {
+              emotionRef.current = updatedEmotion;
+              setEmotionState(updatedEmotion);
+            }
             return;
           }
           case 'state': {
@@ -699,6 +736,14 @@ export function useLiveVoiceCall({
     }
   }, []);
 
+  const setEmotion = useCallback((next: MobileVoiceEmotion) => {
+    emotionRef.current = next;
+    setEmotionState(next);
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'config', emotion: next }));
+    }
+  }, []);
+
   const openSystemSettings = useCallback(() => {
     void Linking.openSettings().catch(() => {});
   }, []);
@@ -746,6 +791,8 @@ export function useLiveVoiceCall({
     setLanguage,
     voiceId,
     setVoiceId,
+    emotion,
+    setEmotion,
     voices,
     transcript,
     permissionNotice,

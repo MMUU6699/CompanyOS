@@ -114,6 +114,8 @@ describe('session-voice HTTP route contracts', () => {
     expect(cfgBody.configured).toBe(false);
     expect(cfgBody.provider).toBe('humain');
     expect(cfgBody.ws_path).toBe('/v1/voice/ws');
+    expect(cfgBody.default_emotion).toBe('neutral');
+    expect(cfgBody.emotions).toContain('whisper');
 
     const startRes = await testApp().request(`/v1/projects/${PROJECT_ID}/sessions/${SESSION_ID}/voice/start`, {
       method: 'POST',
@@ -154,7 +156,7 @@ describe('session-voice HTTP route contracts', () => {
     const startRes = await testApp().request(`/v1/projects/${PROJECT_ID}/sessions/${SESSION_ID}/voice/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ language: 'codeswitch' }),
+      body: JSON.stringify({ language: 'codeswitch', emotion: 'happy' }),
     });
     expect(startRes.status).toBe(200);
     const rawText = await startRes.text();
@@ -164,6 +166,7 @@ describe('session-voice HTTP route contracts', () => {
     expect(typeof started.ticket).toBe('string');
     expect(started.ws_path).toBe('/v1/voice/ws');
     expect(started.agent).toBe('Mykortix');
+    expect(started.emotion).toBe('happy');
 
     // Concurrent second start without replace_existing -> 409
     const dupRes = await testApp().request(`/v1/projects/${PROJECT_ID}/sessions/${SESSION_ID}/voice/start`, {

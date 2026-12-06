@@ -27,6 +27,7 @@ import {
   HumainVoiceError,
   connectHumainSocket,
   createHumainRealtimeAsrStream,
+  normalizeVoiceEmotion,
   sanitizeTextForSpeech,
   synthesizeHumainTtsStream,
   type HumainRealtimeAsrHandle,
@@ -154,6 +155,7 @@ async function pumpTtsQueue(ws: VoiceWsSocket, turnId: string, signal: AbortSign
         socket,
         text: cleaned,
         voiceId: call.voiceId,
+        emotion: call.emotion,
         signal,
         onAudioChunk: (pcm16_24k) => {
           if (!signal.aborted && !ws.data.closed) {
@@ -381,6 +383,7 @@ async function authenticateVoiceWs(ws: VoiceWsSocket, frame: Record<string, unkn
     sample_rate_out: HUMAIN_TTS_SAMPLE_RATE,
     language: call.language,
     voice_id: call.voiceId ?? null,
+    emotion: call.emotion,
     voices: call.voices,
   });
   sendJson(ws, { type: 'state', state: 'listening' });
@@ -459,15 +462,33 @@ export const voiceWsHandlers = {
           ws.data.asr?.setLanguage(lang as VoiceLanguage);
         }
         if (typeof frame.voice_id === 'string' && frame.voice_id.trim()) {
-          const valid = ws.data.call.voices.some((v) => v.id === frame.voice_id);
-          if (valid || ws.data.call.voices.length === 0) {
-            ws.data.call.voiceId = frame.voice_id.trim();
+          const requested = frame.voice_id.trim();
+          const matched = ws.data.call.voices.find(
+            (v) => v.id === requested || v.label.toLowerCase() === requested.toLowerCase(),
+          );
+          if (matched) {
+            ws.data.call.voiceId = matched.id;
+          } else if (ws.data.call.voices.length === 0) {
+            ws.data.call.voiceId = requested;
+          }
+        }
+        const activeVoice = ws.data.call.voices.find((v) => v.id === ws.data.call?.voiceId) ?? null;
+        if (frame.emotion !== undefined) {
+          const normalizedEmotion = normalizeVoiceEmotion(frame.emotion, activeVoice);
+          if (normalizedEmotion) {
+            ws.data.call.emotion = normalizedEmotion;
+          }
+        } else if (activeVoice && activeVoice.emotions.length > 0) {
+          const stillValid = normalizeVoiceEmotion(ws.data.call.emotion, activeVoice);
+          if (!stillValid) {
+            ws.data.call.emotion = normalizeVoiceEmotion(activeVoice.emotions[0], activeVoice) ?? 'neutral';
           }
         }
         sendJson(ws, {
           type: 'config_updated',
           language: ws.data.call.language,
           voice_id: ws.data.call.voiceId ?? null,
+          emotion: ws.data.call.emotion,
         });
         return;
       }

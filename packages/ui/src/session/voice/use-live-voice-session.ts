@@ -18,6 +18,17 @@ import type { ParticlesOrbState } from './particles-orb';
 
 export type LiveVoiceLanguage = 'codeswitch' | 'ar' | 'en' | 'auto';
 
+export const LIVE_VOICE_EMOTIONS = [
+  'neutral',
+  'happy',
+  'sad',
+  'angry',
+  'fearful',
+  'surprised',
+  'whisper',
+] as const;
+export type LiveVoiceEmotion = (typeof LIVE_VOICE_EMOTIONS)[number];
+
 export type LiveVoicePhase =
   | 'connecting'
   | 'listening'
@@ -34,6 +45,8 @@ export interface LiveVoiceProfile {
   gender?: string;
   dialect?: string;
   languages: string[];
+  emotions?: string[];
+  styles?: string[];
 }
 
 export interface LiveVoiceTranscriptEntry {
@@ -110,6 +123,7 @@ export function useLiveVoiceSession({
   const [speakerOn, setSpeakerOn] = useState(true);
   const [language, setLanguageState] = useState<LiveVoiceLanguage>('codeswitch');
   const [voiceId, setVoiceIdState] = useState<string | null>(null);
+  const [emotion, setEmotionState] = useState<LiveVoiceEmotion>('neutral');
   const [voices, setVoices] = useState<LiveVoiceProfile[]>([]);
   const [transcript, setTranscript] = useState<LiveVoiceTranscriptEntry[]>([]);
   const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
@@ -122,6 +136,7 @@ export function useLiveVoiceSession({
   const speakerOnRef = useRef(true);
   const languageRef = useRef<LiveVoiceLanguage>('codeswitch');
   const voiceIdRef = useRef<string | null>(null);
+  const emotionRef = useRef<LiveVoiceEmotion>('neutral');
   const phaseRef = useRef<LiveVoicePhase>('connecting');
   phaseRef.current = phase;
 
@@ -214,6 +229,7 @@ export function useLiveVoiceSession({
         sample_rate_out: number;
         language: LiveVoiceLanguage;
         voice_id: string | null;
+        emotion?: string;
         voices: LiveVoiceProfile[];
       };
 
@@ -230,6 +246,7 @@ export function useLiveVoiceSession({
               agent: agent ?? undefined,
               language: languageRef.current,
               voice_id: voiceIdRef.current ?? undefined,
+              emotion: emotionRef.current,
               replace_existing: true,
             }),
             signal: abort.signal,
@@ -275,6 +292,13 @@ export function useLiveVoiceSession({
         voiceIdRef.current = startPayload.voice_id;
         setVoiceIdState(startPayload.voice_id);
       }
+      if (
+        typeof startPayload.emotion === 'string' &&
+        (LIVE_VOICE_EMOTIONS as readonly string[]).includes(startPayload.emotion)
+      ) {
+        emotionRef.current = startPayload.emotion as LiveVoiceEmotion;
+        setEmotionState(startPayload.emotion as LiveVoiceEmotion);
+      }
 
       const ws = new WebSocket(`${wsOrigin}${startPayload.ws_path}`);
       ws.binaryType = 'arraybuffer';
@@ -311,6 +335,20 @@ export function useLiveVoiceSession({
         switch (msg.type) {
           case 'ready': {
             reconnectTries = 0;
+            if (Array.isArray(msg.voices) && msg.voices.length > 0) {
+              setVoices(msg.voices as LiveVoiceProfile[]);
+            }
+            if (typeof msg.voice_id === 'string' && msg.voice_id) {
+              voiceIdRef.current = msg.voice_id;
+              setVoiceIdState(msg.voice_id);
+            }
+            if (
+              typeof msg.emotion === 'string' &&
+              (LIVE_VOICE_EMOTIONS as readonly string[]).includes(msg.emotion)
+            ) {
+              emotionRef.current = msg.emotion as LiveVoiceEmotion;
+              setEmotionState(msg.emotion as LiveVoiceEmotion);
+            }
             const audio = new CallAudio();
             audio.setSpeakerMuted(!speakerOnRef.current);
             audioRef.current = audio;
@@ -345,6 +383,25 @@ export function useLiveVoiceSession({
             setConnectedAt((prev) => prev ?? Date.now());
             setPhase('listening');
             startAudioMeterLoop(audio);
+            return;
+          }
+          case 'config_updated': {
+            const lang = msg.language;
+            if (lang === 'codeswitch' || lang === 'ar' || lang === 'en' || lang === 'auto') {
+              languageRef.current = lang;
+              setLanguageState(lang);
+            }
+            if (typeof msg.voice_id === 'string' && msg.voice_id) {
+              voiceIdRef.current = msg.voice_id;
+              setVoiceIdState(msg.voice_id);
+            }
+            if (
+              typeof msg.emotion === 'string' &&
+              (LIVE_VOICE_EMOTIONS as readonly string[]).includes(msg.emotion)
+            ) {
+              emotionRef.current = msg.emotion as LiveVoiceEmotion;
+              setEmotionState(msg.emotion as LiveVoiceEmotion);
+            }
             return;
           }
           case 'state': {
@@ -464,6 +521,14 @@ export function useLiveVoiceSession({
     }
   }, []);
 
+  const setEmotion = useCallback((next: LiveVoiceEmotion) => {
+    emotionRef.current = next;
+    setEmotionState(next);
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'config', emotion: next }));
+    }
+  }, []);
+
   const retry = useCallback(() => {
     setError(null);
     setAttempt((n) => n + 1);
@@ -501,6 +566,8 @@ export function useLiveVoiceSession({
     setLanguage,
     voiceId,
     setVoiceId,
+    emotion,
+    setEmotion,
     voices,
     transcript,
     permissionNotice,
