@@ -3,10 +3,21 @@
 ## Current State
 
 - **Branch**: `dev` (`MMUU6699/CompanyOS`)
-- **Mobile Version**: `1.6.54` (`versionCode 11`, synchronized across `app.json`, `Info.plist`, `Expo.plist`, `build.gradle`, `strings.xml`)
+- **Mobile Version**: `1.6.55` (`versionCode 12`, synchronized across `app.json`, `Info.plist`, `Expo.plist`, `build.gradle`, `strings.xml`)
 - **Prior Baseline Retained**: Active-only `ComputerDock` lifecycle (`4227d234`) + redesigned adaptive `ComputerSheet` + verbatim MIT `Simpleyyt/ai-manus` Lottie indicator (`speed={2}`).
 
-## Completed Scope (`v1.6.54` — includes all `v1.6.53` backend/web/mobile foundation)
+## Completed Scope (`v1.6.55` — includes all `v1.6.54` and `v1.6.53` backend/web/mobile foundation)
+
+### 0a. `v1.6.55` Live Voice HUMAIN Dialect/Voice/Emotion Controls, UI Cleanup & Railway Readiness
+- **Backend (`apps/api`)**:
+  - Wired HUMAIN Nebula TTS delivery emotion (`generation_config.emotion`: `neutral`, `happy`, `sad`, `angry`, `fearful`, `surprised`, `whisper`) across `humain-voice-client.ts`, `session-voice-bridge.ts`, `voice-ws.ts` (`ready`, live `config` frame -> `config_updated`, and `pumpTtsQueue`), and `session-voice.ts` (`/voice/config`, `/voice/start`, `/voice/:callId/turn`).
+  - Added `voice_id` resolution by UUID or profile label in `voice-ws.ts` `config` frames.
+  - Added `RAILWAY_GIT_COMMIT_SHA` fallback for `/v1/health` `commit` and `RELEASE_COMMIT` when `KORTIX_COMMIT` is unset.
+  - Configured server-side `HUMAIN_VOICE_API_KEY` on Railway `kortix-api` (`production`) via Railway MCP (zero secrets committed).
+- **Mobile (`apps/mobile/components/session/voice/`) & Web Parity (`packages/ui/src/session/voice/`)**:
+  - Added HUMAIN Arabic dialect picker (`ars` Saudi, `apc` Levantine, `arz` Egyptian, `ary` Moroccan), speaker voice selector per dialect (`mul_nourah`, `mul_abdullah`, `mul_sara`, `mul_abdulaziz`, `mul_fadi`, `mul_youssef`, `mul_yassin`), and delivery tone (`generation_config.emotion`) picker inside a calm scrollable settings panel (`voice-options.ts`, `useLiveVoiceCall.ts`, `LiveVoiceScreen.tsx`).
+  - Removed the duplicate top `Auto` pill and duplicate bottom-left agent settings pill (`mykortix`); bottom controls now use a clean centered 3-button row (`Speaker` · `Mic 64pt` · `End Call X`).
+  - Fixed Android `g` descender clipping on `English` (and all `variant="small"` labels in `LiveVoiceScreen.tsx`) by setting `leading-5` per `apps/mobile/AGENTS.md`.
 
 ### 0. `v1.6.54` Critical Mobile Coverage & Reliability Fixes (Post-`v1.6.53` Forensic Audit)
 - **Root Cause Caught on `ProjectHome` (`FACT`)**:
@@ -56,14 +67,16 @@
 
 ## Verification & Honest Limits
 
-- **Targeted Automated Tests (`v1.6.54`)**:
-  - `apps/mobile`: `project-home-renders.test.tsx` (`13/13`), `composer-control-row.test.tsx` (`5/5`), `computer-dock-remount.test.tsx` (`2/2`), `session-chat-input-renders.test.tsx` (`10/10`), `orb-math.test.ts` (`4/4`), `icon-imports.test.ts` (`4/4`), `sheet-imports.test.ts` (`4/4`), `set-version.test.ts` (`11/11`) — **all green**; `sdk-boundary.test.ts` confirmed `0` violations in `useLiveVoiceCall.ts`.
-  - `packages/ui`: `send-stop-control.test.tsx` (`23/23`), `live-voice-session.test.ts` (`3/3`), `voice-call-store.test.ts` (`2/2`) — **all green**.
-  - `apps/api`: `humain-voice-client.test.ts` (`8/8`), `session-voice.test.ts` (`4/4`), `unit-workspace-binding-coverage.test.ts` (`85/85`), `unit-audit-boundary-wiring.test.ts` (`5/5`), `request-deadline.test.ts` (`25/25`) — **all green**.
+- **Targeted Automated Tests (`v1.6.55`)**:
+  - `apps/mobile`: `voice-options.test.ts` (`3/3`), `live-voice-screen.test.tsx` (`2/2`), `orb-math.test.ts` (`4/4`), `project-home-renders.test.tsx` (`13/13`), `icon-imports.test.ts` (`4/4`), `sheet-imports.test.ts` (`4/4`), `set-version.test.ts` (`11/11`) — **all green**; `sdk-boundary.test.ts` confirmed `0` violations in touched files.
+  - `packages/ui`: `live-voice-session.test.ts` (`3/3`) — **all green**.
+  - `apps/api`: `humain-voice-client.test.ts` (`8/8`), `voice-ws.test.ts` (`1/1`), `session-voice.test.ts` (`4/4`), `unit-workspace-binding-coverage.test.ts` (`85/85`), `unit-audit-boundary-wiring.test.ts` (`5/5`), `request-deadline.test.ts` (`25/25`) — **all green**.
 - **Static Checks**:
-  - `kortix`, `@kortix/ui`, `apps/web`, `kortix-api` `typecheck`: **0 errors**.
-  - `kortix-brand/scripts/audit.sh` on all edited voice & home files: **0 violations**.
+  - `kortix-api`, `@kortix/ui`, `kortix` `typecheck`: **0 errors**.
+  - `kortix-brand/scripts/audit.sh` on all edited mobile & web voice files: **0 violations**.
   - `scripts/check-env-encrypted.sh`: **`8 profile(s) fully encrypted`**.
+- **Live HUMAIN Provider Check**:
+  - Verified live `tts_voice_list` (7 Nebula voices across `ars`, `apc`, `arz`, `ary` with 7 emotions) and live Nebula `tts` synthesis with `generation_config.emotion` (`happy`, `whisper`).
 - **Unverified / Blocked Items (Honest Report)**:
-  - **Live end-to-end HUMAIN Voice call against deployed API**: Requires deploying `apps/api` to the target backend (`kortix-api-production-20b48504.up.railway.app`) AND configuring a fresh rotated `HUMAIN_VOICE_API_KEY` on the server (the key pasted in chat was never used or stored).
-  - **Physical Android device microphone/speaker test**: This cloud VM has no `/dev/kvm`, emulator, or attached `adb` device; audio hardware routing requires installing `kortix-v1.6.54.apk` on the Android device.
+  - **Railway `kortix-api` deployment**: `HUMAIN_VOICE_API_KEY` is configured on Railway `kortix-api` (`production`). The service currently has `source: null` (previous deploys used `railway up` CLI snapshots, and Railway GitHub integration returned `User does not have access to the repo` for `MMUU6699/CompanyOS`). Deploying the latest `dev` commit requires completing one-click `railway login` for `railway up` OR authorizing `MMUU6699/CompanyOS` in Railway GitHub settings.
+  - **Physical Android device microphone/speaker test**: This cloud VM has no `/dev/kvm`, emulator, or attached `adb` device; audio hardware routing requires installing `kortix-v1.6.55.apk` on the Android device.
