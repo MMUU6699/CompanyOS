@@ -213,9 +213,8 @@ import { PermissionPromptCard } from './PermissionPromptCard';
 import { MarkdownActionsProvider } from '@/components/markdown/inline-code';
 import { ToolFilePreviewHost, useToolFilePreviewStore } from '@/components/session/tool/shared/navigation';
 import { SandboxPreviewSheet } from '@/components/session/SandboxPreviewSheet';
-import { ComputerDock, ComputerDockShell } from '@/components/session/computer/ComputerDock';
+import { SessionComputerComposerShell } from '@/components/session/computer/ComputerDock';
 import { ComputerSheet } from '@/components/session/computer/ComputerSheet';
-import { shouldShowComputerDock } from '@/lib/session/computer-steps';
 import { ActivitySheetHost } from '@/components/session/turn/activity-sheet';
 import type { PermissionReply } from '@/components/session/tool/tool-part-renderer';
 import { ProjectHero } from '@/components/session/ProjectHero';
@@ -2441,10 +2440,9 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
       {/* The composer area, without the inset: the list's end padding. */}
       <View testID="session-composer-area" onLayout={handleComposerAreaLayout}>
       {/* One status strip above the composer — never stack SandboxHealthPill on
-          top of ComputerDock. While ComputerDock is mounted, it owns waking /
-          unreachable status; keep LiveUpdatesPausedPill when the stream pauses. */}
+          top of ComputerDock. ComputerDock mounts ONLY while the agent is actively
+          executing and disappears completely when idle, waiting, stopped, or errored. */}
       {(() => {
-        const dockVisible = !hasQuestion && shouldShowComputerDock({ turns, isBusy, sandboxUrl });
         const isWaitingForUser = hasQuestion || pendingPermissions.length > 0;
         const lastTurnError = turns.length > 0 ? turns[turns.length - 1]?.error ?? null : null;
         return (
@@ -2452,24 +2450,19 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
             {!hasQuestion && liveUpdates.paused && (
               <LiveUpdatesPausedPill onReconnect={liveUpdates.reconnect} />
             )}
-            {!hasQuestion && !dockVisible && (
-              <SandboxHealthPill />
-            )}
-            <ComputerDockShell active={dockVisible}>
-              {dockVisible && (
-                <ComputerDock
-                  sessionId={sessionId}
-                  turns={turns}
-                  isBusy={isBusy}
-                  isWaitingForUser={isWaitingForUser}
-                  turnError={lastTurnError}
-                  sandboxUrl={sandboxUrl}
-                  queuedCount={queuedMessages.length}
-                  projectId={projectId}
-                  projectSessionId={projectSessionId}
-                />
-              )}
-
+            <SessionComputerComposerShell
+              sessionId={sessionId}
+              turns={turns}
+              isBusy={isBusy}
+              hasQuestion={hasQuestion}
+              isWaitingForUser={isWaitingForUser}
+              turnError={lastTurnError}
+              sandboxUrl={sandboxUrl}
+              queuedCount={queuedMessages.length}
+              projectId={projectId}
+              projectSessionId={projectSessionId}
+              whenHidden={<SandboxHealthPill />}
+            >
       {/* Bottom area — question prompt OR chat input, above the safe area. */}
         <View style={{ zIndex: 1 }} onLayout={handleBottomAreaLayout}>
         {hasQuestion && activeQuestion ? (
@@ -2521,7 +2514,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
           />
         )}
         </View>
-            </ComputerDockShell>
+            </SessionComputerComposerShell>
           </>
         );
       })()}
@@ -2548,6 +2541,8 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
         sessionId={sessionId}
         turns={turns}
         isBusy={isBusy}
+        isWaitingForUser={hasQuestion || pendingPermissions.length > 0}
+        turnError={turns.length > 0 ? turns[turns.length - 1]?.error ?? null : null}
         sandboxUrl={sandboxUrl}
         agentName={resolved.agent?.name}
         projectId={projectId}

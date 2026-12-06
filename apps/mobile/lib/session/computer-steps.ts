@@ -109,6 +109,7 @@ export interface ComputerStep {
   // MCP / search / connector fields
   serverName?: string;
   connectorName?: string;
+  methodName?: string;
   isWebSearch?: boolean;
   argsPreview?: string;
   // Bounded output & error
@@ -144,9 +145,16 @@ export interface DeriveComputerStateInput {
 
 export interface ComputerState {
   status: ComputerStatus;
+  /** True ONLY while the agent is actively executing in the current session. */
+  isSessionLive: boolean;
+  /** ID of the currently executing turn while `isSessionLive`, else null. */
+  currentTurnId: string | null;
   steps: ComputerStep[];
   droppedStepsCount: number;
+  /** Latest computer step across the full session history (for ComputerSheet scrubbing). */
   activeStep: ComputerStep | null;
+  /** Latest computer step from the CURRENT running turn only (prevents stale leaks into ComputerDock). */
+  currentRunStep: ComputerStep | null;
   activeSurface: ComputerSurface;
   error: ComputerErrorView | null;
   networkRestricted: boolean;
@@ -168,14 +176,14 @@ export type ComputerDockPreview =
   | { kind: 'mcp'; label: string; snippet?: string }
   | {
       kind: 'inactive';
-      reason: 'idle' | 'waiting' | 'empty' | 'waking' | 'stopped' | 'offline' | 'error' | 'network_restricted';
+      reason: 'working' | 'idle' | 'waiting' | 'empty' | 'waking' | 'stopped' | 'offline' | 'error' | 'network_restricted';
     };
 
 export interface ComputerDockView {
   dotColor: ComputerDockDotColor;
   dotAnimated: boolean;
   pulseMode: ComputerPulseMode;
-  /** True when the window should dim its last real frame (e.g. `ready`). */
+  /** True when the window should dim its last real frame. */
   previewDimmed: boolean;
   label: string;
   detail: string | null;
@@ -275,6 +283,9 @@ export interface ComputerCopy {
   wakingHint: string;
   modeLive: string;
   modeSteps: string;
+  viewActivity: string;
+  viewLiveDesktop: string;
+  viewAllSteps: string;
   filterAll: string;
   surfaceLabel: (surface: ComputerSurface) => string;
   copyAction: string;
@@ -287,6 +298,8 @@ export interface ComputerCopy {
   returnControl: string;
   viewOnlyBadge: string;
   liveStreamBadge: string;
+  previewBadge: string;
+  lastSnapshotBadge: string;
   snapshotFallbackBadge: string;
   openFullScreen: string;
   desktopConnecting: string;
@@ -300,6 +313,10 @@ export interface ComputerCopy {
   detailsShow: string;
   detailsHide: string;
   live: string;
+  jumpToLive: string;
+  finishedStatus: string;
+  waitingStatus: string;
+  stoppedStatus: string;
   stepOf: (current: number, total: number) => string;
   stepsCount: (count: number) => string;
   truncatedNotice: (chars: number) => string;
@@ -362,41 +379,50 @@ const EN_COPY: ComputerCopy = {
   searchingWeb: 'Searching the web',
   usingConnector: (name) => `Using ${name}`,
   waitingForInstructions: 'Waiting for instructions',
-  emptyTitle: 'Computer is ready',
-  emptyHint: 'Terminal commands, browser sessions, and file edits appear here as they run.',
-  openLiveDesktop: 'Open live view',
+  emptyTitle: 'No computer activity yet',
+  emptyHint: 'Browser views, terminal commands, file edits, and tool runs appear here as they happen.',
+  openLiveDesktop: 'Live desktop',
   liveShort: 'Live',
   offlineHint: 'Reconnect to the network to view live updates.',
   stoppedHint: 'Send a message to wake this session’s cloud computer.',
   wakingHint: 'Starting the sandbox runtime. Queued messages run automatically once ready.',
-  modeLive: 'Live view',
-  modeSteps: 'Steps',
+  modeLive: 'Live desktop',
+  modeSteps: 'Activity',
+  viewActivity: 'Activity view',
+  viewLiveDesktop: 'Live desktop',
+  viewAllSteps: 'All steps',
   filterAll: 'All',
   surfaceLabel: (surface) => EN_SURFACE_LABELS[surface],
   copyAction: 'Copy',
   copiedAction: 'Copied',
   stepListOpen: 'All steps',
   stepListClose: 'Back to step',
-  refreshStream: 'Refresh stream',
+  refreshStream: 'Refresh',
   takeControl: 'Take control',
   controllingBanner: 'You are controlling',
   returnControl: 'Return control',
   viewOnlyBadge: 'View only',
   liveStreamBadge: 'Live',
-  snapshotFallbackBadge: 'Live snapshot · View only',
+  previewBadge: 'Preview',
+  lastSnapshotBadge: 'Last snapshot',
+  snapshotFallbackBadge: 'Last snapshot · View only',
   openFullScreen: 'Full screen',
-  desktopConnecting: 'Connecting to live desktop…',
-  desktopNoDesktopTitle: 'No live desktop in this image',
-  desktopNoDesktopHint: 'This sandbox image does not run a graphical desktop. Use Steps to follow commands and files.',
-  desktopUnreachableTitle: 'Desktop is not answering',
-  desktopUnreachableHint: 'The session desktop may still be booting or disconnected.',
-  desktopIdleHint: 'Desktop is idle. Open a website or app to watch it live.',
+  desktopConnecting: 'Connecting to desktop…',
+  desktopNoDesktopTitle: 'No graphical desktop in this sandbox',
+  desktopNoDesktopHint: 'This sandbox image runs headless. Review browser summaries, commands, and files below.',
+  desktopUnreachableTitle: 'Desktop preview unavailable',
+  desktopUnreachableHint: 'The graphical desktop did not respond in time.',
+  desktopIdleHint: 'Desktop is idle.',
   reconnect: 'Retry',
-  retryStream: 'Retry stream',
+  retryStream: 'Retry',
   detailsShow: 'Details',
   detailsHide: 'Hide details',
   live: 'Live',
-  stepOf: (current, total) => `Step ${current} of ${total}`,
+  jumpToLive: 'Jump to live',
+  finishedStatus: 'Finished',
+  waitingStatus: 'Waiting',
+  stoppedStatus: 'Stopped',
+  stepOf: (current, total) => `${current} / ${total}`,
   stepsCount: (count) => (count === 1 ? '1 step' : `${count} steps`),
   truncatedNotice: (chars) => `Output truncated (${chars.toLocaleString()} chars omitted)`,
   reconnectDaytona: 'Reconnect Daytona',
@@ -444,41 +470,50 @@ const AR_COPY: ComputerCopy = {
   searchingWeb: 'يبحث في الويب',
   usingConnector: (name) => `يستخدم ${name}`,
   waitingForInstructions: 'بانتظار التعليمات',
-  emptyTitle: 'الحاسوب جاهز',
-  emptyHint: 'ستظهر أوامر الطرفية وجلسات المتصفح وتعديلات الملفات هنا أثناء التنفيذ.',
-  openLiveDesktop: 'فتح العرض المباشر',
+  emptyTitle: 'لا يوجد نشاط حاسوب بعد',
+  emptyHint: 'ستظهر معاينات المتصفح وأوامر الطرفية وتعديلات الملفات والأدوات هنا أثناء التشغيل.',
+  openLiveDesktop: 'سطح المكتب المباشر',
   liveShort: 'مباشر',
   offlineHint: 'أعد الاتصال بالشبكة لمتابعة التحديثات المباشرة.',
   stoppedHint: 'أرسل رسالة لتشغيل الحاسوب السحابي لهذه الجلسة.',
   wakingHint: 'جارٍ تجهيز بيئة التشغيل. ستعمل الرسائل تلقائياً فور الجاهزية.',
-  modeLive: 'عرض مباشر',
-  modeSteps: 'الخطوات',
+  modeLive: 'سطح المكتب المباشر',
+  modeSteps: 'النشاط',
+  viewActivity: 'عرض النشاط',
+  viewLiveDesktop: 'سطح المكتب المباشر',
+  viewAllSteps: 'كل الخطوات',
   filterAll: 'الكل',
   surfaceLabel: (surface) => AR_SURFACE_LABELS[surface],
   copyAction: 'نسخ',
   copiedAction: 'تم النسخ',
   stepListOpen: 'كل الخطوات',
   stepListClose: 'العودة للخطوة',
-  refreshStream: 'تحديث البث',
+  refreshStream: 'تحديث',
   takeControl: 'التحكم المباشر',
   controllingBanner: 'أنت تتحكم الآن',
   returnControl: 'إنهاء التحكم',
   viewOnlyBadge: 'للمشاهدة فقط',
   liveStreamBadge: 'مباشر',
-  snapshotFallbackBadge: 'لقطة مباشرة · للمشاهدة فقط',
+  previewBadge: 'معاينة',
+  lastSnapshotBadge: 'آخر لقطة',
+  snapshotFallbackBadge: 'آخر لقطة · للمشاهدة فقط',
   openFullScreen: 'ملء الشاشة',
-  desktopConnecting: 'جارٍ الاتصال بسطح المكتب المباشر…',
-  desktopNoDesktopTitle: 'لا يوجد سطح مكتب في هذه الصورة',
-  desktopNoDesktopHint: 'لا تشغّل صورة الحاسوب هذه سطح مكتب رسومياً. استخدم الخطوات لمتابعة الأوامر والملفات.',
-  desktopUnreachableTitle: 'سطح المكتب لا يستجيب',
-  desktopUnreachableHint: 'قد يكون سطح المكتب قيد التشغيل أو انقطع الاتصال.',
-  desktopIdleHint: 'سطح المكتب في وضع الاستعداد. افتح موقعاً أو تطبيقاً لمشاهدته مباشرة.',
+  desktopConnecting: 'جارٍ الاتصال بسطح المكتب…',
+  desktopNoDesktopTitle: 'لا يوجد سطح مكتب رسومي في هذه البيئة',
+  desktopNoDesktopHint: 'تعمل هذه البيئة بدون سطح مكتب. استعرض ملخصات المتصفح والأوامر والملفات أدناه.',
+  desktopUnreachableTitle: 'معاينة سطح المكتب غير متاحة',
+  desktopUnreachableHint: 'لم يستجب سطح المكتب الرسومي خلال المهلة المحددة.',
+  desktopIdleHint: 'سطح المكتب متوقف عن النشاط.',
   reconnect: 'إعادة المحاولة',
-  retryStream: 'إعادة البث',
+  retryStream: 'إعادة المحاولة',
   detailsShow: 'التفاصيل',
   detailsHide: 'إخفاء التفاصيل',
   live: 'مباشر',
-  stepOf: (current, total) => `خطوة ${current} من ${total}`,
+  jumpToLive: 'العودة للمباشر',
+  finishedStatus: 'انتهى العمل',
+  waitingStatus: 'بانتظار ردك',
+  stoppedStatus: 'متوقف',
+  stepOf: (current, total) => `${current} / ${total}`,
   stepsCount: (count) => (count === 1 ? 'خطوة واحدة' : `${count} خطوات`),
   truncatedNotice: (chars) => `تم اختصار المخرجات (أُخفي ${chars} حرفاً)`,
   reconnectDaytona: 'إعادة ربط Daytona',
@@ -1319,7 +1354,7 @@ export function extractComputerStep(
     title: isWebSearch
       ? 'Web search'
       : serverName
-        ? `Tool · ${serverName}`
+        ? serverName
         : connectorName
           ? connectorName
           : call.title || label,
@@ -1331,6 +1366,7 @@ export function extractComputerStep(
     endedAt: call.ended_at,
     serverName,
     connectorName,
+    methodName: label,
     isWebSearch,
     argsPreview,
     output,
@@ -1424,41 +1460,89 @@ export function classifyComputerError(
 // ─── Main Pure Reducer ───────────────────────────────────────────────────────
 
 /**
- * Single source of truth for whether the dock + its shared composer shell
- * should mount (so `ComputerDockShell`, `ComputerDock`, and `SandboxHealthPill`
- * never disagree or leave an empty shell border around `SessionChatInput`).
+ * Single source of truth for whether the floating ComputerDock banner + its
+ * shared composer shell should mount above `SessionChatInput`.
+ *
+ * Lifecycle rule:
+ * - Visible ONLY while the agent is actively executing in the current session.
+ * - Automatically hidden (returning `SessionChatInput` flush with zero gap or
+ *   border) when the task finishes, stops, cancels, fails, goes offline, stops
+ *   the sandbox, or pauses awaiting user input/permission.
  */
-export function shouldShowComputerDock(input: {
-  turns: ReadonlyArray<SessionLogTurn>;
+export interface ShouldShowComputerDockInput {
+  turns?: ReadonlyArray<SessionLogTurn>;
   isBusy: boolean;
+  isWaitingForUser?: boolean;
+  isOffline?: boolean;
   sandboxUrl?: string;
-}): boolean {
-  if (input.sandboxUrl || input.isBusy) return true;
-  for (let ti = 0; ti < input.turns.length; ti++) {
-    const turn = input.turns[ti];
-    const turnLive = Boolean(turn.live);
-    for (let bi = 0; bi < turn.blocks.length; bi++) {
-      const block = turn.blocks[bi];
-      if (block.type !== 'tool_call') continue;
-      if (extractComputerStep(block, turn.id, turnLive)) return true;
-    }
+  sandboxStatus?: DeriveComputerStateInput['sandboxStatus'];
+  reachability?: DeriveComputerStateInput['reachability'];
+  connectError?: DeriveComputerStateInput['connectError'];
+  turnError?: DeriveComputerStateInput['turnError'];
+}
+
+export function shouldShowComputerDock(input: ShouldShowComputerDockInput): boolean {
+  if (!input.isBusy) return false;
+  if (input.isWaitingForUser) return false;
+  if (input.isOffline) return false;
+  if (input.sandboxStatus === 'stopped' || input.sandboxStatus === 'archived') return false;
+  if (input.connectError) return false;
+  if (
+    input.reachability?.checked &&
+    !input.reachability.reachable &&
+    input.reachability.connection === 'unreachable'
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function turnHasActiveToolBlock(turn: SessionLogTurn): boolean {
+  for (let i = 0; i < turn.blocks.length; i++) {
+    const block = turn.blocks[i];
+    if (block.type !== 'tool_call') continue;
+    const status = toolCallStatus(block);
+    if (status === 'running' || status === 'pending') return true;
   }
   return false;
 }
 
 export function deriveComputerState(input: DeriveComputerStateInput): ComputerState {
   const allSteps: ComputerStep[] = [];
-  let hasRunningStep = false;
 
   for (let ti = 0; ti < input.turns.length; ti++) {
     const turn = input.turns[ti];
-    const turnLive = Boolean(turn.live);
+    const effectiveTurnLive = Boolean(turn.live) && Boolean(input.isBusy);
+    let turnBrowserUrl: string | undefined;
+    let turnBrowserDomain: string | undefined;
+    let turnBrowserPageTitle: string | undefined;
+
     for (let bi = 0; bi < turn.blocks.length; bi++) {
       const block = turn.blocks[bi];
       if (block.type !== 'tool_call') continue;
-      const step = extractComputerStep(block, turn.id, turnLive);
+      const step = extractComputerStep(block, turn.id, effectiveTurnLive);
       if (!step) continue;
-      if (step.status === 'running') hasRunningStep = true;
+
+      // Preserve browser URL/domain across follow-up commands (snapshot, click,
+      // get title) within the SAME turn only — never across separate turns.
+      if (step.surface === 'browser') {
+        if (step.browserAction === 'close') {
+          turnBrowserUrl = undefined;
+          turnBrowserDomain = undefined;
+          turnBrowserPageTitle = undefined;
+        } else if (step.url) {
+          turnBrowserUrl = step.url;
+          turnBrowserDomain = step.domain;
+          if (step.pageTitle) turnBrowserPageTitle = step.pageTitle;
+        } else if (turnBrowserUrl) {
+          step.url = turnBrowserUrl;
+          step.domain = step.domain || turnBrowserDomain;
+          if (!step.pageTitle && turnBrowserPageTitle) {
+            step.pageTitle = turnBrowserPageTitle;
+          }
+        }
+      }
+
       allSteps.push(step);
     }
   }
@@ -1472,6 +1556,22 @@ export function deriveComputerState(input: DeriveComputerStateInput): ComputerSt
   const desktopProxyUrl = deriveDesktopProxyUrl(input.sandboxUrl);
   const desktopScreenshotUrl = deriveDesktopScreenshotUrl(input.sandboxUrl);
 
+  const lastTurn = input.turns.length > 0 ? input.turns[input.turns.length - 1] : null;
+  const liveTurn = input.isBusy
+    ? input.turns.find((t) => Boolean(t.live)) ??
+      (lastTurn && turnHasActiveToolBlock(lastTurn) ? lastTurn : null)
+    : null;
+
+  let currentRunStep: ComputerStep | null = null;
+  if (liveTurn) {
+    for (let i = steps.length - 1; i >= 0; i--) {
+      if (steps[i].turnId === liveTurn.id) {
+        currentRunStep = steps[i];
+        break;
+      }
+    }
+  }
+
   const reach = input.reachability;
   const unreachable = Boolean(reach?.checked && !reach.reachable && reach.connection === 'unreachable');
   const wakingFromProbe = Boolean(
@@ -1481,9 +1581,12 @@ export function deriveComputerState(input: DeriveComputerStateInput): ComputerSt
   );
 
   const base = {
+    isSessionLive: false,
+    currentTurnId: null as string | null,
     steps,
     droppedStepsCount,
     activeStep,
+    currentRunStep: null as ComputerStep | null,
     activeSurface,
     networkRestricted,
     restrictedHost,
@@ -1514,9 +1617,8 @@ export function deriveComputerState(input: DeriveComputerStateInput): ComputerSt
     return { ...base, status: 'waiting', error: null };
   }
 
-  const lastTurn = input.turns.length > 0 ? input.turns[input.turns.length - 1] : null;
   const effectiveTurnError = input.turnError ?? lastTurn?.error ?? null;
-  if (!input.isBusy && !hasRunningStep && effectiveTurnError) {
+  if (!input.isBusy && effectiveTurnError) {
     const isAr = Boolean(input.locale && input.locale.toLowerCase().startsWith('ar'));
     return {
       ...base,
@@ -1530,8 +1632,15 @@ export function deriveComputerState(input: DeriveComputerStateInput): ComputerSt
     };
   }
 
-  if (input.isBusy || hasRunningStep) {
-    return { ...base, status: 'working', error: null };
+  if (input.isBusy) {
+    return {
+      ...base,
+      status: 'working',
+      isSessionLive: true,
+      currentTurnId: liveTurn?.id ?? null,
+      currentRunStep,
+      error: null,
+    };
   }
 
   if (networkRestricted) {
@@ -1604,65 +1713,134 @@ export function mapActiveStepLabel(
   return translate(locale, t, 'computer.working', copy.working);
 }
 
+/**
+ * Formats the calm two-line activity description shown beneath the central
+ * preview card in `ComputerSheet`.
+ *
+ * Uses present progressive ("is using Browser") ONLY when `isLiveActive` is
+ * true (session is actively working on this latest step), and switches to past
+ * tense ("used Browser") whenever the run has ended or the user is reviewing
+ * an earlier step.
+ */
+export function formatComputerSheetActivity(
+  agentName: string | null | undefined,
+  step: ComputerStep | null,
+  isLiveActive: boolean,
+  locale?: string | null,
+): { title: string; subtitle: string } {
+  const copy = getComputerCopy(locale);
+  const name = formatComputerOwnerName(agentName);
+  const isAr = copy.isRtl;
+
+  if (!step) {
+    return {
+      title: isLiveActive ? (isAr ? `${name} يعمل` : `${name} is working`) : copy.computerTitleFor(agentName),
+      subtitle: isLiveActive ? copy.working : copy.emptyTitle,
+    };
+  }
+
+  let title: string;
+  let subtitle: string;
+
+  if (step.surface === 'browser') {
+    title = isLiveActive
+      ? isAr
+        ? `${name} يستخدم المتصفح`
+        : `${name} is using Browser`
+      : isAr
+        ? `${name} استخدم المتصفح`
+        : `${name} used Browser`;
+    if (step.url) {
+      subtitle = isAr
+        ? `${isLiveActive ? 'يتصفّح' : 'تصفّح'}: ${step.url}`
+        : `${isLiveActive ? 'Browsing' : 'Visited'}: ${step.url}`;
+    } else if (step.domain && step.humanDetail && step.humanDetail !== step.domain) {
+      subtitle = `${step.humanDetail} · ${step.domain}`;
+    } else {
+      subtitle = step.humanDetail || step.domain || (isAr ? 'المتصفح' : 'Browser');
+    }
+  } else if (step.surface === 'files') {
+    title = isLiveActive
+      ? isAr
+        ? `${name} يعدّل الملفات`
+        : `${name} is editing files`
+      : isAr
+        ? `${name} عدّل الملفات`
+        : `${name} edited files`;
+    const target = step.filePath ? toDisplayPath(step.filePath) : step.humanDetail;
+    subtitle = target ? (isAr ? `الملف: ${target}` : `File: ${target}`) : step.title;
+  } else if (step.surface === 'terminal') {
+    if (step.isComputerAction) {
+      title = isLiveActive
+        ? isAr
+          ? `${name} يستخدم الحاسوب`
+          : `${name} is using Computer`
+        : isAr
+          ? `${name} استخدم الحاسوب`
+          : `${name} used Computer`;
+    } else {
+      title = isLiveActive
+        ? isAr
+          ? `${name} يستخدم الطرفية`
+          : `${name} is using Terminal`
+        : isAr
+          ? `${name} استخدم الطرفية`
+          : `${name} used Terminal`;
+    }
+    const cmd = step.command ? firstMeaningfulLine(step.command, 80) : step.humanDetail;
+    subtitle = cmd ? (isAr ? `الأمر: ${cmd}` : `Command: ${cmd}`) : step.title;
+  } else if (step.isWebSearch) {
+    title = isLiveActive
+      ? isAr
+        ? `${name} يبحث في الويب`
+        : `${name} is searching the web`
+      : isAr
+        ? `${name} بحث في الويب`
+        : `${name} searched the web`;
+    subtitle = step.subtitle ? (isAr ? `البحث: ${step.subtitle}` : `Search: ${step.subtitle}`) : step.humanDetail;
+  } else {
+    const tool = step.serverName || step.connectorName || step.title || (isAr ? 'أداة' : 'Tool');
+    title = isLiveActive
+      ? isAr
+        ? `${name} يستخدم ${tool}`
+        : `${name} is using ${tool}`
+      : isAr
+        ? `${name} استخدم ${tool}`
+        : `${name} used ${tool}`;
+    if (step.serverName && step.methodName) {
+      subtitle = isAr
+        ? `${isLiveActive ? 'استخدام' : 'أداة'} MCP: ${step.methodName} ${step.serverName}`
+        : `${isLiveActive ? 'Using MCP' : 'Used MCP'}: ${step.methodName} ${step.serverName}`;
+    } else {
+      subtitle = step.subtitle || step.humanDetail || tool;
+    }
+  }
+
+  return { title, subtitle };
+}
+
 export function formatComputerSheetCaption(
   agentName: string | null | undefined,
   step: ComputerStep | null,
   locale?: string | null,
+  isLiveActive = true,
 ): string {
   const copy = getComputerCopy(locale);
-  const name = formatComputerOwnerName(agentName);
   if (!step) return copy.waitingForInstructions;
-
-  const isAr = copy.isRtl;
-  let actionText: string;
-  if (step.surface === 'browser') {
-    actionText = isAr ? `${name} يستخدم المتصفح` : `${name} is using Browser`;
-  } else if (step.surface === 'files') {
-    actionText = isAr ? `${name} يعدّل الملفات` : `${name} is editing files`;
-  } else if (step.surface === 'terminal') {
-    actionText = isAr ? `${name} يستخدم الطرفية` : `${name} is using Terminal`;
-  } else if (step.isWebSearch) {
-    actionText = isAr ? `${name} يبحث في الويب` : `${name} is searching the web`;
-  } else {
-    const tool = step.connectorName || step.serverName || 'Tool';
-    actionText = isAr ? `${name} يستخدم ${tool}` : `${name} is using ${tool}`;
-  }
-
-  return step.humanDetail ? `${actionText} · ${step.humanDetail}` : actionText;
+  const { title } = formatComputerSheetActivity(agentName, step, isLiveActive, locale);
+  return step.humanDetail ? `${title} · ${step.humanDetail}` : title;
 }
 
 function buildMiniPreview(state: ComputerState, liveScreenshotUri?: string | null): ComputerDockPreview {
-  if (
-    state.status === 'offline' ||
-    state.status === 'error' ||
-    state.status === 'waking' ||
-    state.status === 'stopped'
-  ) {
+  if (state.status !== 'working') {
     return { kind: 'inactive', reason: state.status };
   }
 
-  // In `empty`, `idle`, or `waiting`: show the last real desktop frame if we have
-  // one, otherwise the last real step surface, otherwise an honest monitor placeholder.
-  const step = state.activeStep;
+  // Strictly use the CURRENT running turn's step so finished turns NEVER leak
+  // stale browser thumbnails or old tool previews into the active dock.
+  const step = state.currentRunStep;
   if (!step) {
-    if (liveScreenshotUri && (state.status === 'empty' || state.status === 'idle' || state.status === 'waiting')) {
-      return {
-        kind: 'browser',
-        host: '',
-        screenshotUrl: liveScreenshotUri,
-      };
-    }
-    return {
-      kind: 'inactive',
-      reason:
-        state.status === 'network_restricted'
-          ? 'network_restricted'
-          : state.status === 'waiting'
-            ? 'waiting'
-            : state.status === 'empty'
-              ? 'empty'
-              : 'idle',
-    };
+    return { kind: 'inactive', reason: 'working' };
   }
 
   if (step.surface === 'terminal') {
@@ -1694,7 +1872,7 @@ function buildMiniPreview(state: ComputerState, liveScreenshotUri?: string | nul
 
   return {
     kind: 'mcp',
-    label: step.connectorName || step.serverName || (step.isWebSearch ? 'web' : step.title),
+    label: step.serverName || step.connectorName || (step.isWebSearch ? 'web' : step.title),
     snippet: step.humanDetail,
   };
 }
@@ -1741,8 +1919,9 @@ export function deriveComputerDockView(
 
   switch (state.status) {
     case 'working': {
-      const label = mapActiveStepLabel(state.activeStep, locale, t);
-      const detail = state.activeStep?.humanDetail ?? null;
+      const step = state.currentRunStep;
+      const label = mapActiveStepLabel(step, locale, t);
+      const detail = step?.humanDetail ?? null;
       return {
         dotColor: 'blue',
         dotAnimated: true,
@@ -1759,18 +1938,17 @@ export function deriveComputerDockView(
     }
     case 'waiting': {
       const label = translate(locale, t, 'computer.waiting', copy.waiting);
-      const detail = state.activeStep?.humanDetail ?? null;
       return {
         dotColor: 'amber',
         dotAnimated: false,
         pulseMode: 'steady',
         previewDimmed: true,
         label,
-        detail,
+        detail: null,
         stepCount,
         canOpenLiveDesktop: hasDesktop,
         canWake: false,
-        accessibilityLabel: buildDockAccessibilityLabel(copy, label, detail, stepCount),
+        accessibilityLabel: buildDockAccessibilityLabel(copy, label, null, stepCount),
         preview,
       };
     }
@@ -1815,14 +1993,13 @@ export function deriveComputerDockView(
     }
     case 'error': {
       const label = shortTypedErrorLabel(state.error, copy);
-      const detail = null;
       return {
         dotColor: 'red',
         dotAnimated: false,
         pulseMode: 'alert',
         previewDimmed: false,
         label,
-        detail,
+        detail: null,
         stepCount,
         canOpenLiveDesktop: false,
         canWake: false,
@@ -1886,18 +2063,17 @@ export function deriveComputerDockView(
     case 'idle':
     default: {
       const label = translate(locale, t, 'computer.idle', copy.idle);
-      const detail = state.activeStep?.humanDetail ?? null;
       return {
         dotColor: 'green',
         dotAnimated: false,
         pulseMode: 'steady',
         previewDimmed: true,
         label,
-        detail,
+        detail: null,
         stepCount,
         canOpenLiveDesktop: hasDesktop,
         canWake: false,
-        accessibilityLabel: buildDockAccessibilityLabel(copy, label, detail, stepCount),
+        accessibilityLabel: buildDockAccessibilityLabel(copy, label, null, stepCount),
         preview,
       };
     }
@@ -1906,23 +2082,25 @@ export function deriveComputerDockView(
 
 /**
  * Resolves the viewed step index for the timeline scrubber.
- * When `selectedStepId` is null (`live` mode), pins to `steps.length - 1`.
+ * `isAtLatest` tracks scrubber position; `isLive` is true ONLY when at the
+ * latest step AND `sessionLive` is true (never reporting Live after completion).
  */
 export function resolveComputerStepIndex(
   steps: ReadonlyArray<ComputerStep>,
   selectedStepId: string | null,
-): { index: number; isLive: boolean; step: ComputerStep | null } {
+  sessionLive = false,
+): { index: number; isAtLatest: boolean; isLive: boolean; step: ComputerStep | null } {
   if (steps.length === 0) {
-    return { index: -1, isLive: true, step: null };
+    return { index: -1, isAtLatest: true, isLive: sessionLive, step: null };
   }
   if (!selectedStepId) {
     const last = steps.length - 1;
-    return { index: last, isLive: true, step: steps[last] };
+    return { index: last, isAtLatest: true, isLive: sessionLive, step: steps[last] };
   }
   const found = steps.findIndex((s) => s.id === selectedStepId);
   if (found < 0 || found === steps.length - 1) {
     const last = steps.length - 1;
-    return { index: last, isLive: true, step: steps[last] };
+    return { index: last, isAtLatest: true, isLive: sessionLive, step: steps[last] };
   }
-  return { index: found, isLive: false, step: steps[found] };
+  return { index: found, isAtLatest: false, isLive: false, step: steps[found] };
 }

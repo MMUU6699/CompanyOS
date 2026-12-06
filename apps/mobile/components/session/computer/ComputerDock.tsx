@@ -194,6 +194,8 @@ function resolveInactiveCardCaption(
   isRtl: boolean,
 ): string {
   switch (reason) {
+    case 'working':
+      return isRtl ? 'يعمل' : 'Working';
     case 'stopped':
       return isRtl ? 'غير نشط' : 'Computer inactive';
     case 'waking':
@@ -745,12 +747,17 @@ function ComputerDockImpl({
   );
 
   const pollVisualThumbnail =
-    state.status === 'working' &&
+    state.isSessionLive &&
     !isSheetOpen &&
     Boolean(state.desktopScreenshotUrl) &&
-    (state.activeSurface === 'browser' || Boolean(state.activeStep?.isComputerAction));
+    (state.currentRunStep?.surface === 'browser' ||
+      Boolean(state.currentRunStep?.isComputerAction));
 
-  const liveThumbUri = useDesktopThumbnail(state.desktopScreenshotUrl, pollVisualThumbnail);
+  const liveThumbUri = useDesktopThumbnail(
+    state.desktopScreenshotUrl,
+    pollVisualThumbnail,
+    state.currentTurnId,
+  );
 
   const dockView = useMemo(
     () => deriveComputerDockView(state, currentLanguage, t, liveThumbUri, queuedCount),
@@ -792,10 +799,11 @@ function ComputerDockImpl({
   );
 
   const handlePress = useCallback(() => {
+    const activeStep = state.currentRunStep ?? state.activeStep;
     const defaultTab: ComputerSheetTab =
-      state.activeSurface === 'browser' && state.desktopProxyUrl ? 'desktop' : 'steps';
+      activeStep?.surface === 'browser' && state.desktopProxyUrl ? 'desktop' : 'steps';
     openWithMeasuredRect(defaultTab);
-  }, [openWithMeasuredRect, state.activeSurface, state.desktopProxyUrl]);
+  }, [openWithMeasuredRect, state.currentRunStep, state.activeStep, state.desktopProxyUrl]);
 
   const handleWake = useCallback(async () => {
     if (!projectId || !projectSessionId || wakingNow) return;
@@ -810,7 +818,18 @@ function ComputerDockImpl({
     }
   }, [projectId, projectSessionId, wakingNow, openWithMeasuredRect]);
 
-  if (!shouldShowComputerDock({ turns, isBusy, sandboxUrl })) {
+  const dockVisible = shouldShowComputerDock({
+    turns,
+    isBusy,
+    isWaitingForUser,
+    isOffline,
+    sandboxUrl,
+    sandboxStatus,
+    reachability,
+    turnError,
+  });
+
+  if (!dockVisible) {
     return null;
   }
 
@@ -833,3 +852,71 @@ function ComputerDockImpl({
 }
 
 export const ComputerDock = memo(ComputerDockImpl);
+
+export interface SessionComputerComposerShellProps extends ComputerDockProps {
+  hasQuestion?: boolean;
+  /** Optional status pill (e.g. SandboxHealthPill) rendered only while the dock is hidden. */
+  whenHidden?: React.ReactNode;
+  children?: React.ReactNode;
+}
+
+/**
+ * Synchronized composer wrapper so `ComputerDockShell`, `ComputerDock`, and
+ * fallback health pills always share the exact same live-execution gate without
+ * subscribing the parent transcript screen to network/reachability hooks.
+ */
+export const SessionComputerComposerShell = memo(function SessionComputerComposerShell({
+  sessionId,
+  turns,
+  isBusy,
+  hasQuestion = false,
+  isWaitingForUser = false,
+  turnError = null,
+  sandboxUrl,
+  sandboxStatus,
+  queuedCount,
+  projectId,
+  projectSessionId,
+  whenHidden,
+  children,
+}: SessionComputerComposerShellProps) {
+  const isOnline = useOnlineStatus();
+  const isOffline = !isOnline;
+  const reachability = useSandboxReachability(sandboxUrl);
+
+  const dockVisible =
+    !hasQuestion &&
+    shouldShowComputerDock({
+      turns,
+      isBusy,
+      isWaitingForUser,
+      isOffline,
+      sandboxUrl,
+      sandboxStatus,
+      reachability,
+      turnError,
+    });
+
+  return (
+    <>
+      {!hasQuestion && !dockVisible ? whenHidden : null}
+      <ComputerDockShell active={dockVisible}>
+        {dockVisible ? (
+          <ComputerDock
+            sessionId={sessionId}
+            turns={turns}
+            isBusy={isBusy}
+            isWaitingForUser={isWaitingForUser}
+            turnError={turnError}
+            sandboxUrl={sandboxUrl}
+            sandboxStatus={sandboxStatus}
+            queuedCount={queuedCount}
+            projectId={projectId}
+            projectSessionId={projectSessionId}
+          />
+        ) : null}
+        {children}
+      </ComputerDockShell>
+    </>
+  );
+});

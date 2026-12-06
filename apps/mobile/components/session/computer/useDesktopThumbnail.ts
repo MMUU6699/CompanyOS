@@ -3,12 +3,13 @@
  *
  * Fetches `GET /v1/p/:externalId/6901/screenshot` with Bearer auth (gated
  * strictly by `isTrustedProxyUrl`) ONLY while:
- *   1) the agent is actively using Browser or Desktop GUI,
+ *   1) the agent is actively using Browser or Desktop GUI in the CURRENT turn,
  *   2) the app is in the foreground (`AppState === 'active'`), and
  *   3) the full `ComputerSheet` is NOT open.
  *
- * Validates both `content-type` and image magic bytes (`PNG` / `JPEG` / `WEBP`)
- * so HTML error pages or empty buffers never render as a blank/black live frame.
+ * Clears the cached thumbnail IMMEDIATELY when polling stops (`enabled === false`)
+ * or when switching turns/sandboxes (`resetKey` / `screenshotUrl`), so a finished
+ * turn's screenshot can NEVER linger into idle or leak into a new run.
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -23,26 +24,27 @@ import { arrayBufferToBase64, detectValidImageMime } from './base64';
 export { detectValidImageMime };
 
 const THUMBNAIL_POLL_MS = 2_000; // 0.5 fps (strictly <= 1 fps)
+const THUMBNAIL_FETCH_TIMEOUT_MS = 3_500;
 
 export function useDesktopThumbnail(
   screenshotUrl: string | null,
   enabled: boolean,
+  resetKey?: string | null,
 ): string | null {
   const [uri, setUri] = useState<string | null>(null);
-  const lastUrlRef = useRef<string | null>(screenshotUrl);
+  const lastScopeRef = useRef<string>('');
   const [foreground, setForeground] = useState<boolean>(
     () => AppState.currentState === 'active',
   );
 
-  // Retain the last real frame when polling pauses (`working -> ready`), so
-  // the miniature card shows the last real frame dimmed; reset only when
-  // switching to a different sandbox URL.
+  // Immediately clear stale frames whenever polling disables or the turn/sandbox changes.
   useEffect(() => {
-    if (lastUrlRef.current !== screenshotUrl) {
-      lastUrlRef.current = screenshotUrl;
+    const scope = `${screenshotUrl ?? ''}::${resetKey ?? ''}`;
+    if (!enabled || lastScopeRef.current !== scope) {
+      lastScopeRef.current = scope;
       setUri(null);
     }
-  }, [screenshotUrl]);
+  }, [enabled, screenshotUrl, resetKey]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next: AppStateStatus) => {
@@ -62,6 +64,7 @@ export function useDesktopThumbnail(
 
     const capture = async () => {
       controller = new AbortController();
+      const timeoutId = setTimeout(() => controller?.abort(), THUMBNAIL_FETCH_TIMEOUT_MS);
       try {
         const { headers } = await authenticatedRequest(screenshotUrl);
         if (!alive) return;
@@ -79,6 +82,8 @@ export function useDesktopThumbnail(
         }
       } catch {
         // Silent retry on next tick; card falls back to honest non-image preview.
+      } finally {
+        clearTimeout(timeoutId);
       }
       if (alive) {
         timer = setTimeout(() => void capture(), THUMBNAIL_POLL_MS);
@@ -92,7 +97,7 @@ export function useDesktopThumbnail(
       controller?.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [active, screenshotUrl]);
+  }, [active, screenshotUrl, resetKey]);
 
-  return uri;
+  return active ? uri : null;
 }
