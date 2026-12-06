@@ -83,7 +83,7 @@ interface SessionChatInputProps {
     options: PromptOptions,
     mentions?: TrackedMention[],
     attachments?: SendAttachments,
-  ) => void | Promise<boolean | void>;
+  ) => unknown;
   onStop?: () => void;
   stopping?: boolean;
   onVoiceCall?: () => void;
@@ -202,7 +202,10 @@ function SessionChatInputImpl({
   // `initialText` is what `onTextChange` handed out: the draft with its tiles inline.
   const [initial] = useState(() => splitPastedContent(initialText));
   const [text, setText] = useState(initial.text);
-  const { clearNow: clearDraftNow } = useComposerDraft(draftKey, text, setText);
+  const draftHandle = useComposerDraft(draftKey, text, setText);
+  const clearDraftNow = useCallback(() => {
+    draftHandle?.clearNow?.();
+  }, [draftHandle]);
   // The rendered text, for handlers that must keep one identity across
   // keystrokes (the memoized sheets below take them as props).
   const textRef = useRef(text);

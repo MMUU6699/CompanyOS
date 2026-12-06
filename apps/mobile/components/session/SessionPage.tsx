@@ -183,6 +183,7 @@ import { unsupportedFeatureMessage, useRuntimeSupports } from '@/lib/session/run
 import { useToast } from '@/components/kortix/toast-provider';
 import { pinnedPermission } from '@/lib/session/permission-prompt';
 import { useTabStore } from '@/stores/tab-store';
+import { LiveVoiceScreen } from './voice/LiveVoiceScreen';
 import { useMessageQueueStore } from '@/stores/message-queue-store';
 import { filterVisibleQueuePrompts, queueHeaderLabel, queueRowCaption, queueRowText } from '@/lib/session/queue-undo';
 import { useSessionPromptRequestStore } from '@/stores/session-prompt-request-store';
@@ -582,6 +583,17 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   }, [sessionId]);
   const [stopping, setStopping] = useState(false);
   const stoppingRef = useRef(false);
+  const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
+  const handleOpenLiveVoice = useCallback(() => {
+    setLiveVoiceOpen(true);
+  }, []);
+  const handleCloseLiveVoice = useCallback(() => {
+    setLiveVoiceOpen(false);
+  }, []);
+  // Close live voice cleanly if switching sessions.
+  useEffect(() => {
+    setLiveVoiceOpen(false);
+  }, [sessionId]);
   // In a shared session only the member who prompted the running turn, the
   // owner or a project manager may stop it (`useSession().canStop`). Anyone
   // else gets no Stop; a send while the turn runs still queues.
@@ -2536,6 +2548,12 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
             onSend={handleSend}
             onStop={canStop ? handleStop : undefined}
             stopping={stopping}
+            onVoiceCall={
+              Boolean(projectId && projectSessionId) && !isSubThread && !subThreadReadOnly
+                ? handleOpenLiveVoice
+                : undefined
+            }
+            voiceCallActive={liveVoiceOpen}
             isBusy={isBusy}
             initialText={savedInputText}
             onTextChange={handleTextChange}
@@ -2605,6 +2623,16 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
         projectId={projectId}
         projectSessionId={projectSessionId}
       />
+
+      {liveVoiceOpen ? (
+        <LiveVoiceScreen
+          visible
+          projectId={projectId}
+          sessionId={projectSessionId}
+          agentName={resolved.agent?.name}
+          onClose={handleCloseLiveVoice}
+        />
+      ) : null}
 
       {/* The activity summary rows' sheet (ActivityBurst) */}
       {/* Given the connector hand-off so a Connect inside it dismisses the

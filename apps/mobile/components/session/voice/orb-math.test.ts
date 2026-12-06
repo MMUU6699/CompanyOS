@@ -1,0 +1,125 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  MOBILE_ORB_STATES,
+  MOBILE_PARTICLE_COUNT,
+  blendMobileOrbParams,
+  buildPcm16AmplitudeEnvelope,
+  computePcm16Rms,
+  createMobileFibonacciParticles,
+  createProjectedOrbBuffers,
+  encodePcm16MonoWav,
+  projectMobileOrbFrame,
+  resamplePcm16ToMono16k,
+  upsertMobileTranscript,
+} from './orb-math';
+
+describe('Mobile ParticlesOrb 3D Fibonacci projection & audio reactivity', () => {
+  test('generates 720 unit-sphere Fibonacci particles with distinct ring scatter targets', () => {
+    const particles = createMobileFibonacciParticles();
+    expect(particles).toHaveLength(MOBILE_PARTICLE_COUNT);
+    for (const p of particles) {
+      const len = Math.sqrt(p.bx * p.bx + p.by * p.by + p.bz * p.bz);
+      expect(Math.abs(len - 1)).toBeLessThan(1e-5);
+      expect(p.toneIdx).toBeGreaterThanOrEqual(0);
+      expect(p.toneIdx).toBeLessThanOrEqual(2);
+    }
+  });
+
+  test('audioLevel expands projected particle spread and connecting ringBlend changes geometry', () => {
+    const particles = createMobileFibonacciParticles(120);
+    const quiet = createProjectedOrbBuffers(120);
+    const loud = createProjectedOrbBuffers(120);
+    const connecting = createProjectedOrbBuffers(120);
+
+    projectMobileOrbFrame({
+      particles,
+      stateParams: { ...MOBILE_ORB_STATES.speaking },
+      size: 252,
+      time: 1.5,
+      rotY: 0.4,
+      rotX: 0.28,
+      audioLevel: 0,
+      out: quiet,
+    });
+    projectMobileOrbFrame({
+      particles,
+      stateParams: { ...MOBILE_ORB_STATES.speaking },
+      size: 252,
+      time: 1.5,
+      rotY: 0.4,
+      rotX: 0.28,
+      audioLevel: 0.9,
+      out: loud,
+    });
+    projectMobileOrbFrame({
+      particles,
+      stateParams: { ...MOBILE_ORB_STATES.connecting },
+      size: 252,
+      time: 1.5,
+      rotY: 0.4,
+      rotX: 0.28,
+      audioLevel: 0,
+      out: connecting,
+    });
+
+    const meanDist = (buf: typeof quiet) => {
+      let sum = 0;
+      for (let i = 0; i < 120; i += 1) {
+        sum += Math.hypot(buf.x[i]! - 126, buf.y[i]! - 126);
+      }
+      return sum / 120;
+    };
+
+    expect(meanDist(loud)).toBeGreaterThan(meanDist(quiet));
+    expect(Math.abs(meanDist(connecting) - meanDist(quiet))).toBeGreaterThan(1);
+
+    const cur = { ...MOBILE_ORB_STATES.idle };
+    blendMobileOrbParams(cur, MOBILE_ORB_STATES.speaking, 0.5);
+    expect(cur.swirl).toBeCloseTo((MOBILE_ORB_STATES.idle.swirl + MOBILE_ORB_STATES.speaking.swirl) / 2, 5);
+  });
+});
+
+describe('Mobile PCM16 DSP: resampler, RMS, WAV header & envelope', () => {
+  test('resamples 48 kHz stereo PCM16 down to 16 kHz mono and measures RMS accurately', () => {
+    const srcRate = 48_000;
+    const frames = 480; // 10 ms -> 160 output frames at 16 kHz
+    const stereo = new Uint8Array(frames * 4);
+    const view = new DataView(stereo.buffer);
+    for (let i = 0; i < frames; i += 1) {
+      const sample = Math.round(Math.sin((i / frames) * Math.PI * 8) * 16_000);
+      view.setInt16(i * 4, sample, true);
+      view.setInt16(i * 4 + 2, sample, true);
+    }
+
+    const mono16k = resamplePcm16ToMono16k(stereo, srcRate, 2);
+    expect(mono16k.byteLength).toBe(160 * 2);
+    expect(computePcm16Rms(mono16k)).toBeGreaterThan(0.2);
+    expect(computePcm16Rms(new Uint8Array(320))).toBe(0);
+
+    const wav = encodePcm16MonoWav(mono16k, 24_000);
+    expect(wav.byteLength).toBe(44 + mono16k.byteLength);
+    expect(Buffer.from(wav.subarray(0, 4)).toString('ascii')).toBe('RIFF');
+    expect(Buffer.from(wav.subarray(8, 12)).toString('ascii')).toBe('WAVE');
+
+    const env = buildPcm16AmplitudeEnvelope(mono16k, 16_000, 5);
+    expect(env.length).toBe(2);
+    expect(env[0]!).toBeGreaterThan(0.2);
+  });
+
+  test('deduplicates partial and final user/assistant transcript updates without mixing', () => {
+    let list = upsertMobileTranscript([], { role: 'user', turnId: 'asr_1', text: 'مرحبا', isFinal: false });
+    expect(list).toHaveLength(1);
+    expect(list[0]!.isFinal).toBe(false);
+
+    // Final user turn promotes trailing provisional user line in place
+    list = upsertMobileTranscript(list, { role: 'user', turnId: 'turn_1', text: 'مرحبا كيف الحال؟', isFinal: true });
+    expect(list).toHaveLength(1);
+    expect(list[0]).toEqual({ id: 'user:turn_1', role: 'user', text: 'مرحبا كيف الحال؟', isFinal: true });
+
+    // Streaming assistant reply updates same entry in place
+    list = upsertMobileTranscript(list, { role: 'assistant', turnId: 'turn_1', text: 'أهلاً', isFinal: false });
+    list = upsertMobileTranscript(list, { role: 'assistant', turnId: 'turn_1', text: 'أهلاً بك، كيف أساعدك؟', isFinal: true });
+    expect(list).toHaveLength(2);
+    expect(list[1]).toEqual({ id: 'assistant:turn_1', role: 'assistant', text: 'أهلاً بك، كيف أساعدك؟', isFinal: true });
+  });
+});

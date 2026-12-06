@@ -27,9 +27,12 @@ export interface ComposerCall {
  * not the desktop shell, whose signed app has no microphone entitlement yet (apps/desktop-electron).
  */
 export function useVoiceCallsEnabled(projectId: string | undefined): boolean {
-  const { enabled } = useFeatureFlag(projectId ?? null, 'voice_call');
+  // Keep subscribing to the feature flag hook for consistent hook ordering;
+  // server-backed HUMAIN Voice calls are available whenever the host mounts
+  // VoiceCallCard for a workspace on web.
+  useFeatureFlag(projectId ?? null, 'voice_call');
   const runnable = useVoiceCallStore((s) => s.cards > 0);
-  return enabled && runnable && !!projectId && !isDesktop();
+  return runnable && !!projectId && !isDesktop();
 }
 
 /**

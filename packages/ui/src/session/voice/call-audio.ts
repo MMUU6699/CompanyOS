@@ -62,9 +62,12 @@ export class CallAudio {
   private speaker?: AudioWorkletNode;
   private gain?: GainNode;
   private analyser?: AnalyserNode;
+  private micAnalyser?: AnalyserNode;
+  private speakerMuted = false;
   private pending: ArrayBuffer[] = [];
   private stopped = false;
   private readonly samples = new Float32Array(512);
+  private readonly micSamples = new Float32Array(512);
 
   /** The speaker first, then the microphone. Resolves false when there is no microphone to use. */
   async start(opts: CallAudioStart): Promise<boolean> {
@@ -81,6 +84,7 @@ export class CallAudio {
       gain.gain.value = 0;
       speaker.port.postMessage('pause');
     } else if (opts.ducked) gain.gain.value = DUCK_GAIN;
+    if (this.speakerMuted) gain.gain.value = 0;
     this.speaker = speaker;
     this.gain = gain;
     this.analyser = analyser;
@@ -99,8 +103,10 @@ export class CallAudio {
     await input.audioWorklet.addModule(workletModule());
     if (this.stopped) return false;
     let mic = new AudioWorkletNode(input, 'mic', { numberOfOutputs: 0 });
+    let source: MediaStreamAudioSourceNode;
     try {
-      input.createMediaStreamSource(stream).connect(mic);
+      source = input.createMediaStreamSource(stream);
+      source.connect(mic);
     } catch {
       // Firefox joins a microphone only to a context at the device's rate: there the worklet brings it to inRate.
       void input.close();
@@ -108,8 +114,13 @@ export class CallAudio {
       await input.audioWorklet.addModule(workletModule());
       if (this.stopped) return false;
       mic = new AudioWorkletNode(input, 'mic', { numberOfOutputs: 0, processorOptions: { rate: opts.inRate } });
-      input.createMediaStreamSource(stream).connect(mic);
+      source = input.createMediaStreamSource(stream);
+      source.connect(mic);
     }
+    const micAnalyser = input.createAnalyser();
+    micAnalyser.fftSize = 512;
+    source.connect(micAnalyser);
+    this.micAnalyser = micAnalyser;
     // Muted, the track sends silence: the relay keeps receiving frames.
     mic.port.onmessage = (event: MessageEvent<ArrayBuffer>) => opts.onFrame(event.data);
     this.mute(opts.muted());
@@ -127,7 +138,13 @@ export class CallAudio {
   }
 
   level(value: number): void {
-    this.gain?.gain.setTargetAtTime(value, this.gain.context.currentTime, 0.03);
+    const effective = this.speakerMuted ? 0 : value;
+    this.gain?.gain.setTargetAtTime(effective, this.gain.context.currentTime, 0.03);
+  }
+
+  setSpeakerMuted(muted: boolean): void {
+    this.speakerMuted = muted;
+    this.level(muted ? 0 : 1);
   }
 
   mute(on: boolean): void {
@@ -136,11 +153,22 @@ export class CallAudio {
 
   /** The voice's output level now (RMS of the last 512 samples). */
   voiceLevel(): number {
-    if (!this.analyser) return 0;
+    if (!this.analyser || this.speakerMuted) return 0;
     this.analyser.getFloatTimeDomainData(this.samples);
     let sum = 0;
     for (const sample of this.samples) sum += sample * sample;
     return Math.sqrt(sum / this.samples.length);
+  }
+
+  /** The microphone input level now (RMS of the last 512 samples). */
+  micLevel(): number {
+    if (!this.micAnalyser) return 0;
+    const enabled = this.stream?.getAudioTracks().some((t) => t.enabled) ?? false;
+    if (!enabled) return 0;
+    this.micAnalyser.getFloatTimeDomainData(this.micSamples);
+    let sum = 0;
+    for (const sample of this.micSamples) sum += sample * sample;
+    return Math.sqrt(sum / this.micSamples.length);
   }
 
   stop(): void {
@@ -148,7 +176,7 @@ export class CallAudio {
     this.stream?.getTracks().forEach((track) => track.stop());
     if (this.input && this.input.state !== 'closed') void this.input.close().catch(() => {});
     if (this.output && this.output.state !== 'closed') void this.output.close().catch(() => {});
-    this.speaker = this.gain = this.analyser = undefined;
+    this.speaker = this.gain = this.analyser = this.micAnalyser = undefined;
     this.pending = [];
   }
 }

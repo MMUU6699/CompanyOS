@@ -1,0 +1,250 @@
+/**
+ * Native Skia `ParticlesOrb` — 720-particle 3D Fibonacci sphere reactive to
+ * real live microphone & Nebula TTS playback amplitude (`levelRef`).
+ *
+ * Adapted from `amunozdev/voiceorbs`, MIT License — Copyright (c) 2026 Alexis Munoz
+ * (see `./PARTICLES_ORB.LICENSE.txt`).
+ *
+ * Performance & Accessibility:
+ * - Single Skia `Picture` batch per frame (`30` pre-allocated paints, zero per-frame
+ *   array allocations) for smooth Android rendering.
+ * - Immediately stops `requestAnimationFrame` when `active === false`, on unmount,
+ *   or when `AppState` leaves `'active'`.
+ * - Respects OS `AccessibilityInfo.isReduceMotionEnabled()` by rendering a single
+ *   clean static frame with no animation loop.
+ * - Uses only Kortix `THEME` tokens (`toHexColor`) — zero hardcoded color literals.
+ */
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, AppState, Pressable, View } from 'react-native';
+import { BlendMode, Canvas, Picture, Skia, createPicture, type SkPicture } from '@shopify/react-native-skia';
+import { useColorScheme } from 'nativewind';
+import { THEME, toHexColor } from '@/lib/utils/theme';
+import {
+  MOBILE_ALPHA_BUCKETS,
+  MOBILE_ORB_STATES,
+  MOBILE_PARTICLE_COUNT,
+  blendMobileOrbParams,
+  createMobileFibonacciParticles,
+  createProjectedOrbBuffers,
+  projectMobileOrbFrame,
+  type MobileOrbParams,
+  type MobileOrbState,
+} from './orb-math';
+
+const SHARED_PARTICLES = createMobileFibonacciParticles(MOBILE_PARTICLE_COUNT);
+
+interface ParticlesOrbProps {
+  state: MobileOrbState;
+  /** Mutable ref carrying live normalized audio amplitude in [0, 1]. */
+  levelRef?: React.MutableRefObject<number>;
+  /** Stops the animation loop immediately when false (screen hidden/closing). */
+  active?: boolean;
+  size?: number;
+  onPress?: () => void;
+  accessibilityLabel?: string;
+}
+
+function buildTonePalette(state: MobileOrbState, isDark: boolean): readonly [string, string, string] {
+  if (state === 'error') {
+    return [
+      THEME.accent.red,
+      isDark ? THEME.dark.destructive : THEME.light.destructive,
+      THEME.accent.orange,
+    ];
+  }
+  if (state === 'disabled') {
+    const muted = isDark ? THEME.dark.mutedForeground : THEME.light.mutedForeground;
+    return [muted, muted, muted];
+  }
+  return isDark
+    ? [THEME.accent.blue, THEME.dark.ring, THEME.dark.foreground]
+    : [THEME.accent.blue, THEME.light.ring, THEME.accent.purple];
+}
+
+export function ParticlesOrb({
+  state,
+  levelRef,
+  active = true,
+  size = 248,
+  onPress,
+  accessibilityLabel,
+}: ParticlesOrbProps) {
+  const { colorScheme } = useColorScheme();
+  const isDark = colorScheme === 'dark';
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
+
+  const stateRef = useRef<MobileOrbState>(state);
+  stateRef.current = state;
+
+  useEffect(() => {
+    let mounted = true;
+    void AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) setReduceMotion(Boolean(enabled));
+      })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
+      setReduceMotion(Boolean(enabled));
+    });
+    return () => {
+      mounted = false;
+      sub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      setAppActive(next === 'active');
+    });
+    return () => sub.remove();
+  }, []);
+
+  const paletteKind = state === 'error' ? 'error' : state === 'disabled' ? 'disabled' : 'default';
+
+  // Pre-allocate 30 Skia paints (3 tones x 10 alpha buckets) + soft halo paint
+  const paints = useMemo(() => {
+    const tones = buildTonePalette(
+      paletteKind === 'error' ? 'error' : paletteKind === 'disabled' ? 'disabled' : 'listening',
+      isDark,
+    );
+    const list = new Array(3 * MOBILE_ALPHA_BUCKETS);
+    for (let t = 0; t < 3; t += 1) {
+      const baseHsl = tones[t]!;
+      for (let a = 0; a < MOBILE_ALPHA_BUCKETS; a += 1) {
+        const paint = Skia.Paint();
+        const alpha = ((a + 1) / MOBILE_ALPHA_BUCKETS) * (isDark ? 0.84 : 0.76);
+        paint.setColor(Skia.Color(toHexColor(baseHsl, alpha)));
+        paint.setAntiAlias(true);
+        if (isDark) {
+          paint.setBlendMode(BlendMode.Plus);
+        }
+        list[t * MOBILE_ALPHA_BUCKETS + a] = paint;
+      }
+    }
+    const halo = Skia.Paint();
+    halo.setColor(Skia.Color(toHexColor(tones[0], isDark ? 0.14 : 0.08)));
+    halo.setAntiAlias(true);
+    return { list, halo };
+  }, [paletteKind, isDark]);
+
+  const buffersRef = useRef(createProjectedOrbBuffers(MOBILE_PARTICLE_COUNT));
+  const animParamsRef = useRef<MobileOrbParams>({ ...MOBILE_ORB_STATES[state] });
+  const clockRef = useRef({ time: 0, rotY: 0, rotX: 0.28, smoothLevel: 0 });
+
+  const renderPicture = useMemo(() => {
+    return (audioLevel: number): SkPicture => {
+      const clock = clockRef.current;
+      const buffers = buffersRef.current;
+      projectMobileOrbFrame({
+        particles: SHARED_PARTICLES,
+        stateParams: animParamsRef.current,
+        size,
+        time: clock.time,
+        rotY: clock.rotY,
+        rotX: clock.rotX,
+        audioLevel,
+        out: buffers,
+      });
+      const half = size / 2;
+      const haloRadius = size * (0.35 + audioLevel * 0.06);
+      return createPicture(
+        (canvas) => {
+          canvas.drawCircle(half, half, haloRadius, paints.halo);
+          const xs = buffers.x;
+          const ys = buffers.y;
+          const rs = buffers.r;
+          const buckets = buffers.bucket;
+          for (let i = 0; i < MOBILE_PARTICLE_COUNT; i += 1) {
+            canvas.drawCircle(xs[i]!, ys[i]!, rs[i]!, paints.list[buckets[i]!]!);
+          }
+        },
+        { width: size, height: size },
+      );
+    };
+  }, [size, paints]);
+
+  const [picture, setPicture] = useState<SkPicture>(() => renderPicture(0));
+
+  useEffect(() => {
+    if (!active || !appActive) return;
+
+    if (reduceMotion) {
+      animParamsRef.current = { ...MOBILE_ORB_STATES[stateRef.current] };
+      setPicture(renderPicture(0));
+      return;
+    }
+
+    let cancelled = false;
+    let rafId = 0;
+    let lastTs = Date.now();
+    // Target ~30 fps on mobile for smooth motion with low thermal/battery cost.
+    const FRAME_INTERVAL_MS = 32;
+    let accumMs = 0;
+
+    const tick = () => {
+      if (cancelled) return;
+      const now = Date.now();
+      const elapsed = Math.min(64, Math.max(1, now - lastTs));
+      lastTs = now;
+      accumMs += elapsed;
+
+      if (accumMs >= FRAME_INTERVAL_MS) {
+        const dt = Math.min(0.06, accumMs / 1000);
+        accumMs = 0;
+
+        const target = MOBILE_ORB_STATES[stateRef.current];
+        blendMobileOrbParams(animParamsRef.current, target, Math.min(1, 1 - Math.exp(-dt * 4.5)));
+
+        const rawLevel = Math.max(0, Math.min(1, levelRef?.current ?? 0));
+        const clock = clockRef.current;
+        clock.smoothLevel += (rawLevel - clock.smoothLevel) * Math.min(1, 1 - Math.exp(-dt * 12));
+        clock.time += dt * (animParamsRef.current.speed + clock.smoothLevel * 1.1);
+        clock.rotY += dt * (animParamsRef.current.rotSpeed + clock.smoothLevel * 0.45);
+        clock.rotX = 0.28 + Math.sin(clock.time * 0.35) * 0.14;
+
+        setPicture(renderPicture(clock.smoothLevel));
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [active, appActive, reduceMotion, levelRef, renderPicture]);
+
+  const content = (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      <Canvas style={{ width: size, height: size }}>
+        <Picture picture={picture} />
+      </Canvas>
+    </View>
+  );
+
+  if (onPress) {
+    return (
+      <Pressable
+        testID="live-voice-orb"
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel ?? `Voice orb ${state}`}
+        onPress={onPress}
+      >
+        {content}
+      </Pressable>
+    );
+  }
+
+  return (
+    <View
+      testID="live-voice-orb"
+      accessible
+      accessibilityLabel={accessibilityLabel ?? `Voice orb ${state}`}
+    >
+      {content}
+    </View>
+  );
+}
