@@ -708,10 +708,12 @@ function ComputerSheetModal({
   const title = copy.computerTitleFor(agentName);
   const total = filteredSteps.length;
   const allTotal = state.steps.length;
+  const hasRunningStep = resolved.step?.status === 'running';
+  const isEffectivelyLive = state.isSessionLive || (resolved.isAtLatest && hasRunningStep);
   const isStepLiveActive = Boolean(
-    state.isSessionLive &&
+    isEffectivelyLive &&
       resolved.isAtLatest &&
-      (resolved.step?.status === 'running' || viewMode === 'desktop' || resolved.step !== null),
+      (hasRunningStep || viewMode === 'desktop' || resolved.step !== null),
   );
   const activityCopy = useMemo(
     () => formatComputerSheetActivity(agentName, resolved.step, isStepLiveActive, currentLanguage),
@@ -725,8 +727,8 @@ function ComputerSheetModal({
   // Truthful Live status: NEVER shows Live after session stops, completes, waits,
   // or fails — turns off immediately while keeping history scrubbable.
   const isLiveStreamActive = showingDesktopSurface && desktopPhase === 'stream_live';
-  const showLiveBadge = state.isSessionLive && resolved.isAtLatest;
-  const showJumpToLive = !resolved.isAtLatest && state.isSessionLive;
+  const showLiveBadge = isEffectivelyLive && resolved.isAtLatest;
+  const showJumpToLive = !resolved.isAtLatest && isEffectivelyLive;
 
   const hasHeaderMenuOptions = canShowLiveDesktop || allTotal > 1;
   const menuBorder = withAlpha(
@@ -1912,12 +1914,22 @@ function BrowserSummaryBody({
   const openPreview = useToolPreviewStore((s) => s.openPreview);
   const hasLocalPreview = isLocalhostPreviewUrl(step.url);
   const hasDetails = Boolean(step.output.text || step.argsPreview || step.command);
+  // When a completed browser step has no captured screenshot, expand its
+  // extracted page/command details by default (toggling flips it) instead of
+  // leaving a mostly empty grey card with only a small header box.
+  const detailsExpanded = step.screenshotUrl ? showDetails : !showDetails;
 
   return (
     <SheetScrollView
       testID="computer-browser-summary"
       style={{ flex: 1 }}
-      contentContainerStyle={{ padding: 14, gap: 12 }}
+      contentContainerStyle={{
+        padding: 14,
+        gap: 12,
+        ...(!step.screenshotUrl && !hasDetails && !step.errorText
+          ? { flexGrow: 1, justifyContent: 'center' }
+          : null),
+      }}
     >
       {step.networkRestricted ? (
         <View
@@ -2089,7 +2101,7 @@ function BrowserSummaryBody({
           <Pressable
             testID="computer-details-toggle"
             accessibilityRole="button"
-            accessibilityState={{ expanded: showDetails }}
+            accessibilityState={{ expanded: detailsExpanded }}
             onPress={() => {
               haptics.tap();
               onToggleDetails();
@@ -2098,19 +2110,28 @@ function BrowserSummaryBody({
               copy.isRtl ? 'flex-row-reverse' : 'flex-row'
             }`}
           >
-            <Text variant="muted">{showDetails ? copy.detailsHide : copy.detailsShow}</Text>
+            <Text variant="muted">{detailsExpanded ? copy.detailsHide : copy.detailsShow}</Text>
             <Icon
-              as={showDetails ? CaretUpIcon : CaretDownIcon}
+              as={detailsExpanded ? CaretUpIcon : CaretDownIcon}
               size={13}
               className="text-muted-foreground"
             />
           </Pressable>
 
-          {showDetails ? (
+          {detailsExpanded ? (
             <View
               testID="computer-details-body"
               className="gap-2 rounded-xl border border-border bg-background p-3"
             >
+              {step.command ? (
+                <Text
+                  selectable
+                  style={{ fontFamily: monoFont, fontSize: 11, lineHeight: 16.5 }}
+                  className="text-muted-foreground"
+                >
+                  $ {step.command}
+                </Text>
+              ) : null}
               {step.argsPreview ? (
                 <Text
                   selectable

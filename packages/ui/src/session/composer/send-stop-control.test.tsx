@@ -90,23 +90,23 @@ describe('a viewer who may not stop the running turn gets Send, never Stop', () 
   });
 });
 
-// KRTX-2556: with a follow-up typed during a turn, mouse users saw only Stop.
-// One click ended the run and the follow-up stayed unsent. Enter sends it.
+// Single primary button contract: while the agent is busy and the user can stop,
+// Stop holds the single primary slot even if a new draft is typed, so the user
+// never sees duplicate Stop + Send controls and Stop preserves the draft unsent.
 describe('a follow-up typed during a turn', () => {
-  test('gets Send, with Stop still beside it', () => {
+  test('keeps a single Stop button in the primary slot without a second Send button', () => {
     const markup = renderToStaticMarkup(<SendStopControl {...idle} isBusy onStop={() => {}} />);
-    expect(markup).toContain('aria-label="Send message"');
     expect(markup).toContain('aria-label="Stop');
-    // Send is the last control, where the eye and the pointer already are.
-    expect(markup.lastIndexOf('aria-label="Send message"')).toBeGreaterThan(markup.indexOf('aria-label="Stop'));
-    expect(markup).not.toMatch(/aria-label="Send message"[^>]*\sdisabled=""/);
+    expect(markup).not.toContain('aria-label="Send message"');
+    expect(markup).not.toContain('aria-label="Start a voice call"');
+    expect(markup).toMatch(/<button(?![^>]*disabled="")[^>]*aria-label="Stop/);
   });
 
-  test('a follow-up that cannot be sent yet keeps Send disabled and Stop enabled', () => {
+  test('keeps Stop enabled even when the typed draft has a failed attachment', () => {
     const markup = renderToStaticMarkup(
       <SendStopControl {...idle} isBusy onStop={() => {}} submitDisabled attachmentFailed />,
     );
-    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Send message"|<button[^>]*aria-label="Send message"[^>]*disabled=""/);
+    expect(markup).not.toContain('aria-label="Send message"');
     expect(markup).toMatch(/<button(?![^>]*disabled="")[^>]*aria-label="Stop/);
   });
 });

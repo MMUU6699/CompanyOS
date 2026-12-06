@@ -83,8 +83,11 @@ interface SessionChatInputProps {
     options: PromptOptions,
     mentions?: TrackedMention[],
     attachments?: SendAttachments,
-  ) => void;
+  ) => void | Promise<boolean | void>;
   onStop?: () => void;
+  stopping?: boolean;
+  onVoiceCall?: () => void;
+  voiceCallActive?: boolean;
   isBusy?: boolean;
   disabled?: boolean;
   /** Focus the field at mount: it replaces a field that had the keyboard up. */
@@ -159,6 +162,9 @@ const EMPTY_COMMANDS: Command[] = [];
 function SessionChatInputImpl({
   onSend,
   onStop,
+  stopping = false,
+  onVoiceCall,
+  voiceCallActive = false,
   isBusy = false,
   disabled = false,
   autoFocus,
@@ -196,7 +202,7 @@ function SessionChatInputImpl({
   // `initialText` is what `onTextChange` handed out: the draft with its tiles inline.
   const [initial] = useState(() => splitPastedContent(initialText));
   const [text, setText] = useState(initial.text);
-  useComposerDraft(draftKey, text, setText);
+  const { clearNow: clearDraftNow } = useComposerDraft(draftKey, text, setText);
   // The rendered text, for handlers that must keep one identity across
   // keystrokes (the memoized sheets below take them as props).
   const textRef = useRef(text);
@@ -332,15 +338,39 @@ function SessionChatInputImpl({
     );
   }, [commands, slashFilter]);
 
+  const clearInputNow = useCallback(
+    (opts?: { keepAttachments?: boolean }) => {
+      clearDraftNow();
+      textRef.current = '';
+      setText('');
+      onTextChange?.('');
+      pasted.clear();
+      setSlashFilter(null);
+      setSlashIndex(0);
+      mention.reset();
+      skill.reset();
+      if (!opts?.keepAttachments) {
+        attachments.clearAfterSend();
+      }
+      // Flush Android Fabric IME composing buffer so the sent text cannot linger.
+      inputRef.current?.clear?.();
+    },
+    [clearDraftNow, onTextChange, pasted, mention, skill, attachments],
+  );
+
   const handleSelectCommand = useCallback(
     (cmd: Command) => {
       setStagedCommand(cmd);
+      clearDraftNow();
+      textRef.current = '';
       setText('');
+      onTextChange?.('');
       setSlashFilter(null);
       setSlashIndex(0);
+      inputRef.current?.clear?.();
       setTimeout(() => inputRef.current?.focus(), 50);
     },
-    [],
+    [clearDraftNow, onTextChange],
   );
 
   const hasDraftText = text.trim().length > 0;
@@ -368,7 +398,15 @@ function SessionChatInputImpl({
       return;
     }
 
-    const trimmedRaw = text.trim();
+    // Single primary action contract: while busy and the user can stop, the
+    // primary button is Stop, so submit is never triggered accidentally and any
+    // newly typed draft stays intact in the field.
+    if (isBusy && onStop) {
+      return;
+    }
+
+    const currentRawText = textRef.current;
+    const trimmedRaw = currentRawText.trim();
     const fileCount = attachments.files.length;
     const pastes = pasted.pastes;
     // The draft as the agent reads it: every paste tile inline, then the text.
@@ -393,10 +431,10 @@ function SessionChatInputImpl({
 
     // Staged command — execute it with args
     if (stagedCommand) {
-      onCommand?.(stagedCommand, draftWithPastes || undefined);
-      setText('');
-      pasted.clear();
+      const cmd = stagedCommand;
+      clearInputNow({ keepAttachments: true });
       setStagedCommand(null);
+      onCommand?.(cmd, draftWithPastes || undefined);
       return;
     }
     // Both refusals keep the text and the files in the composer.
@@ -412,25 +450,15 @@ function SessionChatInputImpl({
     // A send keeps the keyboard up: the next message, or a queued follow-up,
     // is typed without reopening it. The list follows the sent message.
 
-    // A picked "#skill" token resolves like the staged "/" command above —
-    // a structured dispatch that runs immediately, mirroring apps/web's
-    // `planDraftSubmission` exactly (see `lib/session/skill-mentions.ts`).
-    // A skill deleted since it was picked — or a draft that carries files,
-    // pastes or `@` mentions, which a command dispatch cannot carry — degrades to the
-    // "/name args" plain-text fallback and falls through to the normal send
-    // path below, which sends the uploaded files and keeps the mentions.
     let trimmed = trimmedRaw;
     if (skill.mentions.length > 0) {
       const skillPlan = skill.resolveSubmission(
-        text,
+        currentRawText,
         fileCount > 0 || pastes.length > 0 || mention.mentions.length > 0,
       );
       if (skillPlan.kind === 'command') {
+        clearInputNow();
         onCommand?.(skillPlan.command, skillPlan.args);
-        setText('');
-        attachments.clearAfterSend();
-        mention.reset();
-        skill.reset();
         return;
       }
       trimmed = skillPlan.text;
@@ -440,12 +468,7 @@ function SessionChatInputImpl({
     const outgoing = serializePromptWithPastes(trimmed, pastes);
 
     if (auto.dispatch(outgoing)) {
-      setText('');
-      pasted.clear();
-      setSlashFilter(null);
-      setSlashIndex(0);
-      mention.reset();
-      skill.reset();
+      clearInputNow({ keepAttachments: true });
       return;
     }
 
@@ -455,25 +478,40 @@ function SessionChatInputImpl({
     if (variant) options.variant = variant;
     const trackedMentions = mention.mentions.length > 0 ? [...mention.mentions] : undefined;
 
+    const restoreDraftIfEmpty = (originalText: string) => {
+      if (textRef.current.trim().length > 0) return;
+      textRef.current = originalText;
+      setText(originalText);
+      emitText(originalText);
+    };
+
     if (plan === 'queue' && onEnqueue) {
       // Keep the draft on a refused write; server acceptance is the durability boundary.
+      setPreparing(true);
       try {
         await onEnqueue(outgoing, options, trackedMentions);
-        setText('');
-        pasted.clear();
-        mention.reset();
-        skill.reset();
-      } catch { /* The queue handler reports the refusal. */ }
+        clearInputNow({ keepAttachments: true });
+      } catch {
+        // The queue handler reports the refusal and the draft stays intact.
+      } finally {
+        setPreparing(false);
+      }
       return;
     }
 
     if (fileCount === 0) {
-      // Clear input immediately for snappy UX
-      setText('');
-      pasted.clear();
-      mention.reset();
-      skill.reset();
-      onSend(outgoing, options, trackedMentions);
+      // Clear displayed + persisted draft synchronously BEFORE calling onSend
+      // so the immediate idle->busy transition can never re-hydrate sent text.
+      const restoreSnapshot = currentRawText;
+      clearInputNow({ keepAttachments: true });
+      try {
+        const accepted = await Promise.resolve(onSend(outgoing, options, trackedMentions));
+        if (accepted === false) {
+          restoreDraftIfEmpty(restoreSnapshot);
+        }
+      } catch {
+        restoreDraftIfEmpty(restoreSnapshot);
+      }
       return;
     }
 
@@ -489,13 +527,19 @@ function SessionChatInputImpl({
       return;
     }
     setPreparing(false);
-    setText('');
-    pasted.clear();
-    mention.reset();
-    skill.reset();
-    attachments.clearAfterSend();
-    onSend(outgoing, options, trackedMentions, { fileParts: sent.fileParts, files: sent.files });
-  }, [text, disabled, preparing, onSend, agent, modelKey, variant, mention, skill, isBusy, onEnqueue, canAttach, modelUnavailable, onConnectModel, toast, slashFilter, filteredCommands, slashIndex, handleSelectCommand, stagedCommand, onCommand, auto, attachments, pasted]);
+    const restoreSnapshot = currentRawText;
+    clearInputNow();
+    try {
+      const accepted = await Promise.resolve(
+        onSend(outgoing, options, trackedMentions, { fileParts: sent.fileParts, files: sent.files }),
+      );
+      if (accepted === false) {
+        restoreDraftIfEmpty(restoreSnapshot);
+      }
+    } catch {
+      restoreDraftIfEmpty(restoreSnapshot);
+    }
+  }, [disabled, preparing, onSend, onStop, agent, modelKey, variant, mention, skill, isBusy, onEnqueue, canAttach, modelUnavailable, onConnectModel, toast, slashFilter, filteredCommands, slashIndex, handleSelectCommand, stagedCommand, onCommand, auto, attachments, pasted, clearInputNow, emitText]);
 
   // One submission at a time: two taps inside one frame both read the same
   // draft (the cleared text has not rendered yet), so the second would send
@@ -667,6 +711,9 @@ function SessionChatInputImpl({
             allowEmptySend={!!stagedCommand}
             busy={isBusy}
             onStop={onStop}
+            stopping={stopping}
+            onVoiceCall={onVoiceCall}
+            voiceCallActive={voiceCallActive}
             header={cardHeader}
             attachments={attachments.files}
             attachmentUploads={attachments.uploads}

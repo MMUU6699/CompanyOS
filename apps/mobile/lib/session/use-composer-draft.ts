@@ -9,10 +9,11 @@
  *   moment before the OS may kill it.
  */
 
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
 import {
+  clearComposerDraft,
   flushComposerDrafts,
   readComposerDraft,
   scheduleComposerDraftWrite,
@@ -32,17 +33,30 @@ function installFlushOnBackground() {
 /**
  * `key` from `draftKey` (`lib/session/composer-draft.ts`); null disables the
  * draft. `setText` must be stable (a `useState` setter).
+ *
+ * Returns `clearNow`: synchronously cancels any debounced draft write and
+ * deletes the persisted entry so a submit never races with an unmount/remount
+ * or a pending 400 ms timer.
  */
 export function useComposerDraft(
   key: string | null,
   text: string,
   setText: (text: string) => void,
-): void {
+): { clearNow: () => void } {
   const restoredFor = useRef<string | null>(null);
   // The text a restore handed to `setText`, until that render lands.
   const pendingRestore = useRef<string | null>(null);
   const textRef = useRef(text);
   textRef.current = text;
+  const keyRef = useRef(key);
+  keyRef.current = key;
+
+  const clearNow = useCallback(() => {
+    pendingRestore.current = null;
+    if (keyRef.current) {
+      clearComposerDraft(keyRef.current);
+    }
+  }, []);
 
   useEffect(() => {
     if (!key) return;
@@ -72,11 +86,19 @@ export function useComposerDraft(
     if (!key || restoredFor.current !== key) return;
     if (pendingRestore.current !== null) {
       // Until the restored text renders, `text` is the pre-restore '' — a
-      // write now would delete the draft being restored. Once it renders,
-      // the store already holds it.
-      if (text === pendingRestore.current) pendingRestore.current = null;
-      return;
+      // write now would delete the draft being restored. Once the restored
+      // value lands (or the user edits/types something else), release the latch.
+      if (text === pendingRestore.current) {
+        pendingRestore.current = null;
+        return;
+      }
+      if (text.length === 0) {
+        return;
+      }
+      pendingRestore.current = null;
     }
     scheduleComposerDraftWrite(key, text);
   }, [key, text]);
+
+  return { clearNow };
 }

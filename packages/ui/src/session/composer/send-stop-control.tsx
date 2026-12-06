@@ -212,18 +212,12 @@ export function SendStopControl({
     );
   }
 
-  // The session is working, so STOP is the only honest control here — even
-  // while the host has not handed one down yet. It used to require
-  // `onStop || stopDisabled`, and with neither the whole component fell
-  // through to `return null` and the button VANISHED mid-turn. A disabled stop
-  // says "working, cannot cancel yet"; nothing at all says "broken", and
-  // `project-home.tsx:249` had to pass a dummy `stopDisabled` to work around it.
+  // Single primary action slot while the session is working: STOP replaces
+  // Send/Voice in the exact same position, even if the user begins drafting a
+  // follow-up message. Pressing Stop stops the run without sending or erasing
+  // that draft.
   if (!isSending && isBusy && canStop && !lockForQuestion) {
-    // A follow-up typed during the turn gets Send too (KRTX-2556): with Stop
-    // alone, a click meant to send it ended the run and left it unsent. Send
-    // goes out the way Enter does; Stop steps back to secondary beside it.
-    const followUp = hasText || canSubmit;
-    const stop = (
+    return (
       <div className="relative flex items-center">
         {escCount > 0 && (
           // Progress toward the triple-ESC stop: one pip per press, so the
@@ -269,7 +263,7 @@ export function SendStopControl({
         >
           <Button
             size="icon-base"
-            variant={followUp ? 'secondary' : 'default'}
+            variant="default"
             aria-label={t('stop')}
             onClick={onStop}
             disabled={stopDisabled || !onStop}
@@ -282,13 +276,6 @@ export function SendStopControl({
             </AnimatePresence>
           </Button>
         </Hint>
-      </div>
-    );
-    if (!followUp) return stop;
-    return (
-      <div className="flex items-center gap-1.5">
-        {stop}
-        {sendButton}
       </div>
     );
   }

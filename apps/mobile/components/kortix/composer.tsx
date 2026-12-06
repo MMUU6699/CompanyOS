@@ -43,6 +43,7 @@ import {
   CheckIcon as Check,
   MicrophoneIcon as Microphone,
   PlusIcon as Plus,
+  WaveformIcon as Waveform,
   XIcon as X,
 } from '@/lib/icons';
 
@@ -120,6 +121,35 @@ const NO_PASTES: PastedContent[] = [];
 /** About seven lines of 16pt text, then the field scrolls. */
 const MAX_INPUT_HEIGHT = 160;
 
+export type ComposerPrimaryAction = 'stop' | 'send' | 'voice' | 'disabled-send';
+
+/**
+ * Resolves the single primary action button in the composer's trailing slot:
+ * - Agent busy + caller can stop -> always `stop` (even if the user types a draft;
+ *   pressing Stop cancels the running turn and preserves the draft unsent).
+ * - Agent idle + sendable content (trimmed text, files, pastes, or staged command) -> `send`.
+ * - Agent idle + empty composer + live voice handler available -> `voice`.
+ * - Otherwise -> `disabled-send`.
+ */
+export function resolveComposerPrimaryAction({
+  busy,
+  hasStop,
+  canSend,
+  disabled,
+  hasVoiceCall,
+}: {
+  busy: boolean;
+  hasStop: boolean;
+  canSend: boolean;
+  disabled: boolean;
+  hasVoiceCall: boolean;
+}): ComposerPrimaryAction {
+  if (busy && hasStop) return 'stop';
+  if (canSend) return 'send';
+  if (!disabled && hasVoiceCall) return 'voice';
+  return 'disabled-send';
+}
+
 interface ComposerProps {
   value: string;
   onChangeText: (t: string) => void;
@@ -128,12 +158,18 @@ interface ComposerProps {
   /** Locks every control, e.g. while a send is in flight. */
   disabled?: boolean;
   /**
-   * The agent is working: the row shows Stop. With something to send it shows
-   * Stop and Send, and `onSubmit` decides what a send means (the thread queues it).
+   * The agent is working: the single primary slot shows Stop (even if the user
+   * starts typing a new draft; pressing Stop stops the run and preserves the draft).
    */
   busy?: boolean;
   /** Omit while the viewer may not stop the running turn: the row then shows no Stop, and Send queues. */
   onStop?: () => void;
+  /** Brief transition lock while a stop request is in flight (prevents double-tap). */
+  stopping?: boolean;
+  /** Starts a live voice conversation when the composer is idle and empty. Distinct from dictation. */
+  onVoiceCall?: () => void;
+  /** True while a live voice call is already active for this session. */
+  voiceCallActive?: boolean;
   autoFocus?: boolean;
   /** `nativeID` of the text field. The thread's `KeyboardGestureArea` names it. */
   inputNativeID?: string;
@@ -175,8 +211,11 @@ export function Composer({
   onSubmit,
   placeholder = 'Ask anything',
   disabled = false,
-  busy,
+  busy = false,
   onStop,
+  stopping = false,
+  onVoiceCall,
+  voiceCallActive = false,
   autoFocus,
   inputNativeID,
   maxLength,
@@ -201,6 +240,13 @@ export function Composer({
   const isDark = colorScheme === 'dark';
   const colors = THEME[isDark ? 'dark' : 'light'];
   const canSend = !disabled && (allowEmptySend || value.trim().length > 0 || attachments.length > 0 || pastes.length > 0);
+  const primaryAction = resolveComposerPrimaryAction({
+    busy,
+    hasStop: Boolean(onStop),
+    canSend,
+    disabled,
+    hasVoiceCall: Boolean(onVoiceCall),
+  });
   const dictation = useDictation({ value, onChangeText });
   const showMic = dictation.available;
   // A send or a lock ends dictation, keeping the words.
@@ -350,20 +396,36 @@ export function Composer({
                     <Icon as={Microphone} size={18} />
                   </ControlButton>
                 ) : null}
-                {busy && onStop ? (
+                {/* Single primary action slot: Stop while busy (even with a typed draft),
+                    Send when idle with valid input, Live Voice Call when idle and empty. */}
+                {primaryAction === 'stop' ? (
                   <ControlButton
-                    variant="secondary"
+                    testID="composer-primary-stop"
+                    variant="default"
                     onPress={onStop}
+                    disabled={stopping}
                     accessibilityLabel="Stop">
-                    <StopIcon size={12} className="text-foreground" />
+                    {stopping ? (
+                      <KortixLoader size="small" />
+                    ) : (
+                      <StopIcon size={14} className="text-primary-foreground" />
+                    )}
                   </ControlButton>
-                ) : null}
-                {/* Stop takes Send's place until there is something to send. With no Stop, Send stays. */}
-                {busy && onStop && !canSend ? null : (
+                ) : primaryAction === 'voice' ? (
                   <ControlButton
-                    variant={canSend ? 'default' : 'secondary'}
+                    testID="composer-primary-voice"
+                    variant="default"
+                    onPress={onVoiceCall}
+                    disabled={disabled || voiceCallActive}
+                    accessibilityLabel="Start live voice call">
+                    <Icon as={Waveform} size={18} />
+                  </ControlButton>
+                ) : (
+                  <ControlButton
+                    testID="composer-primary-send"
+                    variant={primaryAction === 'send' ? 'default' : 'secondary'}
                     onPress={onSubmit}
-                    disabled={!canSend || sending}
+                    disabled={primaryAction !== 'send' || sending}
                     accessibilityLabel="Send">
                     {sending ? <KortixLoader size="small" /> : <Icon as={ArrowUp} size={18} />}
                   </ControlButton>

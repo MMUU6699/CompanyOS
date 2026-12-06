@@ -187,6 +187,7 @@ import { VibrateIcon as VibrateGlyph } from 'phosphor-react-native/src/icons/Vib
 import { VideoIcon as VideoGlyph } from 'phosphor-react-native/src/icons/Video';
 import { WarningCircleIcon as WarningCircleGlyph } from 'phosphor-react-native/src/icons/WarningCircle';
 import { WarningIcon as WarningGlyph } from 'phosphor-react-native/src/icons/Warning';
+import { WaveformIcon as WaveformGlyph } from 'phosphor-react-native/src/icons/Waveform';
 import { WebhooksLogoIcon as WebhooksLogoGlyph } from 'phosphor-react-native/src/icons/WebhooksLogo';
 import { WifiHighIcon as WifiHighGlyph } from 'phosphor-react-native/src/icons/WifiHigh';
 import { WifiSlashIcon as WifiSlashGlyph } from 'phosphor-react-native/src/icons/WifiSlash';
@@ -381,6 +382,7 @@ export const VibrateIcon = withAppWeight(VibrateGlyph, 'VibrateIcon');
 export const VideoIcon = withAppWeight(VideoGlyph, 'VideoIcon');
 export const WarningCircleIcon = withAppWeight(WarningCircleGlyph, 'WarningCircleIcon');
 export const WarningIcon = withAppWeight(WarningGlyph, 'WarningIcon');
+export const WaveformIcon = withAppWeight(WaveformGlyph, 'WaveformIcon');
 export const WebhooksLogoIcon = withAppWeight(WebhooksLogoGlyph, 'WebhooksLogoIcon');
 export const WifiHighIcon = withAppWeight(WifiHighGlyph, 'WifiHighIcon');
 export const WifiSlashIcon = withAppWeight(WifiSlashGlyph, 'WifiSlashIcon');

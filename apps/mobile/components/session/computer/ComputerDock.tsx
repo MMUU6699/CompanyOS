@@ -101,31 +101,35 @@ export function ComputerDockShell({
   const isDark = colorScheme === 'dark';
   const g = useMemo(() => computeComputerDockGeometry(), []);
 
-  if (!active) {
-    return <View>{children}</View>;
-  }
-
+  // Keep child slot 0 (tray or null) and slot 1 ({children}) structurally
+  // identical across active=false <-> active=true so React NEVER unmounts and
+  // remounts SessionChatInput when the agent transitions between idle and busy.
   return (
-    <View style={{ position: 'relative' }} testID="session-computer-shell">
-      <View
-        testID="session-computer-tray"
-        pointerEvents="none"
-        style={{
-          position: 'absolute',
-          zIndex: 0,
-          left: g.trayHorizontalInset,
-          right: g.trayHorizontalInset,
-          top: g.trayTop,
-          bottom: g.trayBottomInset,
-          borderRadius: g.trayRadius,
-          borderWidth: 1,
-          borderColor: withAlpha(
-            isDark ? THEME.dark.foreground : THEME.light.foreground,
-            isDark ? 0.1 : 0.05,
-          ),
-          backgroundColor: isDark ? THEME.dark.muted : THEME.light.card,
-        }}
-      />
+    <View
+      style={active ? { position: 'relative' } : undefined}
+      testID={active ? 'session-computer-shell' : undefined}
+    >
+      {active ? (
+        <View
+          testID="session-computer-tray"
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            zIndex: 0,
+            left: g.trayHorizontalInset,
+            right: g.trayHorizontalInset,
+            top: g.trayTop,
+            bottom: g.trayBottomInset,
+            borderRadius: g.trayRadius,
+            borderWidth: 1,
+            borderColor: withAlpha(
+              isDark ? THEME.dark.foreground : THEME.light.foreground,
+              isDark ? 0.1 : 0.05,
+            ),
+            backgroundColor: isDark ? THEME.dark.muted : THEME.light.card,
+          }}
+        />
+      ) : null}
       {children}
     </View>
   );

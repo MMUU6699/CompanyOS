@@ -53,6 +53,7 @@ mock.module('@/lib/icons', () => ({
   CheckIcon: host('icon-check'),
   MicrophoneIcon: host('icon-microphone'),
   PlusIcon: host('icon-plus'),
+  WaveformIcon: host('icon-waveform'),
   XIcon: host('icon-x'),
 }));
 // The seam under test: what the row hands each `Button`.
@@ -135,19 +136,82 @@ describe('composer control row', () => {
     expect(loader.length).toBeGreaterThan(0);
   });
 
-  test('busy row: Stop replaces Send until there is something to send', () => {
-    render({ value: '', onChangeText: () => {}, onSubmit: () => {}, busy: true, onStop: () => {} });
-    const stop = buttons.find(b => b.accessibilityLabel === 'Stop');
-    expect(stop).toBeTruthy();
-    expect(stop!.size).toBe('icon-md');
+  test('4-state primary slot: idle+empty -> live voice, idle+text -> send, busy+empty -> stop, busy+text -> stop only (draft preserved)', () => {
+    const calls: string[] = [];
+    // 1) idle + empty + onVoiceCall -> single Live Voice Call button (never Send or Stop)
+    render({
+      value: '',
+      onChangeText: () => {},
+      onSubmit: () => calls.push('send'),
+      onVoiceCall: () => calls.push('voice'),
+      onStop: () => calls.push('stop'),
+      busy: false,
+    });
+    const voiceBtn = buttons.find(b => b.accessibilityLabel === 'Start live voice call');
+    expect(voiceBtn).toBeTruthy();
+    expect(voiceBtn!.variant).toBe('default');
     expect(buttons.find(b => b.accessibilityLabel === 'Send')).toBeUndefined();
+    expect(buttons.find(b => b.accessibilityLabel === 'Stop')).toBeUndefined();
+    (voiceBtn!.onPress as () => void)();
+    expect(calls).toEqual(['voice']);
+
+    // 2) idle + valid text -> single Send button (never Live Voice or Stop)
     act(() => tree?.unmount());
     buttons.length = 0;
-    render({ value: 'reply', onChangeText: () => {}, onSubmit: () => {}, busy: true, onStop: () => {} });
-    expect(buttons.find(b => b.accessibilityLabel === 'Stop')).toBeTruthy();
-    const queuedSend = buttons.find(b => b.accessibilityLabel === 'Send');
-    expect(queuedSend).toBeTruthy();
-    expect(queuedSend!.size).toBe('icon-md');
+    calls.length = 0;
+    render({
+      value: 'hello',
+      onChangeText: () => {},
+      onSubmit: () => calls.push('send'),
+      onVoiceCall: () => calls.push('voice'),
+      onStop: () => calls.push('stop'),
+      busy: false,
+    });
+    const sendBtn = buttons.find(b => b.accessibilityLabel === 'Send');
+    expect(sendBtn).toBeTruthy();
+    expect(sendBtn!.variant).toBe('default');
+    expect(buttons.find(b => b.accessibilityLabel === 'Start live voice call')).toBeUndefined();
+    expect(buttons.find(b => b.accessibilityLabel === 'Stop')).toBeUndefined();
+    (sendBtn!.onPress as () => void)();
+    expect(calls).toEqual(['send']);
+
+    // 3) busy + empty -> single Stop button (never Send or Voice)
+    act(() => tree?.unmount());
+    buttons.length = 0;
+    calls.length = 0;
+    render({
+      value: '',
+      onChangeText: () => {},
+      onSubmit: () => calls.push('send'),
+      onVoiceCall: () => calls.push('voice'),
+      onStop: () => calls.push('stop'),
+      busy: true,
+    });
+    const stopEmpty = buttons.find(b => b.accessibilityLabel === 'Stop');
+    expect(stopEmpty).toBeTruthy();
+    expect(stopEmpty!.size).toBe('icon-md');
+    expect(stopEmpty!.variant).toBe('default');
+    expect(buttons.find(b => b.accessibilityLabel === 'Send')).toBeUndefined();
+    expect(buttons.find(b => b.accessibilityLabel === 'Start live voice call')).toBeUndefined();
+
+    // 4) busy + typed draft -> STILL only Stop (never dual Stop + Send, never sends draft on Stop)
+    act(() => tree?.unmount());
+    buttons.length = 0;
+    calls.length = 0;
+    render({
+      value: 'draft while working',
+      onChangeText: () => {},
+      onSubmit: () => calls.push('send'),
+      onVoiceCall: () => calls.push('voice'),
+      onStop: () => calls.push('stop'),
+      busy: true,
+    });
+    const stopWithDraft = buttons.find(b => b.accessibilityLabel === 'Stop');
+    expect(stopWithDraft).toBeTruthy();
+    expect(buttons.find(b => b.accessibilityLabel === 'Send')).toBeUndefined();
+    expect(buttons.find(b => b.accessibilityLabel === 'Start live voice call')).toBeUndefined();
+    (stopWithDraft!.onPress as () => void)();
+    expect(calls).toEqual(['stop']);
   });
 
   test('busy row without onStop (the viewer may not stop the turn): no Stop, Send stays and queues', () => {

@@ -549,7 +549,39 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   // sub-agent thread has no turn of its own, so its stream status decides, as
   // it does before the runtime is bound.
   const streamBusy = sessionStatus?.type === 'busy' || sessionStatus?.type === 'retry';
-  const isBusy = runtime && !isSubThread ? runtime.isBusy : streamBusy;
+  const rawIsBusy = runtime && !isSubThread ? runtime.isBusy : streamBusy;
+  // Mirror web's 300 ms trailing busy debounce (session-chat.tsx) so transient
+  // idle dips between tool steps do not flicker ComputerDock, ComputerSheet
+  // ("Finished" <-> "Live"), or the primary Stop/Send button.
+  const [isBusy, setIsBusy] = useState(rawIsBusy);
+  const busyHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (busyHoldTimerRef.current) {
+      clearTimeout(busyHoldTimerRef.current);
+      busyHoldTimerRef.current = null;
+    }
+    if (rawIsBusy) {
+      setIsBusy(true);
+      return;
+    }
+    busyHoldTimerRef.current = setTimeout(() => {
+      busyHoldTimerRef.current = null;
+      setIsBusy(false);
+    }, 300);
+    return () => {
+      if (busyHoldTimerRef.current) {
+        clearTimeout(busyHoldTimerRef.current);
+        busyHoldTimerRef.current = null;
+      }
+    };
+  }, [rawIsBusy]);
+  // Reset debounced busy immediately when switching sessions.
+  useEffect(() => {
+    setIsBusy(rawIsBusy);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId]);
+  const [stopping, setStopping] = useState(false);
+  const stoppingRef = useRef(false);
   // In a shared session only the member who prompted the running turn, the
   // owner or a project manager may stop it (`useSession().canStop`). Anyone
   // else gets no Stop; a send while the turn runs still queues.
@@ -695,6 +727,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
         overrides: { agent: options.agent ?? null, model: options.model ?? null, variant: options.variant ?? null },
       });
       if (result.state === 'failed') throw new Error('Prompt delivery was refused');
+      inputTextRef.current = '';
       void refreshQueue();
     } catch (error) {
       log.error('[SessionPage] Could not queue prompt:', error);
@@ -750,7 +783,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
       attachments?: SendAttachments,
       /** A retry's ids (`FailedSend`): the same prompt keeps the same ids. */
       retryIds?: Partial<SendIds>,
-    ) => {
+    ): Promise<boolean> => {
       // No early return when the runtime is not bound yet: the composer has
       // already cleared its draft and files, so a dropped send would lose
       // them. A root send goes to the prompt inbox, which holds it until the
@@ -799,14 +832,21 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
       }
       void playSound('send');
 
-      // The prompt never reached the runtime: the message leaves the
-      // transcript and stays in the thread from the failed-send store, dimmed,
-      // with "Not sent · Try again" (COR-143).
-      const markFailed = () => {
+      // Pre-acceptance failure cleanup. When this is a fresh text-only send
+      // (no attachments and not retrying from failed-send store), return false
+      // so the composer restores the unsent draft cleanly with an explicit
+      // error toast rather than leaving a stuck message. Attachment sends or
+      // failed-send retries keep the in-thread retry card so uploads aren't lost.
+      const rollbackPreAcceptance = (err: unknown): boolean => {
         userSentRef.current = false;
         setLocalSessionStatus(sessionId, { type: 'idle' });
         if (receiptSessionId) useSessionWorkingStore.getState().clearSendReceipt(receiptSessionId, messageId);
         removeOptimisticMessage(sessionId, messageId);
+        const hasAttachments = Boolean(attachments?.files?.length || attachments?.fileParts?.length);
+        if (!retryIds && !hasAttachments) {
+          toast.error(extractSendErrorMessage(err) || 'Could not send message. Your draft was restored.');
+          return false;
+        }
         useFailedSendStore.getState().markFailed(sessionId, messageId, {
           text,
           options,
@@ -817,6 +857,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
           messageId,
           failedAtMs: sentAtMs,
         });
+        return true;
       };
 
       // A sub-agent's thread: the prompt inbox delivers to the session's root
@@ -837,6 +878,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
             clientMessageId,
           });
           log.log('[SessionPage] Sub-agent prompt sent');
+          return true;
         } catch (err: any) {
           log.error('[SessionPage] Sub-agent prompt failed:', err?.message || err);
           const status = typeof err?.status === 'number' ? err.status : undefined;
@@ -847,11 +889,10 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
             removeOptimisticMessage(sessionId, messageId);
             setSubThreadReadOnly(true);
             toast.error(extractSendErrorMessage(err) || 'This sub-agent takes no messages.');
-            return;
+            return false;
           }
-          markFailed();
+          return rollbackPreAcceptance(err);
         }
-        return;
       }
 
       // The server prompt inbox, carrying the upload handles of any files. The
@@ -884,9 +925,10 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
         log.log('[SessionPage] Prompt accepted');
         // The first send asks for notification permission, once per install.
         void requestPushPermissionOnce();
+        return true;
       } catch (err: any) {
         log.error('[SessionPage] Prompt failed:', err?.message || err);
-        markFailed();
+        return rollbackPreAcceptance(err);
       }
     },
     [sessionId, projectId, projectSessionId, isSubThread, toast],
@@ -916,16 +958,25 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   );
 
   const handleStop = useCallback(async () => {
-    if (!runtimeReady) return;
+    if (!runtimeReady || stoppingRef.current) return;
+    stoppingRef.current = true;
+    setStopping(true);
+    // Cancel any trailing busy-debounce hold immediately when the user stops.
+    if (busyHoldTimerRef.current) {
+      clearTimeout(busyHoldTimerRef.current);
+      busyHoldTimerRef.current = null;
+    }
     // Optimistic idle, same as the success path always showed. On failure
     // (network error or a refused abort) the session is still running on the
     // server — roll the status back and say so, instead of leaving the UI
     // idle for work that never stopped (COR-146).
     const previousStatus = readSessionStatus(sessionId);
     setLocalSessionStatus(sessionId, { type: 'idle' });
+    setIsBusy(false);
     const failed = (reason: unknown) => {
       log.error('[SessionPage] Abort failed:', reason instanceof Error ? reason.message : reason);
       if (previousStatus) setLocalSessionStatus(sessionId, previousStatus);
+      setIsBusy(true);
       // A refused stop (403 `not_turn_prompter`) says who may stop the run.
       toast.error(stopRefusalMessage(reason, t('sessions.stopNotAllowed')) ?? "Couldn't stop. Kortix is still working.");
     };
@@ -942,6 +993,9 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
       if (settlement.status === 'failed') failed(settlement.error);
     } catch (err) {
       failed(err);
+    } finally {
+      stoppingRef.current = false;
+      setStopping(false);
     }
   }, [runtimeReady, isSubThread, sessionId, toast, t]);
 
@@ -2039,6 +2093,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   const handleCommand = useCallback(
     async (cmd: Command, args?: string) => {
       if (!runtimeReady) return;
+      inputTextRef.current = '';
       // A command creates its turn through the stream, not optimistically, so
       // it has no send scroll: show the result by sticking to the end.
       stickToEnd();
@@ -2475,10 +2530,12 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
           />
         ) : (
           <SessionChatInput
+            key={sessionId}
             autoFocus={bottomSwap.keepKeyboard}
             inputNativeID={composerInputNativeID}
             onSend={handleSend}
             onStop={canStop ? handleStop : undefined}
+            stopping={stopping}
             isBusy={isBusy}
             initialText={savedInputText}
             onTextChange={handleTextChange}
