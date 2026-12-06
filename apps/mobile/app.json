@@ -2,7 +2,7 @@
   "expo": {
     "name": "Kortix",
     "slug": "kortix",
-    "version": "1.6.51",
+    "version": "1.6.52",
     "orientation": "portrait",
     "icon": "./assets/images/AppIcon-Light.png",
     "scheme": "kortix",
@@ -184,7 +184,7 @@
       }
     },
     "owner": "kortix",
-    "runtimeVersion": "1.6.51",
+    "runtimeVersion": "1.6.52",
     "updates": {
       "enabled": false,
       "checkAutomatically": "NEVER",
