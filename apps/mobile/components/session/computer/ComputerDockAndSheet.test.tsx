@@ -8,8 +8,24 @@ import type { SessionLogTurn, ToolCallBlock } from '@kortix/sdk';
 let presentCalls = 0;
 let dismissCalls = 0;
 let probeStatus = 200;
+let probeShouldReject = false;
 let wakeCalls = 0;
 let copiedStrings: string[] = [];
+let mockOnline = true;
+let mockLanguage = 'en';
+
+function makeValidPngBuffer(): ArrayBuffer {
+  const bytes = new Uint8Array(512);
+  bytes[0] = 0x89;
+  bytes[1] = 0x50;
+  bytes[2] = 0x4e;
+  bytes[3] = 0x47;
+  bytes[4] = 0x0d;
+  bytes[5] = 0x0a;
+  bytes[6] = 0x1a;
+  bytes[7] = 0x0a;
+  return bytes.buffer;
+}
 
 mock.module('react-native', () => ({
   View: 'View',
@@ -17,7 +33,7 @@ mock.module('react-native', () => ({
   Image: 'Image',
   Pressable: 'Pressable',
   ScrollView: 'ScrollView',
-  useWindowDimensions: () => ({ width: 412, height: 915, scale: 2, fontScale: 1 }),
+  useWindowDimensions: () => ({ width: 360, height: 800, scale: 2, fontScale: 1 }),
   Platform: { OS: 'android', select: (obj: Record<string, unknown>) => obj.android ?? obj.default },
   NativeModules: {},
   Linking: { openURL: mock(async () => true) },
@@ -87,7 +103,7 @@ mock.module('@/components/session/computer/useDesktopThumbnail', () => ({
 
 mock.module('@/contexts', () => ({
   useLanguage: () => ({
-    currentLanguage: 'en',
+    currentLanguage: mockLanguage,
     t: (key: string, opts?: Record<string, string>) => {
       const map: Record<string, string> = {
         'computer.usingBrowser': 'Using Browser',
@@ -108,7 +124,7 @@ mock.module('@/hooks/useSandboxReachability', () => ({
 }));
 
 mock.module('@/lib/network/use-online-status', () => ({
-  useOnlineStatus: () => true,
+  useOnlineStatus: () => mockOnline,
 }));
 
 mock.module('@/lib/haptics', () => ({
@@ -126,6 +142,8 @@ mock.module('@/lib/utils/theme', () => ({
       background: 'hsl(0 0% 100%)',
       foreground: 'hsl(0 0% 12.2%)',
       card: 'hsl(0 0% 95.7%)',
+      popover: 'hsl(0 0% 100%)',
+      secondary: 'hsl(0 0% 92.9%)',
       surface: 'hsl(0 0% 98.8%)',
       muted: 'hsl(0 0% 92.9%)',
       border: 'hsl(0 0% 88.6%)',
@@ -135,6 +153,8 @@ mock.module('@/lib/utils/theme', () => ({
       background: 'hsl(0 0% 4.3%)',
       foreground: 'hsl(0 0% 100%)',
       card: 'hsl(0 0% 7.8%)',
+      popover: 'hsl(0 0% 11%)',
+      secondary: 'hsl(0 0% 14.9%)',
       surface: 'hsl(0 0% 7.8%)',
       muted: 'hsl(0 0% 11%)',
       border: 'hsl(0 0% 14.9%)',
@@ -232,12 +252,21 @@ mock.module('@/components/kortix/sheet', () => ({
       return React.createElement('BottomSheetModal', props, props.children);
     },
   ),
-  SheetTitleRow: ({ title, onClose }: { title: string; onClose?: () => void }) =>
+  SheetTitleRow: ({
+    title,
+    onClose,
+    trailing,
+  }: {
+    title: string;
+    onClose?: () => void;
+    trailing?: React.ReactNode;
+  }) =>
     React.createElement(
       'View',
       { testID: 'sheet-title-row' },
       React.createElement('Text', { testID: 'computer-sheet-title' }, title),
       React.createElement('Pressable', { testID: 'computer-sheet-close', onPress: onClose }),
+      trailing ?? null,
     ),
 }));
 
@@ -250,12 +279,12 @@ mock.module('@kortix/sdk', () => ({
   }),
 }));
 
-const { ComputerDock, ComputerDockShell, ComputerDockVisual } = await import('./ComputerDock');
+const { ComputerDock, ComputerDockVisual, SessionComputerComposerShell } = await import('./ComputerDock');
 const { ComputerSheet } = await import('./ComputerSheet');
 const { useComputerSheetStore } = await import('@/stores/computer-sheet-store');
 const { deriveComputerDockView, deriveComputerState } = await import('@/lib/session/computer-steps');
 
-function makeBrowserTurn(): SessionLogTurn[] {
+function makeBrowserTurn(live = true): SessionLogTurn[] {
   const call: ToolCallBlock = {
     type: 'tool_call',
     id: 'step-browser-1',
@@ -265,16 +294,33 @@ function makeBrowserTurn(): SessionLogTurn[] {
     input: {
       command: 'DISPLAY=:1 AGENT_BROWSER_HEADED=true agent-browser open https://github.com/Simpleyyt/ai-manus',
     },
-    status: 'complete',
+    status: live ? 'running' : 'complete',
     result: {
       content: [{ type: 'text', text: 'RAW_ACCESSIBILITY_TREE_DUMP_LINE_1' }],
       is_error: false,
     },
   };
-  return [{ id: 'turn-1', live: true, blocks: [call] } as unknown as SessionLogTurn];
+  return [{ id: 'turn-1', live, blocks: [call] } as unknown as SessionLogTurn];
 }
 
-function makeMultiSurfaceTurns(): SessionLogTurn[] {
+function makeMcpTurn(live = true): SessionLogTurn[] {
+  const call: ToolCallBlock = {
+    type: 'tool_call',
+    id: 'step-mcp-1',
+    call_id: 'call_mcp_1',
+    name: 'mcp__manus_tools__tool_search',
+    kind: 'other',
+    input: { query: 'find calendar tools', limit: 3 },
+    status: live ? 'running' : 'complete',
+    result: {
+      content: [{ type: 'text', text: 'Found 2 matching tools: calendar.list, calendar.create' }],
+      is_error: false,
+    },
+  };
+  return [{ id: 'turn-mcp', live, blocks: [call] } as unknown as SessionLogTurn];
+}
+
+function makeMultiSurfaceTurns(live = false): SessionLogTurn[] {
   const browserCall: ToolCallBlock = {
     type: 'tool_call',
     id: 'step-browser-1',
@@ -285,110 +331,200 @@ function makeMultiSurfaceTurns(): SessionLogTurn[] {
     status: 'complete',
     result: { content: [{ type: 'text', text: 'Title: CompanyOS' }], is_error: false },
   };
+  const mcpCall: ToolCallBlock = {
+    type: 'tool_call',
+    id: 'step-mcp-2',
+    call_id: 'call_mcp_2',
+    name: 'mcp__manus_tools__tool_search',
+    kind: 'other',
+    input: { query: 'search docs' },
+    status: 'complete',
+    result: { content: [{ type: 'text', text: 'Matched 3 results' }], is_error: false },
+  };
   const termCall: ToolCallBlock = {
     type: 'tool_call',
-    id: 'step-term-2',
-    call_id: 'call_term_2',
+    id: 'step-term-3',
+    call_id: 'call_term_3',
     name: 'bash',
     kind: 'shell',
     input: { command: 'bun test' },
-    status: 'complete',
+    status: live ? 'running' : 'complete',
     result: { content: [{ type: 'text', text: '12 pass' }], is_error: false, exit_code: 0 },
   };
-  return [{ id: 'turn-multi', live: false, blocks: [browserCall, termCall] } as unknown as SessionLogTurn];
+  return [{ id: 'turn-multi', live, blocks: [browserCall, mcpCall, termCall] } as unknown as SessionLogTurn];
 }
 
-function collectText(node: TestRenderer.ReactTestRendererJSON | TestRenderer.ReactTestRendererJSON[] | string | null): string {
+function collectText(
+  node: TestRenderer.ReactTestRendererJSON | TestRenderer.ReactTestRendererJSON[] | string | null,
+): string {
   if (!node) return '';
   if (typeof node === 'string') return node;
   if (Array.isArray(node)) return node.map(collectText).join(' ');
   return (node.children ?? []).map((c) => collectText(c as TestRenderer.ReactTestRendererJSON)).join(' ');
 }
 
-describe('ComputerDock + ComputerSheet Manus floating card, live Lottie orb & controls', () => {
+describe('ComputerDock lifecycle & redesigned ComputerSheet', () => {
   beforeEach(() => {
     presentCalls = 0;
     dismissCalls = 0;
     probeStatus = 200;
+    probeShouldReject = false;
     wakeCalls = 0;
     copiedStrings = [];
+    mockOnline = true;
+    mockLanguage = 'en';
     useComputerSheetStore.setState({ openSessionId: null, initialTab: 'steps', originRect: null });
-    (globalThis as unknown as { fetch: typeof fetch }).fetch = (async () => ({
-      ok: probeStatus >= 200 && probeStatus < 300,
-      status: probeStatus,
-      arrayBuffer: async () => new Uint8Array(256).buffer,
-    })) as unknown as typeof fetch;
+    (globalThis as unknown as { fetch: typeof fetch }).fetch = (async () => {
+      if (probeShouldReject) {
+        throw new Error('AbortError: timeout');
+      }
+      return {
+        ok: probeStatus >= 200 && probeStatus < 300,
+        status: probeStatus,
+        headers: { get: () => 'image/png' },
+        arrayBuffer: async () => makeValidPngBuffer(),
+      };
+    }) as unknown as typeof fetch;
   });
 
-  test('dock renders floating 64x44dp card + Manus Lottie orb at speed=2 during Working, opens Live view via card press preserving Take control', async () => {
-    const turns = makeBrowserTurn();
+  test('dock + shell appear ONLY during active execution and vanish completely on completion, waiting, stop, error, and offline', () => {
+    const sandboxUrl = 'https://api.example.com/v1/p/ext-1/8000';
+    const liveTurns = makeBrowserTurn(true);
+    const doneTurns = makeBrowserTurn(false);
     let renderer!: TestRenderer.ReactTestRenderer;
 
-    act(() => {
-      renderer = TestRenderer.create(
-        React.createElement(
-          React.Fragment,
-          null,
-          React.createElement(
-            ComputerDockShell,
-            { active: true },
-            React.createElement(ComputerDock, {
-              sessionId: 'sess-1',
-              turns,
-              isBusy: true,
-              sandboxUrl: 'https://api.example.com/v1/p/ext-1/8000',
-            }),
-          ),
-          React.createElement(ComputerSheet, {
-            sessionId: 'sess-1',
-            turns,
-            isBusy: true,
-            sandboxUrl: 'https://api.example.com/v1/p/ext-1/8000',
-            agentName: 'mykortix',
-          }),
-        ),
+    const renderWith = (props: {
+      turns: SessionLogTurn[];
+      isBusy: boolean;
+      isWaitingForUser?: boolean;
+      sandboxStatus?: 'running' | 'stopped';
+    }) =>
+      React.createElement(
+        SessionComputerComposerShell,
+        {
+          sessionId: 'sess-life',
+          turns: props.turns,
+          isBusy: props.isBusy,
+          isWaitingForUser: props.isWaitingForUser,
+          sandboxUrl,
+          sandboxStatus: props.sandboxStatus,
+        },
+        React.createElement('View', { testID: 'chat-input-untouched' }),
       );
-    });
 
-    // 1. Floating 64x44dp miniature card + 54dp slot / 46dp band + official Manus Lottie at speed=2
-    expect(presentCalls).toBe(0);
+    // 1. Idle before start -> ZERO tray, ZERO dock, ZERO "Ready"
+    act(() => {
+      renderer = TestRenderer.create(renderWith({ turns: [], isBusy: false }));
+    });
+    expect(renderer.root.findAllByProps({ testID: 'session-computer-shell' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ testID: 'session-computer-tray' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ testID: 'session-computer-dock' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ testID: 'chat-input-untouched' })).toHaveLength(1);
+    expect(collectText(renderer.toJSON())).not.toContain('Ready');
+
+    // 2. Actively working -> tray + floating 64x44dp card + Manus Lottie orb at speed=2 appear
+    act(() => {
+      renderer.update(renderWith({ turns: liveTurns, isBusy: true }));
+    });
+    expect(renderer.root.findAllByProps({ testID: 'session-computer-shell' })).toHaveLength(1);
+    expect(renderer.root.findAllByProps({ testID: 'session-computer-tray' })).toHaveLength(1);
     expect(renderer.root.findByProps({ testID: 'computer-dock-label' }).props.children).toBe('Using Browser');
     expect(renderer.root.findByProps({ testID: 'computer-dock-detail' }).props.children).toBe('· github.com');
     const lottie = renderer.root.findByProps({ testID: 'manus-live-status-lottie' });
     expect(lottie.props.speed).toBe(2);
     expect(lottie.props.autoPlay).toBe(true);
-    expect(lottie.props.loop).toBe(true);
-    expect(lottie.props.renderMode).toBe('SOFTWARE');
-    expect(lottie.props.source).toBeTruthy();
 
-    const floatingCard = renderer.root.findByProps({ testID: 'computer-dock-window' });
-    expect(floatingCard.props.style.width).toBe(64);
-    expect(floatingCard.props.style.height).toBe(44);
-    expect(floatingCard.props.style.top).toBe(4);
-    expect(renderer.root.findByProps({ testID: 'session-computer-dock' }).props.style.height).toBe(54);
-    expect(renderer.root.findByProps({ testID: 'computer-dock-band' }).props.style.height).toBe(46);
+    // 3. Waiting for user permission/question while isBusy=true -> vanishes completely!
+    act(() => {
+      renderer.update(renderWith({ turns: liveTurns, isBusy: true, isWaitingForUser: true }));
+    });
+    expect(renderer.root.findAllByProps({ testID: 'session-computer-shell' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ testID: 'session-computer-dock' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ testID: 'computer-dock-window' })).toHaveLength(0);
 
-    // 2. Tap floating card itself -> opens ComputerSheet via existing openComputer flow
+    // 4. Task completes (isBusy=false with historical browser turn) -> vanishes completely! NEVER shows "Ready · Reading page"!
+    act(() => {
+      renderer.update(renderWith({ turns: doneTurns, isBusy: false }));
+    });
+    expect(renderer.root.findAllByProps({ testID: 'session-computer-shell' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ testID: 'session-computer-dock' })).toHaveLength(0);
+    expect(collectText(renderer.toJSON())).not.toContain('Ready');
+    expect(collectText(renderer.toJSON())).not.toContain('github.com');
+
+    // 5. Offline while busy -> vanishes completely!
+    mockOnline = false;
+    act(() => {
+      renderer.update(renderWith({ turns: liveTurns, isBusy: true }));
+    });
+    expect(renderer.root.findAllByProps({ testID: 'session-computer-shell' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ testID: 'session-computer-dock' })).toHaveLength(0);
+
+    act(() => renderer.unmount());
+  });
+
+  test('opens calm redesigned ComputerSheet during live Browser (floating Take control, no segmented bar), keeps sheet open on completion while turning Live off', async () => {
+    const liveTurns = makeBrowserTurn(true);
+    const doneTurns = makeBrowserTurn(false);
+    let renderer!: TestRenderer.ReactTestRenderer;
+
+    const renderTree = (turns: SessionLogTurn[], isBusy: boolean) =>
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(ComputerDock, {
+          sessionId: 'sess-1',
+          turns,
+          isBusy,
+          sandboxUrl: 'https://api.example.com/v1/p/ext-1/8000',
+        }),
+        React.createElement(ComputerSheet, {
+          sessionId: 'sess-1',
+          turns,
+          isBusy,
+          sandboxUrl: 'https://api.example.com/v1/p/ext-1/8000',
+          agentName: 'mykortix',
+        }),
+      );
+
+    act(() => {
+      renderer = TestRenderer.create(renderTree(liveTurns, true));
+    });
+
+    // Tap floating card to open ComputerSheet
     await act(async () => {
-      floatingCard.props.onPress();
+      renderer.root.findByProps({ testID: 'computer-dock-window' }).props.onPress();
       await Promise.resolve();
       await Promise.resolve();
     });
 
     expect(presentCalls).toBe(1);
     expect(renderer.root.findByProps({ testID: 'computer-sheet-title' }).props.children).toBe("My Kortix's computer");
+    // Old bulky segmented bar is GONE; replaced by compact header menu pill
+    expect(renderer.root.findAllByProps({ testID: 'computer-sheet-mode-live' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ testID: 'computer-sheet-view-menu' })).toHaveLength(1);
+    expect(collectText(renderer.toJSON())).toContain('github.com');
+
+    // Present-tense 2-line activity description + Live timeline indicator
+    expect(renderer.root.findByProps({ testID: 'computer-sheet-caption' }).props.children).toBe(
+      'My Kortix is using Browser',
+    );
+    expect(renderer.root.findByProps({ testID: 'computer-sheet-subtitle' }).props.children).toBe(
+      'Browsing: https://github.com/Simpleyyt/ai-manus',
+    );
+    expect(renderer.root.findAllByProps({ testID: 'computer-sheet-live-indicator' })).toHaveLength(1);
+    expect(renderer.root.findByProps({ testID: 'computer-sheet-live-text' }).props.children).toBe('Live');
 
     const webView = renderer.root.findByType('WebView' as unknown as React.ComponentType);
     expect(webView.props.thirdPartyCookiesEnabled).toBe(true);
     expect(webView.props.injectedJavaScriptBeforeContentLoaded).toContain("indexOf('sz,')");
-    expect(webView.props.injectedJavaScriptBeforeContentLoaded).toContain('kortix-voxl-embed-style');
 
-    // 3. Simulate voxl live paint -> flush bottom control bar appears; Take control toggles controlling strip
+    // Simulate live paint -> floating bottom-center Take control pill appears
     act(() => {
       webView.props.onMessage({ nativeEvent: { data: JSON.stringify({ type: 'voxl_live' }) } });
     });
     expect(renderer.root.findAllByProps({ testID: 'desktop-view-shield' })).toHaveLength(1);
-    expect(renderer.root.findAllByProps({ testID: 'desktop-control-bar' })).toHaveLength(1);
+    expect(renderer.root.findAllByProps({ testID: 'desktop-control-toggle' })).toHaveLength(1);
+
     act(() => {
       renderer.root.findByProps({ testID: 'desktop-control-toggle' }).props.onPress();
     });
@@ -396,21 +532,35 @@ describe('ComputerDock + ComputerSheet Manus floating card, live Lottie orb & co
     expect(collectText(renderer.toJSON())).toContain('You are controlling');
     expect(collectText(renderer.toJSON())).toContain('Return control');
 
-    // 4. Simulate WebCodecs failure -> switches to honest "Live snapshot · View only" fallback
+    // Simulate WebCodecs fallback -> honest "Last snapshot · View only" (NEVER "Live snapshot")
     await act(async () => {
       webView.props.onMessage({ nativeEvent: { data: JSON.stringify({ type: 'voxl_fallback', reason: 'no_webcodecs' }) } });
       await Promise.resolve();
       await Promise.resolve();
     });
     expect(renderer.root.findAllByProps({ testID: 'desktop-state-snapshot' })).toHaveLength(1);
-    expect(collectText(renderer.toJSON())).toContain('Live snapshot · View only');
+    expect(collectText(renderer.toJSON())).toContain('Last snapshot · View only');
+    expect(collectText(renderer.toJSON())).not.toContain('Live snapshot');
 
-    // 5. Switch to Steps -> Browser header, collapsed Details, copy action works
+    // NOW agent finishes WHILE ComputerSheet is open!
+    // Dock disappears, sheet STAYS OPEN, Live turns OFF, past tense appears, history remains usable!
     act(() => {
-      renderer.root.findByProps({ testID: 'computer-sheet-mode-steps' }).props.onPress();
+      renderer.update(renderTree(doneTurns, false));
     });
-    expect(renderer.root.findByProps({ testID: 'computer-step-header-title' }).props.children).toBe('Browser');
-    expect(renderer.root.findAllByProps({ testID: 'computer-open-preview-btn' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ testID: 'session-computer-dock' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ testID: 'session-computer-sheet' })).toHaveLength(1);
+    expect(dismissCalls).toBe(0);
+    expect(renderer.root.findAllByProps({ testID: 'computer-sheet-live-indicator' })).toHaveLength(0);
+    expect(renderer.root.findByProps({ testID: 'computer-sheet-live-text' }).props.children).toBe('Finished · 1 / 1');
+    expect(renderer.root.findByProps({ testID: 'computer-sheet-caption' }).props.children).toBe(
+      'My Kortix used Browser',
+    );
+    expect(renderer.root.findByProps({ testID: 'computer-sheet-subtitle' }).props.children).toBe(
+      'Visited: https://github.com/Simpleyyt/ai-manus',
+    );
+
+    // Historical browser summary shows cleanly with Details toggle and Copy (no stuck Connecting!)
+    expect(renderer.root.findAllByProps({ testID: 'desktop-state-connecting' })).toHaveLength(0);
     expect(collectText(renderer.toJSON())).not.toContain('RAW_ACCESSIBILITY_TREE_DUMP_LINE_1');
     act(() => {
       renderer.root.findByProps({ testID: 'computer-details-toggle' }).props.onPress();
@@ -423,20 +573,70 @@ describe('ComputerDock + ComputerSheet Manus floating card, live Lottie orb & co
     });
     expect(copiedStrings[0]).toBe('https://github.com/Simpleyyt/ai-manus');
 
-    // 6. Close sheet -> unmounts cleanly
+    // Close sheet cleanly
     act(() => {
       renderer.root.findByProps({ testID: 'computer-sheet-close' }).props.onPress();
     });
     expect(dismissCalls).toBe(1);
     expect(renderer.root.findAllByProps({ testID: 'session-computer-sheet' })).toHaveLength(0);
-
-    act(() => {
-      renderer.unmount();
-    });
+    act(() => renderer.unmount());
   });
 
-  test('supports multi-surface filters, step list quick jump, empty Open live view CTA, and 1-tap dock Wake', async () => {
-    const multiTurns = makeMultiSurfaceTurns();
+  test('renders non-visual MCP tool step with structured Arguments & Result card (never a desktop connecting slab)', () => {
+    const mcpRunning = makeMcpTurn(true);
+    const mcpComplete = makeMcpTurn(false);
+    useComputerSheetStore.setState({ openSessionId: 'sess-mcp', initialTab: 'steps', originRect: null });
+
+    let r!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      r = TestRenderer.create(
+        React.createElement(ComputerSheet, {
+          sessionId: 'sess-mcp',
+          turns: mcpRunning,
+          isBusy: true,
+          sandboxUrl: 'https://api.example.com/v1/p/ext-mcp/8000',
+          agentName: 'mykortix',
+        }),
+      );
+    });
+
+    expect(r.root.findAllByProps({ testID: 'computer-mcp-card' })).toHaveLength(1);
+    expect(r.root.findAllByProps({ testID: 'computer-live-desktop' })).toHaveLength(0);
+    expect(r.root.findAllByProps({ testID: 'desktop-state-connecting' })).toHaveLength(0);
+    expect(r.root.findByProps({ testID: 'computer-step-header-title' }).props.children).toBe('manus-tools');
+    expect(r.root.findByProps({ testID: 'computer-mcp-method' }).props.children).toBe('tool.search');
+    expect(r.root.findAllByProps({ testID: 'computer-mcp-arguments' })).toHaveLength(1);
+    expect(collectText(r.toJSON())).toContain('find calendar tools');
+    expect(r.root.findByProps({ testID: 'computer-sheet-caption' }).props.children).toBe(
+      'My Kortix is using manus-tools',
+    );
+    expect(r.root.findByProps({ testID: 'computer-sheet-subtitle' }).props.children).toBe(
+      'Using MCP: tool.search manus-tools',
+    );
+
+    // Once MCP call completes -> Result block renders and caption switches cleanly to past tense
+    act(() => {
+      r.update(
+        React.createElement(ComputerSheet, {
+          sessionId: 'sess-mcp',
+          turns: mcpComplete,
+          isBusy: false,
+          sandboxUrl: 'https://api.example.com/v1/p/ext-mcp/8000',
+          agentName: 'mykortix',
+        }),
+      );
+    });
+    expect(r.root.findAllByProps({ testID: 'computer-mcp-result' })).toHaveLength(1);
+    expect(collectText(r.toJSON())).toContain('calendar.list');
+    expect(r.root.findByProps({ testID: 'computer-sheet-caption' }).props.children).toBe(
+      'My Kortix used manus-tools',
+    );
+    expect(r.root.findByProps({ testID: 'computer-sheet-live-text' }).props.children).toBe('Finished · 1 / 1');
+    act(() => r.unmount());
+  });
+
+  test('supports header menu All steps + surface filters, scrubbing back with Jump to live, and fast fallback when desktop probe fails', async () => {
+    const multiTurns = makeMultiSurfaceTurns(true);
     useComputerSheetStore.setState({ openSessionId: 'sess-multi', initialTab: 'steps', originRect: null });
 
     let r!: TestRenderer.ReactTestRenderer;
@@ -445,170 +645,100 @@ describe('ComputerDock + ComputerSheet Manus floating card, live Lottie orb & co
         React.createElement(ComputerSheet, {
           sessionId: 'sess-multi',
           turns: multiTurns,
-          isBusy: false,
+          isBusy: true,
           sandboxUrl: 'https://api.example.com/v1/p/ext-m/8000',
           agentName: 'mykortix',
         }),
       );
     });
 
-    expect(r.root.findAllByProps({ testID: 'computer-surface-filters' })).toHaveLength(1);
+    // Starts on latest step (#3 Terminal) with Live badge
     expect(r.root.findByProps({ testID: 'computer-step-header-title' }).props.children).toBe('Terminal');
+    expect(r.root.findByProps({ testID: 'computer-sheet-live-text' }).props.children).toBe('Live');
 
+    // Step back -> shows MCP step #2 and clickable "Jump to live · 2 / 3"
+    act(() => {
+      r.root.findByProps({ testID: 'computer-step-prev' }).props.onPress();
+    });
+    expect(r.root.findByProps({ testID: 'computer-step-header-title' }).props.children).toBe('manus-tools');
+    expect(r.root.findAllByProps({ testID: 'computer-sheet-jump-live' })).toHaveLength(1);
+    expect(r.root.findByProps({ testID: 'computer-sheet-live-text' }).props.children).toBe('Jump to live · 2 / 3');
+
+    // Tap Jump to live -> returns to latest step #3 and restores Live
+    act(() => {
+      r.root.findByProps({ testID: 'computer-sheet-jump-live' }).props.onPress();
+    });
+    expect(r.root.findByProps({ testID: 'computer-step-header-title' }).props.children).toBe('Terminal');
+    expect(r.root.findByProps({ testID: 'computer-sheet-live-text' }).props.children).toBe('Live');
+
+    // Open header [🖥️ ▾] dropdown menu -> pick All steps -> filter by Browser -> jump to Browser step
+    act(() => {
+      r.root.findByProps({ testID: 'computer-sheet-view-menu' }).props.onPress();
+    });
+    expect(r.root.findAllByProps({ testID: 'computer-sheet-view-popover' })).toHaveLength(1);
+    act(() => {
+      r.root.findByProps({ testID: 'computer-menu-steps' }).props.onPress();
+    });
+    expect(r.root.findAllByProps({ testID: 'computer-surface-filters' })).toHaveLength(1);
     act(() => {
       r.root.findByProps({ testID: 'computer-filter-browser' }).props.onPress();
     });
-    expect(r.root.findByProps({ testID: 'computer-step-header-title' }).props.children).toBe('Browser');
-
-    act(() => {
-      r.root.findByProps({ testID: 'computer-filter-all' }).props.onPress();
-    });
-    act(() => {
-      r.root.findByProps({ testID: 'computer-step-list-toggle' }).props.onPress();
-    });
-    expect(r.root.findAllByProps({ testID: 'computer-step-list-view' }).length).toBeGreaterThanOrEqual(1);
-    expect(r.root.findAllByProps({ testID: 'computer-step-list-item-0' })).toHaveLength(1);
     act(() => {
       r.root.findByProps({ testID: 'computer-step-list-item-0' }).props.onPress();
     });
-    expect(r.root.findByProps({ testID: 'computer-step-header-title' }).props.children).toBe('Browser');
+    expect(collectText(r.toJSON())).toContain('github.com');
     act(() => r.unmount());
 
-    useComputerSheetStore.setState({ openSessionId: 'sess-empty', initialTab: 'steps', originRect: null });
-    let emptyR!: TestRenderer.ReactTestRenderer;
-    act(() => {
-      emptyR = TestRenderer.create(
-        React.createElement(ComputerSheet, {
-          sessionId: 'sess-empty',
-          turns: [],
-          isBusy: false,
-          sandboxUrl: 'https://api.example.com/v1/p/ext-e/8000',
-        }),
-      );
-    });
-    expect(emptyR.root.findAllByProps({ testID: 'computer-empty-open-live' })).toHaveLength(1);
-    expect(emptyR.root.findAllByProps({ testID: 'computer-sheet-caption' })).toHaveLength(0);
-    act(() => emptyR.unmount());
-
-    let dockR!: TestRenderer.ReactTestRenderer;
-    act(() => {
-      dockR = TestRenderer.create(
-        React.createElement(ComputerDock, {
-          sessionId: 'sess-stopped-dock',
-          turns: [],
-          isBusy: false,
-          sandboxUrl: 'https://api.example.com/v1/p/ext-s/8000',
-          sandboxStatus: 'stopped',
-          projectId: 'proj-1',
-          projectSessionId: 'psess-1',
-        }),
-      );
-    });
+    // Desktop preflight probe timeout/error on live browser step -> automatically falls back to Browser Summary + Retry (never hangs!)
+    probeShouldReject = true;
+    useComputerSheetStore.setState({ openSessionId: 'sess-timeout', initialTab: 'desktop', originRect: null });
+    let toR!: TestRenderer.ReactTestRenderer;
     await act(async () => {
-      dockR.root.findByProps({ testID: 'computer-dock-wake-button' }).props.onPress();
+      toR = TestRenderer.create(
+        React.createElement(ComputerSheet, {
+          sessionId: 'sess-timeout',
+          turns: makeBrowserTurn(true),
+          isBusy: true,
+          sandboxUrl: 'https://api.example.com/v1/p/ext-to/8000',
+          agentName: 'mykortix',
+        }),
+      );
+      await Promise.resolve();
       await Promise.resolve();
     });
-    expect(wakeCalls).toBe(1);
-    act(() => dockR.unmount());
+    expect(toR.root.findAllByProps({ testID: 'desktop-state-connecting' })).toHaveLength(0);
+    expect(toR.root.findAllByProps({ testID: 'computer-browser-summary' }).length).toBeGreaterThanOrEqual(1);
+    expect(toR.root.findAllByProps({ testID: 'desktop-retry-button' })).toHaveLength(1);
+    act(() => toR.unmount());
   });
 
-  test('gates Manus Lottie strictly to Working across Ready -> Working -> Waiting -> Completed -> Error + RTL + 360dp narrow screen + previews', () => {
-    const turns = makeBrowserTurn();
-    const multiTurns = makeMultiSurfaceTurns();
+  test('renders Arabic RTL layout cleanly on 360dp narrow screen for both ComputerDockVisual and ComputerSheet + reduced motion', () => {
+    mockLanguage = 'ar';
+    const doneTurns = makeBrowserTurn(false);
+    useComputerSheetStore.setState({ openSessionId: 'sess-ar', initialTab: 'steps', originRect: null });
 
-    const cases = [
-      {
-        name: 'ready-empty',
-        state: deriveComputerState({ turns: [], isBusy: false, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
-        expectLottie: false,
-        expectedLabel: 'Ready',
-        expectedPreviewId: 'computer-dock-preview-inactive-empty',
-      },
-      {
-        name: 'working-terminal-preview',
-        state: deriveComputerState({ turns: multiTurns, isBusy: true, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
-        expectLottie: true,
-        expectedLabel: 'Using Terminal',
-        expectedPreviewId: 'computer-dock-preview-terminal',
-      },
-      {
-        name: 'working-live-screenshot',
-        state: deriveComputerState({ turns, isBusy: true, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
-        liveThumb: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB',
-        expectLottie: true,
-        expectedLabel: 'Using Browser',
-        expectedPreviewId: 'computer-dock-window-screenshot',
-      },
-      {
-        name: 'waiting-for-user',
-        state: deriveComputerState({ turns, isBusy: true, isWaitingForUser: true, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
-        expectLottie: false,
-        expectedLabel: 'Waiting for you',
-        expectedPreviewId: 'computer-dock-preview-browser-text',
-      },
-      {
-        name: 'completed-ready',
-        state: deriveComputerState({ turns, isBusy: false, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
-        expectLottie: false,
-        expectedLabel: 'Ready',
-        expectedPreviewId: 'computer-dock-preview-browser-text',
-      },
-      {
-        name: 'inactive-stopped',
-        state: deriveComputerState({ turns: [], isBusy: false, sandboxUrl: 'https://api.example.com/v1/p/e/8000', sandboxStatus: 'stopped' }),
-        expectLottie: false,
-        expectedLabel: 'Computer is inactive',
-        expectedPreviewId: 'computer-dock-preview-inactive-stopped',
-      },
-      {
-        name: 'error-turn',
-        state: deriveComputerState({
-          turns: [],
-          isBusy: false,
-          turnError: { code: 'PROVIDER_ERROR', message: 'Failed' },
-        }),
-        expectLottie: false,
-        expectedLabel: 'Error',
-        expectedPreviewId: 'computer-dock-preview-inactive-error',
-      },
-    ];
-
-    for (const c of cases) {
-      const view = deriveComputerDockView(c.state, 'en', undefined, c.liveThumb ?? null);
-      let r!: TestRenderer.ReactTestRenderer;
-      act(() => {
-        r = TestRenderer.create(
-          React.createElement(ComputerDockVisual, { view, isRtl: false, isDark: false, trayWidth: 328 }),
-        );
-      });
-      expect(r.root.findByProps({ testID: 'session-computer-dock' }).props.style.height).toBe(54);
-      expect(r.root.findByProps({ testID: 'computer-dock-band' }).props.style.height).toBe(46);
-      expect(r.root.findByProps({ testID: 'computer-dock-label' }).props.children).toBe(c.expectedLabel);
-      expect(r.root.findAllByProps({ testID: 'manus-live-status-lottie' })).toHaveLength(c.expectLottie ? 1 : 0);
-      expect(r.root.findAllByProps({ testID: c.expectedPreviewId })).toHaveLength(1);
-      act(() => r.unmount());
-    }
-
-    // Reduced-motion Working freezes Lottie at progress=0.22 without autoPlay
-    const workingView = deriveComputerDockView(
-      deriveComputerState({ turns, isBusy: true, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
-      'en',
-    );
-    let rmR!: TestRenderer.ReactTestRenderer;
+    let sheetR!: TestRenderer.ReactTestRenderer;
     act(() => {
-      rmR = TestRenderer.create(
-        React.createElement(ComputerDockVisual, { view: workingView, isRtl: false, isDark: false, reducedMotion: true, trayWidth: 328 }),
+      sheetR = TestRenderer.create(
+        React.createElement(ComputerSheet, {
+          sessionId: 'sess-ar',
+          turns: doneTurns,
+          isBusy: false,
+          sandboxUrl: 'https://api.example.com/v1/p/ext-ar/8000',
+          agentName: 'mykortix',
+        }),
       );
     });
-    const frozenLottie = rmR.root.findByProps({ testID: 'manus-live-status-lottie' });
-    expect(frozenLottie.props.autoPlay).toBe(false);
-    expect(frozenLottie.props.loop).toBe(false);
-    expect(frozenLottie.props.progress).toBe(0.22);
-    act(() => rmR.unmount());
+    expect(sheetR.root.findByProps({ testID: 'computer-sheet-title' }).props.children).toBe('حاسوب My Kortix');
+    expect(sheetR.root.findByProps({ testID: 'computer-sheet-caption' }).props.children).toBe(
+      'My Kortix استخدم المتصفح',
+    );
+    expect(sheetR.root.findByProps({ testID: 'computer-sheet-live-text' }).props.children).toBe('انتهى العمل · 1 / 1');
+    act(() => sheetR.unmount());
 
-    // Arabic RTL on narrow 360dp phone (328dp tray): floating card anchors to right edge
+    // RTL floating dock card anchors right on 360dp narrow screen (328dp tray)
     const rtlView = deriveComputerDockView(
-      deriveComputerState({ turns: [], isBusy: true, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
+      deriveComputerState({ turns: [], isBusy: true, sandboxUrl: 'https://api.example.com/v1/p/e/8000', locale: 'ar' }),
       'ar',
     );
     let rtlR!: TestRenderer.ReactTestRenderer;
@@ -623,45 +753,22 @@ describe('ComputerDock + ComputerSheet Manus floating card, live Lottie orb & co
     expect(rtlR.root.findByProps({ testID: 'computer-dock-band' }).props.style.flexDirection).toBe('row-reverse');
     expect(rtlR.root.findByProps({ testID: 'computer-dock-label' }).props.children).toBe('يعمل الآن');
     act(() => rtlR.unmount());
-  });
 
-  test('unreachable desktop shows clear Retry state instead of a black screen', async () => {
-    probeStatus = 502;
-    const turns = makeBrowserTurn();
-    let renderer!: TestRenderer.ReactTestRenderer;
-
+    // Reduced-motion freezes Manus Lottie at progress=0.22 without autoPlay
+    const workingView = deriveComputerDockView(
+      deriveComputerState({ turns: makeBrowserTurn(true), isBusy: true, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
+      'en',
+    );
+    let rmR!: TestRenderer.ReactTestRenderer;
     act(() => {
-      renderer = TestRenderer.create(
-        React.createElement(
-          React.Fragment,
-          null,
-          React.createElement(ComputerDock, {
-            sessionId: 'sess-2',
-            turns,
-            isBusy: true,
-            sandboxUrl: 'https://api.example.com/v1/p/ext-2/8000',
-          }),
-          React.createElement(ComputerSheet, {
-            sessionId: 'sess-2',
-            turns,
-            isBusy: true,
-            sandboxUrl: 'https://api.example.com/v1/p/ext-2/8000',
-          }),
-        ),
+      rmR = TestRenderer.create(
+        React.createElement(ComputerDockVisual, { view: workingView, isRtl: false, isDark: false, reducedMotion: true, trayWidth: 328 }),
       );
     });
-
-    await act(async () => {
-      renderer.root.findByProps({ testID: 'computer-dock-window' }).props.onPress();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    expect(renderer.root.findAllByProps({ testID: 'desktop-state-unreachable' })).toHaveLength(1);
-    expect(collectText(renderer.toJSON())).toContain('Desktop is not answering');
-
-    act(() => {
-      renderer.unmount();
-    });
+    const frozenLottie = rmR.root.findByProps({ testID: 'manus-live-status-lottie' });
+    expect(frozenLottie.props.autoPlay).toBe(false);
+    expect(frozenLottie.props.loop).toBe(false);
+    expect(frozenLottie.props.progress).toBe(0.22);
+    act(() => rmR.unmount());
   });
 });

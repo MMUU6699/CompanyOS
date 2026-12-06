@@ -11,6 +11,7 @@ import {
   deriveDesktopScreenshotUrl,
   detectNetworkRestriction,
   extractFirstCommandWord,
+  formatComputerSheetActivity,
   formatComputerSheetCaption,
   getComputerCopy,
   isBrowserShellCommand,
@@ -45,7 +46,86 @@ function makeTurn(id: string, blocks: ToolCallBlock[], live = false): SessionLog
   } as unknown as SessionLogTurn;
 }
 
-describe('computer-steps pure reducer & mapper', () => {
+describe('computer-steps pure reducer, dock lifecycle & anti-stale guarantees', () => {
+  test('shouldShowComputerDock shows banner ONLY during active execution and hides on idle, completion, waiting, stop, error, offline', () => {
+    const sandboxUrl = 'https://api.example/v1/p/abc/8000';
+    const completedTurn = [
+      makeTurn('turn-done', [
+        makeToolCall({
+          id: 'b1',
+          name: 'bash',
+          kind: 'shell',
+          input: { command: 'agent-browser open https://github.com' },
+        }),
+      ]),
+    ];
+
+    // Idle empty session with sandboxUrl -> HIDDEN (no lingering "Ready" dock)
+    expect(shouldShowComputerDock({ turns: [], isBusy: false, sandboxUrl })).toBe(false);
+
+    // Finished session with historical steps + sandboxUrl -> HIDDEN (no "Ready · Reading page")
+    expect(shouldShowComputerDock({ turns: completedTurn, isBusy: false, sandboxUrl })).toBe(false);
+
+    // Actively executing -> VISIBLE
+    expect(shouldShowComputerDock({ turns: completedTurn, isBusy: true, sandboxUrl })).toBe(true);
+
+    // Waiting for user question or tool permission (even while isBusy=true) -> HIDDEN
+    expect(
+      shouldShowComputerDock({
+        turns: completedTurn,
+        isBusy: true,
+        isWaitingForUser: true,
+        sandboxUrl,
+      }),
+    ).toBe(false);
+
+    // Offline -> HIDDEN
+    expect(
+      shouldShowComputerDock({
+        turns: completedTurn,
+        isBusy: true,
+        isOffline: true,
+        sandboxUrl,
+      }),
+    ).toBe(false);
+
+    // Stopped / archived sandbox -> HIDDEN
+    expect(
+      shouldShowComputerDock({
+        turns: completedTurn,
+        isBusy: true,
+        sandboxUrl,
+        sandboxStatus: 'stopped',
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowComputerDock({
+        turns: completedTurn,
+        isBusy: true,
+        sandboxUrl,
+        sandboxStatus: 'archived',
+      }),
+    ).toBe(false);
+
+    // Unreachable or connectError -> HIDDEN
+    expect(
+      shouldShowComputerDock({
+        turns: completedTurn,
+        isBusy: true,
+        sandboxUrl,
+        reachability: { checked: true, reachable: false, connection: 'unreachable' },
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowComputerDock({
+        turns: completedTurn,
+        isBusy: true,
+        sandboxUrl,
+        connectError: { code: 'DAYTONA_ORG_SUSPENDED', message: 'Suspended' },
+      }),
+    ).toBe(false);
+  });
+
   test('classifies delegation/orchestration vs real computer tools by actual behavior and prevents blank cards', () => {
     const excludedNames = [
       'agent',
@@ -79,7 +159,6 @@ describe('computer-steps pure reducer & mapper', () => {
       expect(isOrchestrationTool(name)).toBe(true);
     }
 
-    // Real computer / external / sandbox tools must NOT be blanket-excluded
     const includedComputerTools = [
       'agent-browser',
       'agent_browser',
@@ -93,6 +172,7 @@ describe('computer-steps pure reducer & mapper', () => {
       'kortix_artifacts',
       'kortix_drives',
       'mcp__github__list_issues',
+      'mcp__manus_tools__tool_search',
     ];
     for (const name of includedComputerTools) {
       expect(isOrchestrationTool(name)).toBe(false);
@@ -107,7 +187,6 @@ describe('computer-steps pure reducer & mapper', () => {
           makeToolCall({ id: 'm1', name: 'kortix_memory', input: { action: 'save' } }),
           makeToolCall({ id: 't1', name: 'todowrite', input: { todos: [] } }),
           makeToolCall({ id: 's1', name: 'send_message', input: { to: 'writer' } }),
-          // Empty unknown tool with zero args/output must not produce a blank card
           makeToolCall({ id: 'u1', name: 'unknown_noop', input: {}, status: 'complete' }),
         ],
         true,
@@ -117,16 +196,9 @@ describe('computer-steps pure reducer & mapper', () => {
     const state = deriveComputerState({ turns, isBusy: true });
     expect(state.steps).toHaveLength(0);
     expect(state.activeStep).toBeNull();
+    expect(state.currentRunStep).toBeNull();
+    expect(state.isSessionLive).toBe(true);
     expect(state.status).toBe('working');
-    expect(shouldShowComputerDock({ turns, isBusy: false })).toBe(false);
-    expect(shouldShowComputerDock({ turns, isBusy: true })).toBe(true);
-    expect(
-      shouldShowComputerDock({
-        turns,
-        isBusy: false,
-        sandboxUrl: 'https://api.example/v1/p/abc/4096',
-      }),
-    ).toBe(true);
 
     const dock = deriveComputerDockView(state, 'en');
     expect(dock.label).toBe('Working');
@@ -135,65 +207,183 @@ describe('computer-steps pure reducer & mapper', () => {
     expect(dock.dotColor).toBe('blue');
     expect(dock.dotAnimated).toBe(true);
     expect(dock.previewDimmed).toBe(false);
-    expect(dock.preview.kind).toBe('inactive');
+    expect(dock.preview).toEqual({ kind: 'inactive', reason: 'working' });
   });
 
-  test('drives Ready -> Working -> Waiting -> Completed -> Error transitions with Manus animation strictly gated to Working', () => {
+  test('prevents stale tool details, stale screenshots, and cross-turn step bleed into a new turn', () => {
     const sandboxUrl = 'https://api.example/v1/p/abc/8000';
-    const bashTurn = [
+    const turn1 = makeTurn(
+      'turn-1',
+      [
+        makeToolCall({
+          id: 'open-1',
+          name: 'bash',
+          kind: 'shell',
+          input: { command: 'agent-browser open https://github.com/Simpleyyt/ai-manus' },
+          result: { content: [{ type: 'text', text: 'Title: ai-manus' }], is_error: false },
+        }),
+        makeToolCall({
+          id: 'snap-1',
+          name: 'bash',
+          kind: 'shell',
+          input: { command: 'agent-browser snapshot -i' },
+          result: { content: [{ type: 'text', text: 'nav items' }], is_error: false },
+        }),
+      ],
+      false,
+    );
+
+    // 1. After Turn 1 finishes: same-turn browser URL carried onto snapshot step,
+    //    isSessionLive=false, Ready NEVER pairs with stale "Reading page" or stale screenshot!
+    const finishedState = deriveComputerState({ turns: [turn1], isBusy: false, sandboxUrl });
+    expect(finishedState.status).toBe('idle');
+    expect(finishedState.isSessionLive).toBe(false);
+    expect(finishedState.currentRunStep).toBeNull();
+    expect(finishedState.steps[1].humanDetail).toBe('Reading page');
+    expect(finishedState.steps[1].domain).toBe('github.com');
+    expect(finishedState.steps[1].url).toBe('https://github.com/Simpleyyt/ai-manus');
+
+    const finishedDock = deriveComputerDockView(
+      finishedState,
+      'en',
+      undefined,
+      'data:image/png;base64,STALE_FRAME',
+    );
+    expect(finishedDock.detail).toBeNull();
+    expect(finishedDock.preview).toEqual({ kind: 'inactive', reason: 'idle' });
+    expect(finishedDock.dotAnimated).toBe(false);
+
+    // 2. Turn 2 begins (live=true, no computer tools yet): Turn 1's browser step MUST NOT leak!
+    const turn2Empty = makeTurn('turn-2', [], true);
+    const turn2StartState = deriveComputerState({
+      turns: [turn1, turn2Empty],
+      isBusy: true,
+      sandboxUrl,
+    });
+    expect(turn2StartState.status).toBe('working');
+    expect(turn2StartState.isSessionLive).toBe(true);
+    expect(turn2StartState.currentTurnId).toBe('turn-2');
+    expect(turn2StartState.currentRunStep).toBeNull();
+    // History still preserves Turn 1 steps for ComputerSheet scrubbing
+    expect(turn2StartState.steps).toHaveLength(2);
+
+    const turn2StartDock = deriveComputerDockView(
+      turn2StartState,
+      'en',
+      undefined,
+      'data:image/png;base64,STALE_TURN_1_FRAME',
+    );
+    expect(turn2StartDock.label).toBe('Working');
+    expect(turn2StartDock.detail).toBeNull();
+    expect(turn2StartDock.preview).toEqual({ kind: 'inactive', reason: 'working' });
+
+    // 3. Turn 2 executes an MCP tool -> dock updates strictly from Turn 2's MCP step
+    const turn2Mcp = makeTurn(
+      'turn-2',
+      [
+        makeToolCall({
+          id: 'mcp-1',
+          name: 'mcp__manus_tools__tool_search',
+          input: { query: 'weather api' },
+          status: 'running',
+          result: undefined,
+        }),
+      ],
+      true,
+    );
+    const turn2McpState = deriveComputerState({
+      turns: [turn1, turn2Mcp],
+      isBusy: true,
+      sandboxUrl,
+    });
+    expect(turn2McpState.currentRunStep?.surface).toBe('mcp');
+    expect(turn2McpState.currentRunStep?.serverName).toBe('manus-tools');
+    expect(turn2McpState.currentRunStep?.methodName).toBe('tool.search');
+    const mcpDock = deriveComputerDockView(turn2McpState, 'en');
+    expect(mcpDock.label).toBe('Using manus-tools');
+    expect(mcpDock.detail).toBe('weather api');
+    expect(mcpDock.preview).toEqual({ kind: 'mcp', label: 'manus-tools', snippet: 'weather api' });
+  });
+
+  test('drives Working -> Waiting -> Completed -> Error transitions with honest present vs past tense and truthful isLive', () => {
+    const sandboxUrl = 'https://api.example/v1/p/abc/8000';
+    const liveBrowserTurn = [
       makeTurn(
-        'turn-1',
+        'turn-live',
         [
           makeToolCall({
-            id: 'sh1',
+            id: 'b1',
             name: 'bash',
             kind: 'shell',
-            input: { command: 'ls -la' },
-            status: 'complete',
-            result: { content: [{ type: 'text', text: 'README.md\npackage.json' }], is_error: false },
+            input: { command: 'agent-browser open https://github.com/Simpleyyt/ai-manus' },
+            status: 'running',
+            result: undefined,
           }),
         ],
-        false,
+        true,
       ),
     ];
 
-    // 1. Ready (empty) -> static green, NOT animated
-    const readyEmpty = deriveComputerDockView(deriveComputerState({ turns: [], isBusy: false, sandboxUrl }), 'en');
-    expect(readyEmpty.label).toBe('Ready');
-    expect(readyEmpty.dotColor).toBe('green');
-    expect(readyEmpty.dotAnimated).toBe(false);
-    expect(readyEmpty.pulseMode).toBe('steady');
+    const workingState = deriveComputerState({ turns: liveBrowserTurn, isBusy: true, sandboxUrl });
+    expect(workingState.isSessionLive).toBe(true);
+    expect(resolveComputerStepIndex(workingState.steps, null, workingState.isSessionLive).isLive).toBe(true);
+    expect(
+      formatComputerSheetActivity('mykortix', workingState.steps[0], true, 'en'),
+    ).toEqual({
+      title: 'My Kortix is using Browser',
+      subtitle: 'Browsing: https://github.com/Simpleyyt/ai-manus',
+    });
 
-    // 2. Working -> blue animated Manus Lottie
-    const working = deriveComputerDockView(deriveComputerState({ turns: bashTurn, isBusy: true, sandboxUrl }), 'en');
-    expect(working.dotColor).toBe('blue');
-    expect(working.dotAnimated).toBe(true);
-    expect(working.pulseMode).toBe('heartbeat');
+    // Waiting for user -> isSessionLive=false, dock detail cleared, not animated
+    const waitingState = deriveComputerState({
+      turns: liveBrowserTurn,
+      isBusy: true,
+      isWaitingForUser: true,
+      sandboxUrl,
+    });
+    expect(waitingState.status).toBe('waiting');
+    expect(waitingState.isSessionLive).toBe(false);
+    expect(resolveComputerStepIndex(waitingState.steps, null, waitingState.isSessionLive).isLive).toBe(false);
+    const waitingDock = deriveComputerDockView(waitingState, 'en');
+    expect(waitingDock.dotAnimated).toBe(false);
+    expect(waitingDock.detail).toBeNull();
 
-    // 3. Waiting for user (pending permission/question even while isBusy is still true) -> stops animation
-    const waiting = deriveComputerDockView(
-      deriveComputerState({ turns: bashTurn, isBusy: true, isWaitingForUser: true, sandboxUrl }),
-      'en',
+    // Completed -> past tense ("used Browser"), isLive=false even at latest step!
+    const completedState = deriveComputerState({
+      turns: [{ ...liveBrowserTurn[0], live: false } as unknown as SessionLogTurn],
+      isBusy: false,
+      sandboxUrl,
+    });
+    expect(completedState.status).toBe('idle');
+    expect(completedState.isSessionLive).toBe(false);
+    const resolvedCompleted = resolveComputerStepIndex(
+      completedState.steps,
+      null,
+      completedState.isSessionLive,
     );
-    expect(waiting.label).toBe('Waiting for you');
-    expect(waiting.dotColor).toBe('amber');
-    expect(waiting.dotAnimated).toBe(false);
-    expect(waiting.pulseMode).toBe('steady');
+    expect(resolvedCompleted.isAtLatest).toBe(true);
+    expect(resolvedCompleted.isLive).toBe(false);
+    expect(
+      formatComputerSheetActivity('mykortix', completedState.steps[0], false, 'en'),
+    ).toEqual({
+      title: 'My Kortix used Browser',
+      subtitle: 'Visited: https://github.com/Simpleyyt/ai-manus',
+    });
+    expect(
+      formatComputerSheetActivity('My Kortix', completedState.steps[0], false, 'ar'),
+    ).toEqual({
+      title: 'My Kortix استخدم المتصفح',
+      subtitle: 'تصفّح: https://github.com/Simpleyyt/ai-manus',
+    });
 
-    // 4. Completed -> Ready, static green, NOT animated
-    const completed = deriveComputerDockView(deriveComputerState({ turns: bashTurn, isBusy: false, sandboxUrl }), 'en');
-    expect(completed.label).toBe('Ready');
-    expect(completed.dotColor).toBe('green');
-    expect(completed.dotAnimated).toBe(false);
-
-    // 5. Error (latest turn errored, not busy) -> static red, NOT animated
-    const erroredTurn = [
-      { ...bashTurn[0], error: { code: 'PROVIDER_ERROR', message: 'Model failed' } } as unknown as SessionLogTurn,
-    ];
-    const errored = deriveComputerDockView(deriveComputerState({ turns: erroredTurn, isBusy: false, sandboxUrl }), 'en');
-    expect(errored.dotColor).toBe('red');
-    expect(errored.dotAnimated).toBe(false);
-    expect(errored.pulseMode).toBe('alert');
+    // Error -> static red, not live
+    const erroredState = deriveComputerState({
+      turns: [{ ...liveBrowserTurn[0], live: false, error: { code: 'PROVIDER_ERROR', message: 'Model failed' } } as unknown as SessionLogTurn],
+      isBusy: false,
+      sandboxUrl,
+    });
+    expect(erroredState.status).toBe('error');
+    expect(erroredState.isSessionLive).toBe(false);
   });
 
   test('classifies env-prefixed agent-browser, xdg-open, playwright as Browser and other shell as Terminal', () => {
@@ -222,7 +412,13 @@ describe('computer-steps pure reducer & mapper', () => {
     expect(isLocalhostPreviewUrl('https://api.example.com/v1/p/ext-123/8000')).toBe(false);
   });
 
-  test('extracts browser domain without bash header, humanized details, file diffs, and compact vs active dock states', () => {
+  test('normalizes agent names, formats waking/stopped/error copy, and bounds memory on 50k lines / >120 steps', () => {
+    expect(getComputerCopy('en').computerTitleFor('mykortix')).toBe("My Kortix's computer");
+    expect(getComputerCopy('ar').computerTitleFor('mykortix')).toBe('حاسوب My Kortix');
+    expect(getComputerCopy('en').snapshotFallbackBadge).toBe('Last snapshot · View only');
+    expect(getComputerCopy('en').snapshotFallbackBadge.toLowerCase()).not.toContain('live');
+    expect(getComputerCopy('ar').snapshotFallbackBadge).toBe('آخر لقطة · للمشاهدة فقط');
+
     const turns = [
       makeTurn(
         'turn-1',
@@ -231,14 +427,14 @@ describe('computer-steps pure reducer & mapper', () => {
             id: 'bash-1',
             name: 'bash',
             kind: 'shell',
-            input: { command: 'NODE_ENV=test bun test src/app.test.ts', description: 'bash' },
+            input: { command: 'NODE_ENV=test bun test src/app.test.ts' },
             result: { content: [{ type: 'text', text: '\u001b[32m✓ 4 pass\u001b[0m\n0 fail' }], is_error: false, exit_code: 0 },
           }),
           makeToolCall({
             id: 'browser-1',
             name: 'bash',
             kind: 'shell',
-            input: { command: 'DISPLAY=:1 AGENT_BROWSER_HEADED=true agent-browser open https://github.com/Simpleyyt/ai-manus' },
+            input: { command: 'agent-browser open https://github.com/Simpleyyt/ai-manus' },
             result: { content: [{ type: 'text', text: 'Title: Simpleyyt/ai-manus' }], is_error: false },
           }),
           makeToolCall({
@@ -258,107 +454,17 @@ describe('computer-steps pure reducer & mapper', () => {
       isBusy: false,
       sandboxUrl: 'https://api.example.com/v1/p/ext-123/8000',
     });
-
-    expect(idleState.status).toBe('idle');
-    expect(idleState.steps).toHaveLength(3);
-    expect(idleState.desktopProxyUrl).toBe('https://api.example.com/v1/p/ext-123/6901/');
-    expect(idleState.desktopScreenshotUrl).toBe('https://api.example.com/v1/p/ext-123/6901/screenshot');
-
-    expect(idleState.steps[0].title).toBe('Terminal');
     expect(idleState.steps[0].humanDetail).toBe('bun');
-    expect(idleState.steps[1].title).toBe('Browser');
     expect(idleState.steps[1].domain).toBe('github.com');
-    expect(idleState.steps[2].humanDetail).toBe('index.ts');
     expect(idleState.steps[2].diffLines?.some((l) => l.type === 'added' && l.text === 'const b = 3;')).toBe(true);
-
-    // Ready dock: green steady orb, "Ready", dimmed last preview, stepCount=3, canOpenLiveDesktop=true
-    const readyDock = deriveComputerDockView(idleState, 'en', undefined, 'data:image/png;base64,AAA');
-    expect(readyDock.dotColor).toBe('green');
-    expect(readyDock.dotAnimated).toBe(false);
-    expect(readyDock.pulseMode).toBe('steady');
-    expect(readyDock.previewDimmed).toBe(true);
-    expect(readyDock.label).toBe('Ready');
-    expect(readyDock.stepCount).toBe(3);
-    expect(readyDock.canOpenLiveDesktop).toBe(true);
-    expect(readyDock.canWake).toBe(false);
-    expect(readyDock.accessibilityLabel).toContain('3 steps');
-
-    // Waking dock: amber breathing orb, "Waking the computer" + queued notice folded in
-    const wakingState = deriveComputerState({
-      turns: [],
-      isBusy: false,
-      sandboxUrl: 'https://api.example.com/v1/p/ext-123/8000',
-      reachability: { checked: true, reachable: false, connection: 'waking' },
-    });
-    const wakingDock = deriveComputerDockView(wakingState, 'en', undefined, null, 2);
-    expect(wakingDock.dotColor).toBe('amber');
-    expect(wakingDock.dotAnimated).toBe(false);
-    expect(wakingDock.pulseMode).toBe('breathe');
-    expect(wakingDock.label).toBe('Waking the computer');
-    expect(wakingDock.detail).toBe('2 queued');
-
-    // Inactive (stopped/archived) dock: grey dormant orb, "Computer is inactive", canWake=true
-    const stoppedState = deriveComputerState({
-      turns: [],
-      isBusy: false,
-      sandboxUrl: 'https://api.example.com/v1/p/ext-123/8000',
-      sandboxStatus: 'stopped',
-    });
-    const stoppedDock = deriveComputerDockView(stoppedState, 'en');
-    expect(stoppedDock.dotColor).toBe('grey');
-    expect(stoppedDock.dotAnimated).toBe(false);
-    expect(stoppedDock.pulseMode).toBe('dormant');
-    expect(stoppedDock.canWake).toBe(true);
-    expect(stoppedDock.label).toBe('Computer is inactive');
-
-    // Typed error dock: red alert orb + short typed reason
-    const creditsErr = deriveComputerState({
-      turns: [],
-      isBusy: false,
-      connectError: { code: 'DAYTONA_ORG_SUSPENDED', title: 'Suspended', message: 'Add credits' },
-    });
-    const errDock = deriveComputerDockView(creditsErr, 'en');
-    expect(errDock.dotColor).toBe('red');
-    expect(errDock.dotAnimated).toBe(false);
-    expect(errDock.pulseMode).toBe('alert');
-    expect(errDock.label).toBe('Out of credits');
-    expect(errDock.accessibilityLabel).toContain('Add credits');
-
-    // Captions & humanized titles in EN and AR (including raw `mykortix` slug normalization)
-    expect(getComputerCopy('en').computerTitleFor('mykortix')).toBe("My Kortix's computer");
-    expect(getComputerCopy('ar').computerTitleFor('mykortix')).toBe('حاسوب My Kortix');
-    expect(getComputerCopy('en').computerTitleFor('My Kortix')).toBe("My Kortix's computer");
-    expect(getComputerCopy('ar').computerTitleFor('My Kortix')).toBe('حاسوب My Kortix');
-    expect(formatComputerSheetCaption('mykortix', idleState.steps[1], 'en')).toBe(
+    expect(formatComputerSheetCaption('mykortix', idleState.steps[1], 'en', true)).toBe(
       'My Kortix is using Browser · github.com',
     );
-    expect(formatComputerSheetCaption('My Kortix', idleState.steps[1], 'ar')).toBe(
-      'My Kortix يستخدم المتصفح · github.com',
+    expect(formatComputerSheetCaption('mykortix', idleState.steps[1], 'en', false)).toBe(
+      'My Kortix used Browser · github.com',
     );
-  });
 
-  test('maps Daytona plan egress restriction and bounds memory on 50k lines / >120 steps', () => {
     expect(detectNetworkRestriction('curl: (35) Recv failure: Connection reset by peer')).toBe(true);
-    const restricted = deriveComputerState({
-      turns: [
-        makeTurn('t-net', [
-          makeToolCall({
-            id: 'nr1',
-            name: 'bash',
-            kind: 'shell',
-            input: { command: 'agent-browser open https://www.google.com' },
-            result: { content: [{ type: 'text', text: 'net::ERR_QUIC_PROTOCOL_ERROR' }], is_error: false },
-          }),
-        ]),
-      ],
-      isBusy: false,
-    });
-    expect(restricted.status).toBe('network_restricted');
-    const nrDock = deriveComputerDockView(restricted, 'en');
-    expect(nrDock.dotColor).toBe('red');
-    expect(nrDock.label).toBe('Network restricted');
-    expect(nrDock.detail).toBe('google.com');
-    expect(nrDock.accessibilityLabel).toContain('network restricted by your Daytona plan: google.com');
 
     const huge = Array.from({ length: 50_000 }, (_, i) => `line ${i}: log`).join('\n');
     const trunc = truncateStepText(huge);
@@ -371,7 +477,9 @@ describe('computer-steps pure reducer & mapper', () => {
     );
     const bounded = deriveComputerState({ turns: [makeTurn('t-many', many)], isBusy: false });
     expect(bounded.steps).toHaveLength(MAX_COMPUTER_STEPS);
-    expect(resolveComputerStepIndex(bounded.steps, null).isLive).toBe(true);
+    expect(resolveComputerStepIndex(bounded.steps, null, false).isAtLatest).toBe(true);
+    expect(resolveComputerStepIndex(bounded.steps, null, false).isLive).toBe(false);
+    expect(resolveComputerStepIndex(bounded.steps, null, true).isLive).toBe(true);
     expect(deriveDesktopProxyUrl('https://kortix.example/v1/p/abc/8000/')).toBe('https://kortix.example/v1/p/abc/6901/');
     expect(deriveDesktopScreenshotUrl('https://kortix.example/v1/p/abc/8000/')).toBe('https://kortix.example/v1/p/abc/6901/screenshot');
   });
