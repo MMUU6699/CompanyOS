@@ -75,8 +75,15 @@
   - `kortix-api`, `@kortix/ui`, `kortix` `typecheck`: **0 errors**.
   - `kortix-brand/scripts/audit.sh` on all edited mobile & web voice files: **0 violations**.
   - `scripts/check-env-encrypted.sh`: **`8 profile(s) fully encrypted`**.
+- **Live Production Verification (`kortix-api-production-20b48504.up.railway.app`)**:
+  - Railway deployment `c9ced7f3-10ee-49f8-8acc-aa372effd341` (`SUCCESS`, `2026-12-06T18:54:24Z`), `HUMAIN_VOICE_API_KEY` configured in `production`.
+  - `GET /v1/health`: `HTTP 200`, `commit: "7bf86149428367a274341fc04292ed5ce141d351"`, `started_at: "2026-12-06T18:54:23.402Z"`.
+  - `GET /v1/openapi.json`: exposes `/v1/workspaces/{workspaceId}/sessions/{sessionId}/voice/{config,start,{callId}/turn,{callId}/end}` (plus `/v1/projects/...` aliases).
+  - `POST /v1/workspaces/.../voice/start` (unauthenticated): `HTTP 401` (`Missing Authorization header`).
+  - `WSS /v1/voice/ws` handshake probe: opened and closed cleanly with `4001` (`invalid voice ticket`).
 - **Live HUMAIN Provider Check**:
   - Verified live `tts_voice_list` (7 Nebula voices across `ars`, `apc`, `arz`, `ary` with 7 emotions) and live Nebula `tts` synthesis with `generation_config.emotion` (`happy`, `whisper`).
+- **Android Release Artifact (`v1.6.55`, `versionCode 12`, `arm64-v8a`)**:
+  - `kortix-v1.6.55.apk`: `89,842,186` bytes (`85.68 MiB`), SHA-256 `7e1fed7ca8dd7efb9cfce023b1c807a4fb7dcf7ea926c6d7008363ce28acce79`, APK v2 signature verified.
 - **Unverified / Blocked Items (Honest Report)**:
-  - **Railway `kortix-api` deployment**: `HUMAIN_VOICE_API_KEY` is configured on Railway `kortix-api` (`production`). The service currently has `source: null` (previous deploys used `railway up` CLI snapshots, and Railway GitHub integration returned `User does not have access to the repo` for `MMUU6699/CompanyOS`). Deploying the latest `dev` commit requires completing one-click `railway login` for `railway up` OR authorizing `MMUU6699/CompanyOS` in Railway GitHub settings.
   - **Physical Android device microphone/speaker test**: This cloud VM has no `/dev/kvm`, emulator, or attached `adb` device; audio hardware routing requires installing `kortix-v1.6.55.apk` on the Android device.
