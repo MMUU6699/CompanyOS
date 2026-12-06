@@ -58,8 +58,8 @@ function buildTonePalette(state: MobileOrbState, isDark: boolean): readonly [str
     return [muted, muted, muted];
   }
   return isDark
-    ? [THEME.accent.blue, THEME.dark.ring, THEME.dark.foreground]
-    : [THEME.accent.blue, THEME.light.ring, THEME.accent.purple];
+    ? [THEME.accent.purple, THEME.accent.blue, THEME.dark.foreground]
+    : [THEME.accent.purple, THEME.accent.blue, THEME.light.ring];
 }
 
 export function ParticlesOrb({
@@ -103,7 +103,9 @@ export function ParticlesOrb({
 
   const paletteKind = state === 'error' ? 'error' : state === 'disabled' ? 'disabled' : 'default';
 
-  // Pre-allocate 30 Skia paints (3 tones x 10 alpha buckets) + soft halo paint
+  // Pre-allocate 30 Skia paints (3 tones x 10 alpha buckets) + soft halo paint.
+  // Always pass 6-digit `#rrggbb` + `setAlphaf(alpha)` so Android/iOS C++ Skia
+  // never depends on 8-digit `#RRGGBBAA` vs `#AARRGGBB` hex byte order.
   const paints = useMemo(() => {
     const tones = buildTonePalette(
       paletteKind === 'error' ? 'error' : paletteKind === 'disabled' ? 'disabled' : 'listening',
@@ -112,10 +114,12 @@ export function ParticlesOrb({
     const list = new Array(3 * MOBILE_ALPHA_BUCKETS);
     for (let t = 0; t < 3; t += 1) {
       const baseHsl = tones[t]!;
+      const hex = toHexColor(baseHsl);
       for (let a = 0; a < MOBILE_ALPHA_BUCKETS; a += 1) {
         const paint = Skia.Paint();
-        const alpha = ((a + 1) / MOBILE_ALPHA_BUCKETS) * (isDark ? 0.84 : 0.76);
-        paint.setColor(Skia.Color(toHexColor(baseHsl, alpha)));
+        const alpha = ((a + 1) / MOBILE_ALPHA_BUCKETS) * (isDark ? 0.88 : 0.78);
+        paint.setColor(Skia.Color(hex));
+        paint.setAlphaf(alpha);
         paint.setAntiAlias(true);
         if (isDark) {
           paint.setBlendMode(BlendMode.Plus);
@@ -124,7 +128,8 @@ export function ParticlesOrb({
       }
     }
     const halo = Skia.Paint();
-    halo.setColor(Skia.Color(toHexColor(tones[0], isDark ? 0.14 : 0.08)));
+    halo.setColor(Skia.Color(toHexColor(tones[0])));
+    halo.setAlphaf(isDark ? 0.14 : 0.08);
     halo.setAntiAlias(true);
     return { list, halo };
   }, [paletteKind, isDark]);

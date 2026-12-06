@@ -27,6 +27,9 @@ const Pass = ({ children }: any) => children ?? null;
 let composer: any;
 let composerRenders = 0;
 const submitted: any[] = [];
+const voiceCalls: any[] = [];
+let submitAccepts = true;
+let draftClears = 0;
 const NO_FILES: any[] = [];
 const attachments = { files: NO_FILES, uploads: {}, add() {}, remove() {}, takeForSend: async () => ({ files: [], fileParts: [] }), clearAfterSend() {}, reclaim() {} };
 const toast = { error() {} };
@@ -56,7 +59,7 @@ const moduleMocks: Record<string, Record<string, any>> = {
   '@/components/session/useComposerAttachments': { useComposerAttachments: () => attachments },
   '@/components/session/useRecoverPendingPick': { useRecoverPendingPick() {} },
   '@/lib/projects/hooks': { useComposerModels: () => models, useProjectDetail: () => ({ data: undefined }) },
-  '@/lib/session/use-composer-draft': { useComposerDraft() {} },
+  '@/lib/session/use-composer-draft': { useComposerDraft: () => ({ clearNow: () => { draftClears++; } }) },
   '@/lib/session/local-config': { useLocalConfigStore: (selector: any) => selector(store) },
 };
 // Pure logic stays real: what the screen resolves and decides on Send.
@@ -92,7 +95,10 @@ let ProjectHome: typeof import('./ProjectHome').ProjectHome;
 let tree: ReactTestRenderer | undefined;
 const onSubmitNewSession = async (input: any) => {
   submitted.push(input);
-  return true;
+  return submitAccepts;
+};
+const onStartVoiceCall = (input: any) => {
+  voiceCalls.push(input);
 };
 const onOpenDrawer = () => {};
 
@@ -104,6 +110,9 @@ beforeEach(() => {
   for (const key of Object.keys(renders)) delete renders[key];
   composerRenders = 0;
   submitted.length = 0;
+  voiceCalls.length = 0;
+  submitAccepts = true;
+  draftClears = 0;
   screenFocused = true;
 });
 afterEach(async () => {
@@ -116,6 +125,7 @@ const home = (initialDraft?: { text: string; files: any[] }, sending = false) =>
     projectId="project-1"
     sending={sending}
     onSubmitNewSession={onSubmitNewSession}
+    onStartVoiceCall={onStartVoiceCall}
     onOpenDrawer={onOpenDrawer}
     initialDraft={initialDraft}
   />
@@ -141,8 +151,10 @@ test('a keystroke re-renders the composer only: not the hero, the sheets or the 
   expect(composerRenders).toBe(composerBefore + 4);
 });
 
-test('Send sends the typed text once per tap burst; the draft stays', async () => {
+test('Send sends once per tap burst and clears the draft + IME when accepted', async () => {
   await mount();
+  let nativeCleared = 0;
+  composer.inputRef.current = { clear: () => { nativeCleared++; }, focus() {}, isFocused: () => false };
   await act(async () => composer.onChangeText('  build a site  '));
   await act(async () => {
     void composer.onSubmit();
@@ -150,8 +162,26 @@ test('Send sends the typed text once per tap burst; the draft stays', async () =
   });
   expect(submitted).toHaveLength(1);
   expect(submitted[0]).toMatchObject({ text: 'build a site', files: [], fileParts: [], agent: null });
-  // Nothing is cleared on send: the parent remounts the screen once covered.
-  expect(composer.value).toBe('  build a site  ');
+  expect(composer.value).toBe('');
+  expect(draftClears).toBe(1);
+  expect(nativeCleared).toBe(1);
+});
+
+test('a failed send before acceptance keeps the draft intact for retry', async () => {
+  submitAccepts = false;
+  await mount();
+  await act(async () => composer.onChangeText('retry me'));
+  await act(async () => composer.onSubmit());
+  expect(submitted).toHaveLength(1);
+  expect(composer.value).toBe('retry me');
+  expect(draftClears).toBe(0);
+});
+
+test('ProjectHome wires live voice call into Composer so empty home shows Voice instead of disabled Send', async () => {
+  await mount();
+  expect(typeof composer.onVoiceCall).toBe('function');
+  await act(async () => composer.onVoiceCall());
+  expect(voiceCalls).toEqual([{ model: null, agent: null }]);
 });
 
 test('a handed-back draft seeds the composer', async () => {
@@ -172,9 +202,12 @@ test('a long paste becomes a tile, not text; Send carries it inline before the t
   await act(async () => composer.onSubmit());
   expect(submitted).toHaveLength(1);
   expect(submitted[0].text).toBe(`<pasted_content id="${id}" chars="${paste.length}">\n${paste}\n</pasted_content>\n\nsee`);
+  expect(composer.value).toBe('');
+  expect(composer.pastes).toEqual([]);
 });
 
 test('pastes alone send; a removed paste does not', async () => {
+  submitAccepts = false;
   await mount();
   const paste = 'p'.repeat(1000);
   await act(async () => composer.onChangeText(paste));

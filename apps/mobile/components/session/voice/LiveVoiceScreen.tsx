@@ -28,6 +28,7 @@ import { THEME } from '@/lib/utils/theme';
 import { ParticlesOrb } from './ParticlesOrb';
 import {
   useLiveVoiceCall,
+  type MobileVoiceError,
   type MobileVoiceLanguage,
   type MobileVoicePhase,
 } from './useLiveVoiceCall';
@@ -66,6 +67,9 @@ export interface LiveVoiceScreenProps {
   projectId?: string;
   sessionId?: string;
   agentName?: string | null;
+  preparingSession?: boolean;
+  sessionError?: MobileVoiceError | null;
+  onRetrySession?: () => void;
   onClose: () => void;
 }
 
@@ -74,6 +78,9 @@ export function LiveVoiceScreen({
   projectId,
   sessionId,
   agentName,
+  preparingSession = false,
+  sessionError = null,
+  onRetrySession,
   onClose,
 }: LiveVoiceScreenProps) {
   const insets = useSafeAreaInsets();
@@ -89,6 +96,10 @@ export function LiveVoiceScreen({
     projectId,
     sessionId,
     agentName,
+    preparingSession,
+    sessionError,
+    onRetrySession,
+    isAr,
   });
 
   useEffect(() => {
@@ -237,7 +248,7 @@ export function LiveVoiceScreen({
               state={voice.orbState}
               levelRef={voice.audioLevelRef}
               active={visible}
-              size={252}
+              size={264}
               onPress={voice.phase === 'speaking' ? voice.interrupt : undefined}
               accessibilityLabel={statusLabel}
             />
@@ -314,40 +325,11 @@ export function LiveVoiceScreen({
           ) : null}
         </View>
 
-        {/* Bottom calm controls: Speaker toggle · Primary Mic Mute/Interrupt · Red X End Call */}
-        <View className="items-center gap-4">
-          <View className="flex-row items-center justify-center gap-6">
-            {/* Speaker / Earpiece output toggle */}
-            <Pressable
-              testID="live-voice-speaker-toggle"
-              accessibilityRole="button"
-              accessibilityLabel={
-                voice.speakerOn
-                  ? isAr
-                    ? 'التبديل إلى سماعة الأذن'
-                    : 'Switch to earpiece'
-                  : isAr
-                    ? 'تشغيل مكبر الصوت'
-                    : 'Switch to speaker'
-              }
-              accessibilityState={{ selected: voice.speakerOn }}
-              onPress={() => {
-                haptics.tap();
-                voice.toggleSpeaker();
-              }}
-              className={`h-13 w-13 items-center justify-center rounded-full border border-border active:opacity-80 ${
-                voice.speakerOn ? 'bg-secondary' : 'bg-card'
-              }`}
-              style={{ width: 52, height: 52 }}
-            >
-              <Icon
-                as={voice.speakerOn ? SpeakerHighIcon : SpeakerSlashIcon}
-                size={22}
-                className="text-foreground"
-              />
-            </Pressable>
-
-            {/* Primary central Mic Mute / Interrupt */}
+        {/* Bottom calm controls matching spacious reference rhythm:
+            Centered primary Mic Mute/Interrupt button above utility row
+            (Active agent pill on start · Speaker toggle + End Call X on end). */}
+        <View className="gap-5">
+          <View className="items-center">
             <Pressable
               testID="live-voice-mic-toggle"
               accessibilityRole="button"
@@ -371,7 +353,7 @@ export function LiveVoiceScreen({
                 else voice.toggleMute();
               }}
               className={`items-center justify-center rounded-full active:opacity-85 ${
-                voice.muted ? 'bg-secondary border border-border' : 'bg-primary'
+                voice.muted ? 'border border-border bg-secondary' : 'bg-primary'
               } ${voice.phase === 'connecting' || voice.phase === 'permission_denied' ? 'opacity-40' : ''}`}
               style={{ width: 64, height: 64 }}
             >
@@ -381,26 +363,76 @@ export function LiveVoiceScreen({
                 className={voice.muted ? 'text-foreground' : 'text-primary-foreground'}
               />
             </Pressable>
+          </View>
 
-            {/* End call */}
+          <View className={`items-center justify-between ${isAr ? 'flex-row-reverse' : 'flex-row'}`}>
+            {/* Active Kortix agent badge */}
             <Pressable
-              testID="live-voice-end"
               accessibilityRole="button"
-              accessibilityLabel={isAr ? 'إنهاء المكالمة الصوتية' : 'End live voice call'}
-              onPress={handleClose}
-              className="items-center justify-center rounded-full active:opacity-85"
-              style={{
-                width: 52,
-                height: 52,
-                backgroundColor: THEME.accent.red,
+              accessibilityLabel={isAr ? 'إعدادات اللغة والصوت' : 'Voice language and settings'}
+              onPress={() => {
+                haptics.tap();
+                setSettingsOpen((v) => !v);
               }}
+              className="max-w-[55%] flex-row items-center gap-1.5 rounded-full border border-border bg-secondary px-4 active:opacity-80"
+              style={{ height: 48 }}
             >
-              <Icon
-                as={XIcon}
-                size={22}
-                color={isDark ? THEME.dark.destructiveForeground : THEME.light.destructiveForeground}
-              />
+              <Text variant="small" className="font-roobert-medium text-foreground" numberOfLines={1}>
+                {displayName}
+              </Text>
             </Pressable>
+
+            <View className={`items-center gap-3 ${isAr ? 'flex-row-reverse' : 'flex-row'}`}>
+              {/* Speaker / Earpiece output toggle */}
+              <Pressable
+                testID="live-voice-speaker-toggle"
+                accessibilityRole="button"
+                accessibilityLabel={
+                  voice.speakerOn
+                    ? isAr
+                      ? 'التبديل إلى سماعة الأذن'
+                      : 'Switch to earpiece'
+                    : isAr
+                      ? 'تشغيل مكبر الصوت'
+                      : 'Switch to speaker'
+                }
+                accessibilityState={{ selected: voice.speakerOn }}
+                onPress={() => {
+                  haptics.tap();
+                  voice.toggleSpeaker();
+                }}
+                className={`items-center justify-center rounded-full border border-border active:opacity-80 ${
+                  voice.speakerOn ? 'bg-secondary' : 'bg-card'
+                }`}
+                style={{ width: 48, height: 48 }}
+              >
+                <Icon
+                  as={voice.speakerOn ? SpeakerHighIcon : SpeakerSlashIcon}
+                  size={20}
+                  className="text-foreground"
+                />
+              </Pressable>
+
+              {/* End call */}
+              <Pressable
+                testID="live-voice-end"
+                accessibilityRole="button"
+                accessibilityLabel={isAr ? 'إنهاء المكالمة الصوتية' : 'End live voice call'}
+                onPress={handleClose}
+                className="items-center justify-center rounded-full active:opacity-85"
+                style={{
+                  width: 48,
+                  height: 48,
+                  backgroundColor: THEME.accent.red,
+                }}
+              >
+                <Icon
+                  as={XIcon}
+                  size={20}
+                  color={isDark ? THEME.dark.destructiveForeground : THEME.light.destructiveForeground}
+                />
+              </Pressable>
+            </View>
           </View>
         </View>
       </View>

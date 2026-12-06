@@ -74,7 +74,9 @@ import {
   pendingOpenedThread,
   threadSandboxReady,
 } from '@/lib/session/session-sandbox';
-import { ProjectHome } from '@/components/session/ProjectHome';
+import { ProjectHome, type ProjectHomeVoiceCallInput } from '@/components/session/ProjectHome';
+import { LiveVoiceScreen } from '@/components/session/voice/LiveVoiceScreen';
+import type { MobileVoiceError } from '@/components/session/voice/useLiveVoiceCall';
 import {
   sessionDisplayTitle,
   subsessionTitle,
@@ -270,7 +272,7 @@ export function ProjectScreen() {
   }, []);
   const {
     connectingProjectSessionId, connectError, connectImage, connectStatusNote, restartingSession,
-    connectingRow, connectingFirstPrompt, connectingTitle, activeProjectSession,
+    connectingRow, connectingFirstPrompt, connectingTitle, activeProjectSession, activeProjectSessionId,
     openedThreadRef, openedProjectSessionIdsRef, pendingThreadFocusRef, returnThreadRef,
     isHomeRef, ensuringRef, navigateToSession, goHome, refreshSessionLists,
     firstPromptRef, freshSessionIdRef, erroredSessionRef, setConnectError, setConnectingProjectSessionId, showUpgradeForError,
@@ -372,10 +374,96 @@ export function ProjectScreen() {
   }, [returnToThread, goHome]);
 
 
-  const { isDashboardSending, handleDashboardSend, handleCreateAgent } = useProjectHomeSend(projectId, {
+  const { isDashboardSending, handleDashboardSend, handleDashboardVoiceCall, handleCreateAgent } = useProjectHomeSend(projectId, {
     refreshSessionLists, firstPromptRef, navigateToSession, setConnectError,
     erroredSessionRef, freshSessionIdRef, setConnectingProjectSessionId, showUpgradeForError,
   });
+
+  // One project-level Live Voice call overlay (web parity with `VoiceCallCard`
+  // in `ProjectShell`): reachable from ProjectHome (creates a real Kortix
+  // session immediately), SessionConnecting, and SessionPage.
+  const voiceLaunchTokenRef = useRef(0);
+  const [liveVoice, setLiveVoice] = useState<{
+    token: number;
+    sessionId: string | null;
+    agentName: string | null;
+    preparingSession: boolean;
+    sessionError: MobileVoiceError | null;
+    retryInput?: ProjectHomeVoiceCallInput;
+  } | null>(null);
+  const dashboardVoiceCallRef = useRef(handleDashboardVoiceCall);
+  dashboardVoiceCallRef.current = handleDashboardVoiceCall;
+
+  const handleCloseLiveVoice = useCallback(() => {
+    voiceLaunchTokenRef.current += 1;
+    setLiveVoice(null);
+  }, []);
+
+  const handleStartHomeVoiceCall = useCallback((input: ProjectHomeVoiceCallInput) => {
+    const token = ++voiceLaunchTokenRef.current;
+    setLiveVoice({
+      token,
+      sessionId: null,
+      agentName: input.agent,
+      preparingSession: true,
+      sessionError: null,
+      retryInput: input,
+    });
+    void dashboardVoiceCallRef.current(input).then((res) => {
+      if (voiceLaunchTokenRef.current !== token) return;
+      if (res.ok) {
+        setLiveVoice((prev) =>
+          prev && prev.token === token
+            ? { ...prev, sessionId: res.sessionId, preparingSession: false, sessionError: null }
+            : prev,
+        );
+        return;
+      }
+      if (res.upgradeHandled) {
+        setLiveVoice(null);
+        return;
+      }
+      setLiveVoice((prev) =>
+        prev && prev.token === token
+          ? {
+              ...prev,
+              preparingSession: false,
+              sessionError: { code: 'SESSION_CREATE_FAILED', message: res.error, retryable: true },
+            }
+          : prev,
+      );
+    });
+  }, []);
+
+  const handleStartThreadVoiceCall = useCallback(
+    ({ sessionId: targetSessionId, agentName }: { sessionId: string; agentName?: string | null }) => {
+      const token = ++voiceLaunchTokenRef.current;
+      setLiveVoice({
+        token,
+        sessionId: targetSessionId,
+        agentName: agentName ?? null,
+        preparingSession: false,
+        sessionError: null,
+      });
+    },
+    [],
+  );
+
+  const handleRetryHomeVoiceSession = useCallback(() => {
+    setLiveVoice((prev) => {
+      if (!prev?.retryInput) return prev;
+      const input = prev.retryInput;
+      // Trigger retry on next microtask so state updates cleanly.
+      queueMicrotask(() => handleStartHomeVoiceCall(input));
+      return { ...prev, preparingSession: true, sessionError: null };
+    });
+  }, [handleStartHomeVoiceCall]);
+
+  // Close live voice cleanly if switching workspaces.
+  useEffect(() => {
+    voiceLaunchTokenRef.current += 1;
+    setLiveVoice(null);
+  }, [projectId]);
   // `handleCreateAgent` changes with the create mutation and toast objects. The
   // thread gets a stable wrapper that calls the latest one, so a memoized
   // SessionPage skips parent re-renders.
@@ -722,9 +810,21 @@ export function ProjectScreen() {
   // The thread's and the connecting view's props, read before the memo below:
   // `openedProjectSessionIdsRef` is a ref, so the memo must depend on its value.
   const openedProjectSessionId = activeSessionId ? openedProjectSessionIdsRef.current[activeSessionId] : undefined;
-  const threadProjectSessionId = activeProjectSession?.session_id ?? openedProjectSessionId;
+  const threadProjectSessionId = activeProjectSession?.session_id ?? openedProjectSessionId ?? activeProjectSessionId ?? undefined;
   const connectingViewProjectSessionId =
-    activeProjectSession?.session_id ?? connectingProjectSessionId ?? openedProjectSessionId ?? undefined;
+    activeProjectSession?.session_id ?? connectingProjectSessionId ?? openedProjectSessionId ?? activeProjectSessionId ?? undefined;
+  const isLiveVoiceActive = Boolean(liveVoice);
+  const connectingAgentName =
+    connectingRow?.agent_name && connectingRow.agent_name !== 'default'
+      ? connectingRow.agent_name
+      : null;
+  const handleStartConnectingVoiceCall = useCallback(() => {
+    if (!connectingViewProjectSessionId) return;
+    handleStartThreadVoiceCall({
+      sessionId: connectingViewProjectSessionId,
+      agentName: connectingAgentName,
+    });
+  }, [connectingViewProjectSessionId, connectingAgentName, handleStartThreadVoiceCall]);
   const canOpenSessionActions = !!activeProjectSession;
   const canRenameSession = !!activeProjectSession && !showsSubsession;
   const threadTitle = showsSubsession
@@ -789,6 +889,8 @@ export function ProjectScreen() {
             onCreateAgent={createAgent}
             boundAgentName={boundAgentName}
             projectSession={showsSubsession ? null : activeProjectSession}
+            onStartLiveVoice={handleStartThreadVoiceCall}
+            liveVoiceActive={isLiveVoiceActive}
           />
         ) : activeSessionId || connectingProjectSessionId ? (
           /* Connecting — a project session is provisioning (or errored), or
@@ -817,6 +919,8 @@ export function ProjectScreen() {
               empty={connectingEmpty}
               projectId={projectId}
               projectSessionId={connectingViewProjectSessionId}
+              onVoiceCall={connectingViewProjectSessionId ? handleStartConnectingVoiceCall : undefined}
+              voiceCallActive={isLiveVoiceActive}
             />
           </View>
         ) : null}
@@ -857,6 +961,9 @@ export function ProjectScreen() {
     savedCopyRootId,
     connectingEmpty,
     connectingViewProjectSessionId,
+    handleStartThreadVoiceCall,
+    handleStartConnectingVoiceCall,
+    isLiveVoiceActive,
   ]);
 
   // A sub-page's content (the `page` route): Go back in place of the
@@ -913,6 +1020,8 @@ export function ProjectScreen() {
           projectId={projectId}
           sending={isDashboardSending}
           onSubmitNewSession={submitNewSession}
+          onStartVoiceCall={handleStartHomeVoiceCall}
+          voiceCallActive={isLiveVoiceActive}
           onOpenDrawer={openDrawer}
           notifications={homeNotifications}
           initialDraft={initialDraft}
@@ -920,7 +1029,7 @@ export function ProjectScreen() {
         />
       </View>
     ),
-    [projectId, isDashboardSending, submitNewSession, openDrawer, homeNotifications, initialDraft, consumeInitialDraft]
+    [projectId, isDashboardSending, submitNewSession, handleStartHomeVoiceCall, isLiveVoiceActive, openDrawer, homeNotifications, initialDraft, consumeInitialDraft]
   );
 
   // Memoized: a new value re-renders every project route that reads it.
@@ -1073,6 +1182,22 @@ export function ProjectScreen() {
         openProjectRoute={replaceProject}
         onOpenWorkspaceSettings={openWorkspaceSettings}
       />
+
+      {/* One project-level Live Voice call overlay reachable from ProjectHome,
+          SessionConnecting, and SessionPage (web parity with VoiceCallCard). */}
+      {liveVoice ? (
+        <LiveVoiceScreen
+          key={liveVoice.token}
+          visible
+          projectId={projectId}
+          sessionId={liveVoice.sessionId ?? undefined}
+          agentName={liveVoice.agentName}
+          preparingSession={liveVoice.preparingSession}
+          sessionError={liveVoice.sessionError}
+          onRetrySession={liveVoice.retryInput ? handleRetryHomeVoiceSession : undefined}
+          onClose={handleCloseLiveVoice}
+        />
+      ) : null}
     </>
   );
 }

@@ -116,6 +116,13 @@ export interface ProjectHomeSubmit {
   agent: string | null;
 }
 
+export interface ProjectHomeVoiceCallInput {
+  /** The session `model` of a pick (`sessionModelRef`), or null to use the project default. */
+  model: string | null;
+  /** The agent to start the live voice session on. Null lets the server decide. */
+  agent: string | null;
+}
+
 /**
  * The composer focus retries after New session, in ms: past the drawer's
  * close and the stack's pop (~350 ms on iOS), which can each drop a focus.
@@ -131,6 +138,13 @@ export interface ProjectHomeProps {
    * `false` when the session was not started: the draft and files stay.
    */
   onSubmitNewSession: (input: ProjectHomeSubmit) => Promise<boolean>;
+  /**
+   * Starts a live voice conversation from an empty home composer (creating a
+   * real Kortix session bound to the selected agent and model).
+   */
+  onStartVoiceCall?: (input: ProjectHomeVoiceCallInput) => void;
+  /** True while a live voice call is already active for this project. */
+  voiceCallActive?: boolean;
   onOpenDrawer: () => void;
   /**
    * The bell at the top right (KRTX-1742): the caller's unread count and the
@@ -146,6 +160,8 @@ export function ProjectHome({
   projectId,
   sending = false,
   onSubmitNewSession,
+  onStartVoiceCall,
+  voiceCallActive = false,
   onOpenDrawer,
   notifications,
   initialDraft: initialDraftProp,
@@ -343,14 +359,12 @@ export function ProjectHome({
     transform: [{ translateY: progress.value * (restingGap - KEYBOARD_GAP) }],
   }));
 
-  // Nothing is cleared on send. A successful send pushes the connecting state
-  // over this screen, and the project stack remounts this screen once it is
-  // covered (ProjectRoutes `homeKey`). A failed or gated send (upload,
-  // credits, network) leaves the prompt and files in place, and hands the
-  // uploads back to the composer. Web does the same (`clearOnSend={false}` on
-  // the home composer).
+  // On an accepted send, HomeComposer synchronously clears its displayed text,
+  // paste tiles, persisted draft, and Android IME buffer so sent text never
+  // lingers. On a failed or gated send (upload, credits, network), `ok` is
+  // `false` so the prompt stays intact and uploads are reclaimed.
   const isSending = sending || preparing;
-  const submitNow = React.useCallback(async (draft: string, pastes: PastedContent[]) => {
+  const submitNow = React.useCallback(async (draft: string, pastes: PastedContent[]): Promise<boolean> => {
     // Every paste tile inline, then the text: what the session's first prompt carries.
     const text = serializePromptWithPastes(draft.trim(), pastes);
     const plan = planComposerSend({
@@ -362,11 +376,11 @@ export function ProjectHome({
       canAttach: true,
       modelUnavailable,
     });
-    if (plan === 'noop') return;
+    if (plan === 'noop') return false;
     // No model: connect one first. The draft and files stay.
     if (plan === 'connect-model') {
       openConnectSheet();
-      return;
+      return false;
     }
     let sent: { files: AttachedFile[]; fileParts: SessionPromptPart[] } = { files: [], fileParts: [] };
     if (files.length > 0) {
@@ -376,7 +390,7 @@ export function ProjectHome({
       } catch (err) {
         // `takeForSend` already handed the uploads back to the composer.
         toast.error(uploadErrorMessage(err));
-        return;
+        return false;
       } finally {
         setPreparing(false);
       }
@@ -396,6 +410,7 @@ export function ProjectHome({
         sent.files.map((f) => f.uploadId).filter((id): id is string => Boolean(id)),
       );
     }
+    return ok;
   }, [
     files,
     isSending,
@@ -411,6 +426,15 @@ export function ProjectHome({
     setLastUsedAgent,
     onSubmitNewSession,
   ]);
+
+  const handleStartVoiceCall = React.useCallback(() => {
+    if (!onStartVoiceCall || isSending || voiceCallActive) return;
+    if (agentName) setLastUsedAgent(agentName);
+    onStartVoiceCall({
+      model: explicit ? sessionModelRef(explicit) : null,
+      agent: agentName,
+    });
+  }, [onStartVoiceCall, isSending, voiceCallActive, agentName, setLastUsedAgent, explicit]);
 
   return (
     <View className="flex-1 bg-background">
@@ -448,6 +472,8 @@ export function ProjectHome({
               initialText={initialDraft.text}
               commands={homeCommands}
               onSubmit={submitNow}
+              onVoiceCall={onStartVoiceCall ? handleStartVoiceCall : undefined}
+              voiceCallActive={voiceCallActive}
               autoFocus={focusComposer}
               inputRef={composerInputRef}
               disabled={isSending}
@@ -496,16 +522,21 @@ function HomeComposer({
   initialText,
   commands,
   onSubmit,
+  onVoiceCall,
+  voiceCallActive = false,
   onPasteFile,
+  inputRef,
   ...composer
 }: {
   projectId: string;
   initialText: string;
   commands: Command[];
-  onSubmit: (draft: string, pastes: PastedContent[]) => Promise<void>;
+  onSubmit: (draft: string, pastes: PastedContent[]) => Promise<boolean>;
+  onVoiceCall?: () => void;
+  voiceCallActive?: boolean;
   onPasteFile: (files: AttachedFile[]) => void;
   autoFocus: boolean;
-  inputRef: React.Ref<TextInputInstance>;
+  inputRef: React.RefObject<TextInputInstance | null>;
   disabled: boolean;
   sending: boolean;
   attachments: AttachedFile[];
@@ -518,14 +549,14 @@ function HomeComposer({
   const [initial] = React.useState(() => splitPastedContent(initialText));
   const [draft, setDraft] = React.useState(initial.text);
   const pasted = usePastedTiles(onPasteFile, initial.pastes);
-  // Survives the OS killing the app (COR-143). ProjectScreen clears it once a
-  // send starts a session.
-  useComposerDraft(draftKey({ kind: 'project', projectId }), draft, setDraft);
+  // Survives the OS killing the app (COR-143). Synchronously cleared when a
+  // send is accepted so sent text never lingers or re-hydrates into the field.
+  const draftHandle = useComposerDraft(draftKey({ kind: 'project', projectId }), draft, setDraft);
   const draftRef = React.useRef(draft);
   draftRef.current = draft;
   const pastesRef = React.useRef(pasted.pastes);
   pastesRef.current = pasted.pastes;
-  const { takePaste } = pasted;
+  const { takePaste, clear: clearPastes } = pasted;
   const handleChangeText = React.useCallback(
     (next: string) => {
       const kept = takePaste(draftRef.current, next);
@@ -543,13 +574,20 @@ function HomeComposer({
     if (submittingRef.current) return;
     submittingRef.current = true;
     try {
-      await onSubmit(draftRef.current, pastesRef.current);
+      const accepted = await onSubmit(draftRef.current, pastesRef.current);
+      if (accepted) {
+        draftHandle?.clearNow?.();
+        draftRef.current = '';
+        setDraft('');
+        clearPastes();
+        inputRef.current?.clear?.();
+      }
     } finally {
       requestAnimationFrame(() => {
         submittingRef.current = false;
       });
     }
-  }, [onSubmit]);
+  }, [onSubmit, draftHandle, clearPastes, inputRef]);
 
   // `/name` with no space yet opens the list, as in the thread composer. A pick
   // writes `/name ` into the draft; the send starts a session with it, as web does.
@@ -569,6 +607,7 @@ function HomeComposer({
       )}
       <Composer
         {...composer}
+        inputRef={inputRef}
         value={draft}
         onChangeText={handleChangeText}
         onSelectionChange={pasted.onSelectionChange}
@@ -576,6 +615,8 @@ function HomeComposer({
         onRemovePaste={pasted.remove}
         onOpenPaste={openPastedText}
         onSubmit={handleSubmit}
+        onVoiceCall={onVoiceCall}
+        voiceCallActive={voiceCallActive}
         placeholder="Ask anything"
       />
     </View>

@@ -17,7 +17,7 @@
  *    call-lock teardown on hang-up, unmount, or fatal error.
  */
 
-import { getAuthToken, platformConfig, stripTrailingSlashes } from '@kortix/sdk';
+import { authenticatedRequest, platformConfig, stripTrailingSlashes } from '@kortix/sdk';
 import {
   createAudioPlayer,
   requestRecordingPermissionsAsync,
@@ -89,11 +89,19 @@ export function useLiveVoiceCall({
   projectId,
   sessionId,
   agentName,
+  preparingSession = false,
+  sessionError = null,
+  onRetrySession,
+  isAr = false,
 }: {
   active: boolean;
   projectId?: string;
   sessionId?: string;
   agentName?: string | null;
+  preparingSession?: boolean;
+  sessionError?: MobileVoiceError | null;
+  onRetrySession?: () => void;
+  isAr?: boolean;
 }) {
   const [phase, setPhase] = useState<MobileVoicePhase>('connecting');
   const [muted, setMuted] = useState(false);
@@ -112,6 +120,8 @@ export function useLiveVoiceCall({
   const speakerOnRef = useRef(true);
   const languageRef = useRef<MobileVoiceLanguage>('codeswitch');
   const voiceIdRef = useRef<string | null>(null);
+  const isArRef = useRef(isAr);
+  isArRef.current = isAr;
   const phaseRef = useRef<MobileVoicePhase>('connecting');
   phaseRef.current = phase;
   const wsRef = useRef<WebSocket | null>(null);
@@ -284,16 +294,14 @@ export function useLiveVoiceCall({
     async (callId: string) => {
       if (!projectId || !sessionId) return;
       try {
-        const token = await getAuthToken().catch(() => null);
-        if (!token) return;
         const { httpBase } = resolveMobileApiUrls();
-        await fetch(
-          `${httpBase}/workspaces/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/voice/${encodeURIComponent(callId)}/end`,
-          {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}` },
-          },
-        ).catch(() => {});
+        const url = `${httpBase}/workspaces/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/voice/${encodeURIComponent(callId)}/end`;
+        const req = await authenticatedRequest(url).catch(() => null);
+        if (!req) return;
+        await fetch(req.url, {
+          method: 'POST',
+          headers: req.headers,
+        }).catch(() => {});
       } catch {
         // Best-effort cleanup.
       }
@@ -326,6 +334,19 @@ export function useLiveVoiceCall({
   useEffect(() => {
     if (!active) return;
 
+    if (sessionError) {
+      setError(sessionError);
+      setPhase('error');
+      return;
+    }
+
+    if (preparingSession && !sessionId) {
+      setError(null);
+      setPermissionNotice(null);
+      setPhase('connecting');
+      return;
+    }
+
     let disposed = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     let reconnectTries = 0;
@@ -355,11 +376,12 @@ export function useLiveVoiceCall({
 
     const connect = async (isReconnect: boolean) => {
       if (disposed) return;
+      const ar = isArRef.current;
       if (!projectId || !sessionId) {
         setError({
           code: 'NO_SESSION',
-          message: 'Open a session first to start a live voice call.',
-          retryable: false,
+          message: ar ? 'تعذر بدء الجلسة الصوتية. حاول مرة أخرى.' : 'Could not bind a session for live voice.',
+          retryable: Boolean(onRetrySession),
         });
         setPhase('error');
         return;
@@ -376,22 +398,29 @@ export function useLiveVoiceCall({
         setPhase('permission_denied');
         setError({
           code: 'MIC_PERMISSION_DENIED',
-          message: 'Microphone permission is required for live voice conversation.',
+          message: ar
+            ? 'مطلوب إذن الميكروفون لبدء المحادثة الصوتية المباشرة.'
+            : 'Microphone permission is required for live voice conversation.',
           retryable: true,
         });
         return;
       }
 
-      // 2) Authenticate with Kortix API and reserve server-side HUMAIN Voice session.
-      const token = await getAuthToken().catch(() => null);
+      // 2) Authenticate with Kortix API via @kortix/sdk and reserve server-side HUMAIN Voice session.
+      const { httpBase, wsOrigin } = resolveMobileApiUrls();
+      const startUrl = `${httpBase}/workspaces/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/voice/start`;
+      const authReq = await authenticatedRequest(startUrl).catch(() => null);
       if (disposed) return;
-      if (!token) {
-        setError({ code: 'AUTH_REQUIRED', message: 'Please sign in again to use live voice.', retryable: false });
+      if (!authReq) {
+        setError({
+          code: 'AUTH_REQUIRED',
+          message: ar ? 'يرجى تسجيل الدخول مجددًا لاستخدام الصوت المباشر.' : 'Please sign in again to use live voice.',
+          retryable: false,
+        });
         setPhase('error');
         return;
       }
 
-      const { httpBase, wsOrigin } = resolveMobileApiUrls();
       let startPayload: {
         call_id: string;
         ticket: string;
@@ -401,34 +430,45 @@ export function useLiveVoiceCall({
       };
 
       try {
-        const res = await fetch(
-          `${httpBase}/workspaces/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(sessionId)}/voice/start`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              agent: agentName ?? undefined,
-              language: languageRef.current,
-              voice_id: voiceIdRef.current ?? undefined,
-              replace_existing: true,
-            }),
+        const res = await fetch(authReq.url, {
+          method: 'POST',
+          headers: {
+            ...authReq.headers,
+            'Content-Type': 'application/json',
           },
-        );
+          body: JSON.stringify({
+            agent: agentName ?? undefined,
+            language: languageRef.current,
+            voice_id: voiceIdRef.current ?? undefined,
+            replace_existing: true,
+          }),
+        });
         const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
         if (!res.ok) {
           const code = typeof body.code === 'string' ? body.code : `HTTP_${res.status}`;
           const message =
-            typeof body.error === 'string'
-              ? body.error
-              : res.status === 402
-                ? 'Credits are exhausted. Add credits to continue.'
-                : res.status === 503
-                  ? 'Live voice is not configured on the server yet.'
-                  : 'Could not start live voice call.';
-          setError({ code, message, retryable: res.status >= 500 || res.status === 429 });
+            res.status === 404
+              ? ar
+                ? 'خادم Kortix المتصل لم ينشر مسار الصوت المباشر (/voice/start) بعد.'
+                : 'The connected Kortix API server has not deployed the live voice endpoint yet.'
+              : res.status === 503
+                ? ar
+                  ? 'خدمة HUMAIN Voice غير مهيأة على الخادم بعد (مفتاح HUMAIN_VOICE_API_KEY مطلوب على الخادم).'
+                  : 'HUMAIN Voice is not configured on the server yet (server-side HUMAIN_VOICE_API_KEY required).'
+                : res.status === 402
+                  ? ar
+                    ? 'الرصيد غير كافٍ. أضف رصيدًا للمتابعة.'
+                    : 'Credits are exhausted. Add credits to continue.'
+                  : res.status === 429
+                    ? ar
+                      ? 'عدد محاولات الاتصال الصوتي مرتفع. انتظر لحظة ثم حاول مجددًا.'
+                      : 'Too many voice call attempts. Please wait a moment.'
+                    : typeof body.error === 'string'
+                      ? body.error
+                      : ar
+                        ? 'تعذر بدء المكالمة الصوتية.'
+                        : 'Could not start live voice call.';
+          setError({ code, message, retryable: res.status >= 500 || res.status === 429 || res.status === 404 });
           setPhase('error');
           return;
         }
@@ -437,7 +477,12 @@ export function useLiveVoiceCall({
         if (disposed) return;
         setError({
           code: 'NETWORK_ERROR',
-          message: err instanceof Error ? err.message : 'Network error connecting to live voice.',
+          message:
+            err instanceof Error
+              ? err.message
+              : ar
+                ? 'تعذر الاتصال بخادم الصوت المباشر.'
+                : 'Network error connecting to live voice.',
           retryable: true,
         });
         setPhase('error');
@@ -574,7 +619,14 @@ export function useLiveVoiceCall({
           reconnectTimer = setTimeout(() => void connect(true), reconnectTries * 1200);
           return;
         }
-        setError((prev) => prev ?? { code: 'CONNECTION_LOST', message: 'Voice connection lost.', retryable: true });
+        setError(
+          (prev) =>
+            prev ?? {
+              code: 'CONNECTION_LOST',
+              message: isArRef.current ? 'انقطع الاتصال الصوتي.' : 'Voice connection lost.',
+              retryable: true,
+            },
+        );
         setPhase('error');
       };
     };
@@ -585,7 +637,21 @@ export function useLiveVoiceCall({
       disposed = true;
       teardown(true);
     };
-  }, [active, projectId, sessionId, agentName, attempt, configureAudioRouting, notifyServerEnd, playAccumulatedTts, stopMic, stopPlayback]);
+  }, [
+    active,
+    projectId,
+    sessionId,
+    agentName,
+    preparingSession,
+    sessionError,
+    onRetrySession,
+    attempt,
+    configureAudioRouting,
+    notifyServerEnd,
+    playAccumulatedTts,
+    stopMic,
+    stopPlayback,
+  ]);
 
   const toggleMute = useCallback(() => {
     const next = !mutedRef.current;
@@ -639,8 +705,12 @@ export function useLiveVoiceCall({
 
   const retry = useCallback(() => {
     setError(null);
+    if (!sessionId && onRetrySession) {
+      onRetrySession();
+      return;
+    }
     setAttempt((n) => n + 1);
-  }, []);
+  }, [sessionId, onRetrySession]);
 
   const endCall = useCallback(() => {
     stopMic();

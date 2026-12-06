@@ -607,7 +607,7 @@ export function useProjectSessionConnect(projectId: string, projectSessions: Pro
   }, [connectingProjectSessionId, goHome, projectId, refreshSessionLists]);
   return {
     connectingProjectSessionId, connectError, connectImage, connectStatusNote, restartingSession,
-    connectingRow, connectingFirstPrompt, connectingTitle, activeProjectSession,
+    connectingRow, connectingFirstPrompt, connectingTitle, activeProjectSession, activeProjectSessionId,
     openedThreadRef, openedProjectSessionIdsRef, pendingThreadFocusRef, returnThreadRef,
     isHomeRef, ensuringRef, navigateToSession, goHome, refreshSessionLists,
     firstPromptRef, freshSessionIdRef, erroredSessionRef, setConnectError, setConnectingProjectSessionId, showUpgradeForError,

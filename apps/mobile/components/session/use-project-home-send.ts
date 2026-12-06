@@ -149,6 +149,72 @@ export function useProjectHomeSend(
     ],
   );
 
+  // Live voice from ProjectHome (web parity with `useProjectHomeCall`): creates
+  // a real Kortix project session bound to the selected agent/model with no
+  // initial prompt, enters connecting state so the session owns the transcript,
+  // and hands back the committed `sessionId` for `/voice/start`.
+  const handleDashboardVoiceCall = useCallback(
+    async ({
+      agent,
+      model,
+    }: {
+      agent: string | null;
+      model: string | null;
+    }): Promise<
+      | { ok: true; sessionId: string }
+      | { ok: false; upgradeHandled: boolean; error: string }
+    > => {
+      if (!projectId) {
+        return { ok: false, upgradeHandled: false, error: 'No workspace selected.' };
+      }
+      try {
+        const mintedId = Crypto.randomUUID();
+        const sessionId = await createSessionCommitted(
+          {
+            create: (body) => createProjectSession.mutateAsync(body),
+            read: async (id) => {
+              const row = await getProjectSession(projectId, id, { showErrors: false });
+              listCreatedSession(queryClient, projectId, row);
+              return row;
+            },
+          },
+          {
+            session_id: mintedId,
+            ...(model ? { model } : {}),
+            ...(agent ? { agent_name: agent } : {}),
+          },
+        );
+        refreshSessionLists();
+        navigateToSession(null);
+        setConnectError(null);
+        erroredSessionRef.current = null;
+        freshSessionIdRef.current = sessionId;
+        setConnectingProjectSessionId(sessionId);
+        void requestPushPermissionOnce();
+        return { ok: true, sessionId };
+      } catch (err: any) {
+        if (showUpgradeForError(err)) {
+          return { ok: false, upgradeHandled: true, error: 'Upgrade required.' };
+        }
+        const message = err?.message || 'Failed to start live voice session.';
+        log.error('❌ [Project] Home voice session create failed:', message);
+        return { ok: false, upgradeHandled: false, error: message };
+      }
+    },
+    [
+      projectId,
+      createProjectSession,
+      queryClient,
+      navigateToSession,
+      setConnectError,
+      erroredSessionRef,
+      freshSessionIdRef,
+      setConnectingProjectSessionId,
+      showUpgradeForError,
+      refreshSessionLists,
+    ],
+  );
+
   // The model sheet's Agent tab `+` (thread and home alike): a new session on
   // the shared "configure a new agent" prompt, web's Agents page "New". Same
   // create + connecting path as a project-home send.
@@ -162,5 +228,5 @@ export function useProjectHomeSend(
       agent: null,
     });
   }, [handleDashboardSend]);
-  return { isDashboardSending, handleDashboardSend, handleCreateAgent };
+  return { isDashboardSending, handleDashboardSend, handleDashboardVoiceCall, handleCreateAgent };
 }

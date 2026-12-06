@@ -260,7 +260,10 @@ interface SessionPageProps {
   boundAgentName?: string | null;
   /** The project session row. Its model pin is the model the composer opens on. */
   projectSession?: { metadata?: Record<string, unknown> | null } | null;
-  /** True when the right drawer is currently open — swaps the grid icon for an X */
+  /** Launches the project-level LiveVoiceScreen for this thread's Kortix session. */
+  onStartLiveVoice?: (input: { sessionId: string; agentName?: string | null }) => void;
+  /** True while a project-level live voice call is active. */
+  liveVoiceActive?: boolean;
 }
 
 // Module-level empty values: a `?? []` default creates a new array on every
@@ -342,7 +345,7 @@ function readSavedScrollOffset(sessionId: string): number {
   return typeof saved?.scrollOffset === 'number' ? saved.scrollOffset : 0;
 }
 
-function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpenDrawer, onOpenRightDrawer, onRenamePress, sessionTitle, subAgentRelation: subAgentRelationValue, subAgents, onOpenProjectSession, onCreateAgent, boundAgentName, projectSession }: SessionPageProps) {
+function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpenDrawer, onOpenRightDrawer, onRenamePress, sessionTitle, subAgentRelation: subAgentRelationValue, subAgents, onOpenProjectSession, onCreateAgent, boundAgentName, projectSession, onStartLiveVoice, liveVoiceActive = false }: SessionPageProps) {
   const router = useRouter();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -584,13 +587,18 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   const [stopping, setStopping] = useState(false);
   const stoppingRef = useRef(false);
   const [liveVoiceOpen, setLiveVoiceOpen] = useState(false);
+  const voiceAgentNameRef = useRef<string | null>(null);
   const handleOpenLiveVoice = useCallback(() => {
+    if (onStartLiveVoice && projectSessionId) {
+      onStartLiveVoice({ sessionId: projectSessionId, agentName: voiceAgentNameRef.current });
+      return;
+    }
     setLiveVoiceOpen(true);
-  }, []);
+  }, [onStartLiveVoice, projectSessionId]);
   const handleCloseLiveVoice = useCallback(() => {
     setLiveVoiceOpen(false);
   }, []);
-  // Close live voice cleanly if switching sessions.
+  // Close local live voice fallback cleanly if switching sessions.
   useEffect(() => {
     setLiveVoiceOpen(false);
   }, [sessionId]);
@@ -1100,6 +1108,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   // through a ref that always calls the latest resolved config.
   const resolvedRef = useRef(resolved);
   resolvedRef.current = resolved;
+  voiceAgentNameRef.current = resolved.agent?.name ?? null;
 
   // A prompt the session actions sheet asks this thread to send (Open change
   // request): sent as the composer sends it — at once when idle, with the
@@ -2553,7 +2562,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
                 ? handleOpenLiveVoice
                 : undefined
             }
-            voiceCallActive={liveVoiceOpen}
+            voiceCallActive={Boolean(liveVoiceActive || liveVoiceOpen)}
             isBusy={isBusy}
             initialText={savedInputText}
             onTextChange={handleTextChange}
@@ -2624,7 +2633,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
         projectSessionId={projectSessionId}
       />
 
-      {liveVoiceOpen ? (
+      {!onStartLiveVoice && liveVoiceOpen ? (
         <LiveVoiceScreen
           visible
           projectId={projectId}

@@ -36,7 +36,7 @@
  */
 
 import React from 'react';
-import { Linking, ScrollView, View, type ScrollViewInstance } from 'react-native';
+import { Linking, ScrollView, View, type ScrollViewInstance, type TextInputInstance } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import {
   createSessionPrompt,
@@ -113,6 +113,8 @@ export function SessionConnecting({
   empty = false,
   projectId,
   projectSessionId,
+  onVoiceCall,
+  voiceCallActive = false,
 }: {
   /** The user's just-sent first message (a fresh send from project home), shown as the thread shows it. */
   firstMessage?: string;
@@ -147,6 +149,10 @@ export function SessionConnecting({
    */
   projectId?: string;
   projectSessionId?: string;
+  /** Starts a live voice conversation on this session while its sandbox wakes. */
+  onVoiceCall?: () => void;
+  /** True while a live voice call is already active. */
+  voiceCallActive?: boolean;
 }) {
   const { colorScheme } = useColorScheme();
   const participants = useSessionParticipants(projectId, projectSessionId).data;
@@ -176,6 +182,8 @@ export function SessionConnecting({
         messageAuthors={messageAuthors}
         projectId={projectId}
         projectSessionId={projectSessionId}
+        onVoiceCall={onVoiceCall}
+        voiceCallActive={voiceCallActive}
       />
     );
   }
@@ -189,6 +197,8 @@ export function SessionConnecting({
             statusLabel={statusLabel}
             projectId={projectId}
             projectSessionId={projectSessionId}
+            onVoiceCall={onVoiceCall}
+            voiceCallActive={voiceCallActive}
           />
         </FloatingComposerArea>
       </View>
@@ -264,6 +274,8 @@ export function SessionConnecting({
             statusLabel={statusLabel}
             projectId={projectId}
             projectSessionId={projectSessionId}
+            onVoiceCall={onVoiceCall}
+            voiceCallActive={voiceCallActive}
           />
         </FloatingComposerArea>
       )}
@@ -309,11 +321,15 @@ function WakingDockComposer({
   statusLabel,
   projectId,
   projectSessionId,
+  onVoiceCall,
+  voiceCallActive = false,
 }: {
   imageStep?: SessionImageStep | null;
   statusLabel?: string | null;
   projectId?: string;
   projectSessionId?: string;
+  onVoiceCall?: () => void;
+  voiceCallActive?: boolean;
 }) {
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -324,6 +340,7 @@ function WakingDockComposer({
   const [sending, setSending] = React.useState(false);
   const [queuedCount, setQueuedCount] = React.useState(0);
   const [queueError, setQueueError] = React.useState<string | null>(null);
+  const inputRef = React.useRef<TextInputInstance>(null);
   const canQueue = Boolean(projectId && projectSessionId);
 
   const handleSubmit = React.useCallback(async () => {
@@ -343,6 +360,7 @@ function WakingDockComposer({
         remintOnDelivery: true,
       });
       setDraft('');
+      inputRef.current?.clear?.();
       setQueuedCount((n) => n + 1);
     } catch (err) {
       setQueueError(err instanceof Error ? err.message : 'Could not queue message.');
@@ -379,10 +397,13 @@ function WakingDockComposer({
         ) : null}
         <View style={{ zIndex: 1 }} className="px-4 pb-3 pt-1">
           <Composer
+            inputRef={inputRef}
             value={draft}
             onChangeText={setDraft}
             onSubmit={() => void handleSubmit()}
             disabled={!canQueue || sending}
+            onVoiceCall={canQueue ? onVoiceCall : undefined}
+            voiceCallActive={voiceCallActive}
             onAttach={noop}
           />
         </View>
@@ -444,6 +465,8 @@ function SavedThread({
   messageAuthors,
   projectId,
   projectSessionId,
+  onVoiceCall,
+  voiceCallActive = false,
 }: {
   turns: SessionLogTurn[];
   imageStep?: SessionImageStep | null;
@@ -457,6 +480,8 @@ function SavedThread({
   restarting?: boolean;
   projectId?: string;
   projectSessionId?: string;
+  onVoiceCall?: () => void;
+  voiceCallActive?: boolean;
 }) {
   const insets = useSafeAreaInsets();
   const scrollRef = React.useRef<ScrollViewInstance>(null);
@@ -502,6 +527,8 @@ function SavedThread({
             statusLabel={statusLabel}
             projectId={projectId}
             projectSessionId={projectSessionId}
+            onVoiceCall={onVoiceCall}
+            voiceCallActive={voiceCallActive}
           />
         )}
       </FloatingComposerArea>

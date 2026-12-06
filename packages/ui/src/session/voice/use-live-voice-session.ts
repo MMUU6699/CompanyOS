@@ -239,14 +239,16 @@ export function useLiveVoiceSession({
         if (!res.ok) {
           const code = typeof body.code === 'string' ? body.code : `HTTP_${res.status}`;
           const message =
-            typeof body.error === 'string'
-              ? body.error
-              : res.status === 402
-                ? 'Credits are exhausted. Add credits to continue live voice.'
-                : res.status === 503
-                  ? 'Live voice is not configured on this server yet.'
-                  : 'Could not start the voice call.';
-          setError({ code, message, retryable: res.status >= 500 || res.status === 429 });
+            res.status === 404
+              ? 'The connected Kortix API server has not deployed the live voice endpoint yet.'
+              : res.status === 503
+                ? 'Live voice is not configured on this server yet.'
+                : res.status === 402
+                  ? 'Credits are exhausted. Add credits to continue live voice.'
+                  : typeof body.error === 'string'
+                    ? body.error
+                    : 'Could not start the voice call.';
+          setError({ code, message, retryable: res.status >= 500 || res.status === 429 || res.status === 404 });
           setPhase('error');
           return;
         }
