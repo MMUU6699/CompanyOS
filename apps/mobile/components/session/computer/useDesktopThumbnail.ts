@@ -3,11 +3,12 @@
  *
  * Fetches `GET /v1/p/:externalId/6901/screenshot` with Bearer auth (gated
  * strictly by `isTrustedProxyUrl`) ONLY while:
- *   1) the agent is actively using Browser,
+ *   1) the agent is actively using Browser or Desktop GUI,
  *   2) the app is in the foreground (`AppState === 'active'`), and
  *   3) the full `ComputerSheet` is NOT open.
  *
- * Never streams video while only the dock is visible.
+ * Validates both `content-type` and image magic bytes (`PNG` / `JPEG` / `WEBP`)
+ * so HTML error pages or empty buffers never render as a blank/black live frame.
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -17,7 +18,9 @@ import { authenticatedRequest } from '@kortix/sdk';
 import { API_URL } from '@/api/config';
 import { isTrustedProxyUrl } from '@/lib/utils/html-embed';
 
-import { arrayBufferToBase64 } from './base64';
+import { arrayBufferToBase64, detectValidImageMime } from './base64';
+
+export { detectValidImageMime };
 
 const THUMBNAIL_POLL_MS = 2_000; // 0.5 fps (strictly <= 1 fps)
 
@@ -32,7 +35,7 @@ export function useDesktopThumbnail(
   );
 
   // Retain the last real frame when polling pauses (`working -> ready`), so
-  // the ready window shows the last real frame dimmed; reset only when
+  // the miniature card shows the last real frame dimmed; reset only when
   // switching to a different sandbox URL.
   useEffect(() => {
     if (lastUrlRef.current !== screenshotUrl) {
@@ -69,12 +72,13 @@ export function useDesktopThumbnail(
         if (!alive) return;
         if (res.ok) {
           const buf = await res.arrayBuffer();
-          if (alive && buf.byteLength > 128) {
-            setUri(`data:image/png;base64,${arrayBufferToBase64(buf)}`);
+          const mime = detectValidImageMime(buf, res.headers?.get?.('content-type'));
+          if (alive && mime) {
+            setUri(`data:${mime};base64,${arrayBufferToBase64(buf)}`);
           }
         }
       } catch {
-        // Silent retry on next tick; dock falls back to browser wireframe.
+        // Silent retry on next tick; card falls back to honest non-image preview.
       }
       if (alive) {
         timer = setTimeout(() => void capture(), THUMBNAIL_POLL_MS);

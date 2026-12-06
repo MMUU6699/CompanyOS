@@ -357,7 +357,7 @@ function WakingDockComposer({
     const label = copy.waking;
     return {
       dotColor: queueError ? 'red' : 'amber',
-      dotAnimated: !queueError,
+      dotAnimated: false,
       pulseMode: queueError ? 'alert' : 'breathe',
       previewDimmed: false,
       label,

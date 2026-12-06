@@ -48,6 +48,7 @@ export type ComputerStepStatus = 'running' | 'completed' | 'error';
 
 export type ComputerStatus =
   | 'working'
+  | 'waiting'
   | 'idle'
   | 'waking'
   | 'stopped'
@@ -118,6 +119,13 @@ export interface ComputerStep {
 export interface DeriveComputerStateInput {
   turns: ReadonlyArray<SessionLogTurn>;
   isBusy: boolean;
+  /** True when the session is paused awaiting user input (pending question or permission). */
+  isWaitingForUser?: boolean;
+  /** Terminal error reported on the latest turn when the session is no longer running. */
+  turnError?: {
+    code?: string | null;
+    message?: string | null;
+  } | null;
   isOffline?: boolean;
   sandboxUrl?: string;
   sandboxStatus?: 'running' | 'active' | 'stopped' | 'archived' | 'error' | 'unknown' | null;
@@ -160,7 +168,7 @@ export type ComputerDockPreview =
   | { kind: 'mcp'; label: string; snippet?: string }
   | {
       kind: 'inactive';
-      reason: 'idle' | 'empty' | 'waking' | 'stopped' | 'offline' | 'error' | 'network_restricted';
+      reason: 'idle' | 'waiting' | 'empty' | 'waking' | 'stopped' | 'offline' | 'error' | 'network_restricted';
     };
 
 export interface ComputerDockView {
@@ -236,6 +244,7 @@ export interface ComputerCopy {
   computerTitle: string;
   computerTitleFor: (agentName?: string | null) => string;
   working: string;
+  waiting: string;
   idle: string;
   readySubtitle: string;
   inactive: string;
@@ -322,6 +331,7 @@ const EN_COPY: ComputerCopy = {
   computerTitle: "Kortix's computer",
   computerTitleFor: (name) => `${formatComputerOwnerName(name)}'s computer`,
   working: 'Working',
+  waiting: 'Waiting for you',
   idle: 'Ready',
   readySubtitle: 'Ready',
   inactive: 'Computer is inactive',
@@ -403,6 +413,7 @@ const AR_COPY: ComputerCopy = {
   computerTitle: 'حاسوب Kortix',
   computerTitleFor: (name) => `حاسوب ${formatComputerOwnerName(name)}`,
   working: 'يعمل الآن',
+  waiting: 'بانتظار ردك',
   idle: 'جاهز',
   readySubtitle: 'جاهز',
   inactive: 'الحاسوب غير نشط',
@@ -750,47 +761,62 @@ function extractBrowserScreenshot(
  * in the dock and blank orchestration cards in the sheet.
  */
 const EXCLUDED_ORCHESTRATION_TOOLS = new Set([
-  // Sub-agent / team / workflow orchestration
+  // Sub-agent / team / workflow delegation (not machine execution)
   'agent',
   'subagent',
   'task',
-  'task_create',
-  'task_update',
-  'task_list',
-  'task_get',
-  'task_stop',
   'send_message',
   'list_agents',
   'workflow',
   'workflow_run',
   'workflow_stop',
+  // Verified thread/sub-agent inspection & delegation session tools
+  'session_spawn',
+  'session_start_background',
+  'session_message',
+  'session_get',
+  'session_list',
+  'session_read',
+  'session_search',
+  'session_lineage',
   // Todo / plan / question
   'todowrite',
   'todo_write',
   'todoread',
   'todo_read',
   'question',
+  'ask',
   'ask_user',
-  // Memory & workspace control-plane admin (not machine execution)
+  // Memory, skill loading, & context-engine bookkeeping
   'memory',
   'kortix_memory',
+  'memory_search',
+  'mem_search',
+  'ltm_search',
+  'get_mem',
+  'skill',
+  'load_skill',
+  'use_skill',
+  'kortix_skills',
+  'prune',
+  'distill',
+  'compress',
+  'context_info',
+  // Account & workspace control-plane admin (not sandbox computer execution;
+  // note: kortix_connectors, kortix_apps, kortix_artifacts, and kortix_drives
+  // remain included because they execute external tools or sandbox deliverables)
   'kortix_schedules',
   'kortix_goals',
   'kortix_agents',
   'kortix_sessions',
-  'kortix_change_requests',
+  'kortix_people',
   'kortix_access',
+  'kortix_usage',
+  'kortix_change_requests',
   'kortix_secrets',
-  'kortix_apps',
-  'kortix_artifacts',
-  'kortix_drives',
   'kortix_marketplace',
-  'kortix_skills',
   'kortix_evals',
   'kortix_onboarding',
-  'skill',
-  'load_skill',
-  'use_skill',
 ]);
 
 const TERMINAL_TOOLS = new Set([
@@ -802,6 +828,7 @@ const TERMINAL_TOOLS = new Set([
   'pty_read',
   'pty_write',
   'pty_kill',
+  'codemode',
 ]);
 
 const BROWSER_TOOLS = new Set([
@@ -820,10 +847,13 @@ const FILE_TOOLS = new Set([
   'edit',
   'morph_edit',
   'multiedit',
+  'notebookedit',
   'apply_patch',
+  'patch',
   'glob',
   'grep',
   'list',
+  'ls',
 ]);
 
 const WEB_SEARCH_TOOLS = new Set([
@@ -835,14 +865,35 @@ const WEB_SEARCH_TOOLS = new Set([
 ]);
 
 function normalizeToolName(name: string): string {
-  return name.trim().toLowerCase().replace(/^oc[-_]/, '');
+  return name.trim().toLowerCase().replace(/^oc[-_]/, '').replace(/-/g, '_');
 }
 
-/** True when a tool call is orchestration/meta rather than computer execution. */
+const EXCLUDED_TOOL_KINDS = new Set([
+  'subagent',
+  'task',
+  'delegate',
+  'workflow',
+  'todo',
+  'todowrite',
+  'question',
+  'memory',
+  'skill',
+  'context',
+  'retired',
+]);
+
+/** True when a tool call is delegation/orchestration/bookkeeping rather than computer execution. */
 export function isOrchestrationTool(toolName: string, kind?: string): boolean {
   const norm = normalizeToolName(toolName);
+  // Real browser tools (e.g. `agent-browser` / `agent_browser`) are always computer activity.
+  if (BROWSER_TOOLS.has(norm) || norm.startsWith('browser_') || norm.startsWith('playwright_')) {
+    return false;
+  }
   if (EXCLUDED_ORCHESTRATION_TOOLS.has(norm)) return true;
-  if (kind === 'subagent' || kind === 'task' || kind === 'todo' || kind === 'question') return true;
+  if (norm.startsWith('agent_') || norm.startsWith('task_') || norm.startsWith('integration_')) {
+    return true;
+  }
+  if (kind && EXCLUDED_TOOL_KINDS.has(kind)) return true;
   return false;
 }
 
@@ -1457,6 +1508,28 @@ export function deriveComputerState(input: DeriveComputerStateInput): ComputerSt
     return { ...base, status: 'stopped', error: null };
   }
 
+  // Waiting for user input (pending question or permission approval) ALWAYS stops
+  // the active Working state even if the underlying runtime turn is still open.
+  if (input.isWaitingForUser) {
+    return { ...base, status: 'waiting', error: null };
+  }
+
+  const lastTurn = input.turns.length > 0 ? input.turns[input.turns.length - 1] : null;
+  const effectiveTurnError = input.turnError ?? lastTurn?.error ?? null;
+  if (!input.isBusy && !hasRunningStep && effectiveTurnError) {
+    const isAr = Boolean(input.locale && input.locale.toLowerCase().startsWith('ar'));
+    return {
+      ...base,
+      status: 'error',
+      error: {
+        code: effectiveTurnError.code ?? 'TURN_ERROR',
+        title: isAr ? 'حدث خطأ' : 'Error',
+        message: effectiveTurnError.message || (isAr ? 'توقّف التنفيذ بسبب خطأ.' : 'Execution stopped with an error.'),
+        action: 'retry',
+      },
+    };
+  }
+
   if (input.isBusy || hasRunningStep) {
     return { ...base, status: 'working', error: null };
   }
@@ -1568,11 +1641,11 @@ function buildMiniPreview(state: ComputerState, liveScreenshotUri?: string | nul
     return { kind: 'inactive', reason: state.status };
   }
 
-  // In `empty` or `idle` (ready): show the last real desktop frame if we have
-  // one, otherwise the last real step surface, otherwise an honest monitor glyph.
+  // In `empty`, `idle`, or `waiting`: show the last real desktop frame if we have
+  // one, otherwise the last real step surface, otherwise an honest monitor placeholder.
   const step = state.activeStep;
   if (!step) {
-    if (liveScreenshotUri && (state.status === 'empty' || state.status === 'idle')) {
+    if (liveScreenshotUri && (state.status === 'empty' || state.status === 'idle' || state.status === 'waiting')) {
       return {
         kind: 'browser',
         host: '',
@@ -1581,7 +1654,14 @@ function buildMiniPreview(state: ComputerState, liveScreenshotUri?: string | nul
     }
     return {
       kind: 'inactive',
-      reason: state.status === 'network_restricted' ? 'network_restricted' : state.status === 'empty' ? 'empty' : 'idle',
+      reason:
+        state.status === 'network_restricted'
+          ? 'network_restricted'
+          : state.status === 'waiting'
+            ? 'waiting'
+            : state.status === 'empty'
+              ? 'empty'
+              : 'idle',
     };
   }
 
@@ -1677,6 +1757,23 @@ export function deriveComputerDockView(
         preview,
       };
     }
+    case 'waiting': {
+      const label = translate(locale, t, 'computer.waiting', copy.waiting);
+      const detail = state.activeStep?.humanDetail ?? null;
+      return {
+        dotColor: 'amber',
+        dotAnimated: false,
+        pulseMode: 'steady',
+        previewDimmed: true,
+        label,
+        detail,
+        stepCount,
+        canOpenLiveDesktop: hasDesktop,
+        canWake: false,
+        accessibilityLabel: buildDockAccessibilityLabel(copy, label, detail, stepCount),
+        preview,
+      };
+    }
     case 'network_restricted': {
       const label = translate(locale, t, 'computer.networkRestricted', copy.networkRestricted);
       const detail = state.restrictedHost ?? null;
@@ -1704,7 +1801,7 @@ export function deriveComputerDockView(
       const detail = copy.wakingQueued(queuedCount);
       return {
         dotColor: 'amber',
-        dotAnimated: true,
+        dotAnimated: false,
         pulseMode: 'breathe',
         previewDimmed: false,
         label,

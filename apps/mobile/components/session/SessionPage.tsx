@@ -2445,6 +2445,8 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
           unreachable status; keep LiveUpdatesPausedPill when the stream pauses. */}
       {(() => {
         const dockVisible = !hasQuestion && shouldShowComputerDock({ turns, isBusy, sandboxUrl });
+        const isWaitingForUser = hasQuestion || pendingPermissions.length > 0;
+        const lastTurnError = turns.length > 0 ? turns[turns.length - 1]?.error ?? null : null;
         return (
           <>
             {!hasQuestion && liveUpdates.paused && (
@@ -2459,6 +2461,8 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
                   sessionId={sessionId}
                   turns={turns}
                   isBusy={isBusy}
+                  isWaitingForUser={isWaitingForUser}
+                  turnError={lastTurnError}
                   sandboxUrl={sandboxUrl}
                   queuedCount={queuedMessages.length}
                   projectId={projectId}

@@ -46,16 +46,23 @@ function makeTurn(id: string, blocks: ToolCallBlock[], live = false): SessionLog
 }
 
 describe('computer-steps pure reducer & mapper', () => {
-  test('excludes orchestration/meta tools (agent, subagent, memory, todo, schedules, skills) and empty blank cards', () => {
-    const orchestrationNames = [
+  test('classifies delegation/orchestration vs real computer tools by actual behavior and prevents blank cards', () => {
+    const excludedNames = [
       'agent',
       'subagent',
+      'agent_spawn',
+      'agent_task',
+      'agent_message',
+      'agent_status',
       'task',
       'task_create',
       'task_stop',
       'send_message',
       'list_agents',
       'workflow',
+      'session_spawn',
+      'session_read',
+      'session_get',
       'todowrite',
       'question',
       'kortix_memory',
@@ -63,10 +70,32 @@ describe('computer-steps pure reducer & mapper', () => {
       'kortix_goals',
       'kortix_agents',
       'kortix_sessions',
+      'kortix_people',
+      'kortix_usage',
+      'prune',
       'skill',
     ];
-    for (const name of orchestrationNames) {
+    for (const name of excludedNames) {
       expect(isOrchestrationTool(name)).toBe(true);
+    }
+
+    // Real computer / external / sandbox tools must NOT be blanket-excluded
+    const includedComputerTools = [
+      'agent-browser',
+      'agent_browser',
+      'bash',
+      'read',
+      'write',
+      'edit',
+      'codemode',
+      'kortix_connectors',
+      'kortix_apps',
+      'kortix_artifacts',
+      'kortix_drives',
+      'mcp__github__list_issues',
+    ];
+    for (const name of includedComputerTools) {
+      expect(isOrchestrationTool(name)).toBe(false);
     }
 
     const turns = [
@@ -74,6 +103,7 @@ describe('computer-steps pure reducer & mapper', () => {
         'turn-orch',
         [
           makeToolCall({ id: 'a1', name: 'agent', input: { prompt: 'do work' }, status: 'running', result: undefined }),
+          makeToolCall({ id: 'a2', name: 'agent_spawn', input: { task: 'sub work' }, status: 'running', result: undefined }),
           makeToolCall({ id: 'm1', name: 'kortix_memory', input: { action: 'save' } }),
           makeToolCall({ id: 't1', name: 'todowrite', input: { todos: [] } }),
           makeToolCall({ id: 's1', name: 'send_message', input: { to: 'writer' } }),
@@ -106,6 +136,64 @@ describe('computer-steps pure reducer & mapper', () => {
     expect(dock.dotAnimated).toBe(true);
     expect(dock.previewDimmed).toBe(false);
     expect(dock.preview.kind).toBe('inactive');
+  });
+
+  test('drives Ready -> Working -> Waiting -> Completed -> Error transitions with Manus animation strictly gated to Working', () => {
+    const sandboxUrl = 'https://api.example/v1/p/abc/8000';
+    const bashTurn = [
+      makeTurn(
+        'turn-1',
+        [
+          makeToolCall({
+            id: 'sh1',
+            name: 'bash',
+            kind: 'shell',
+            input: { command: 'ls -la' },
+            status: 'complete',
+            result: { content: [{ type: 'text', text: 'README.md\npackage.json' }], is_error: false },
+          }),
+        ],
+        false,
+      ),
+    ];
+
+    // 1. Ready (empty) -> static green, NOT animated
+    const readyEmpty = deriveComputerDockView(deriveComputerState({ turns: [], isBusy: false, sandboxUrl }), 'en');
+    expect(readyEmpty.label).toBe('Ready');
+    expect(readyEmpty.dotColor).toBe('green');
+    expect(readyEmpty.dotAnimated).toBe(false);
+    expect(readyEmpty.pulseMode).toBe('steady');
+
+    // 2. Working -> blue animated Manus Lottie
+    const working = deriveComputerDockView(deriveComputerState({ turns: bashTurn, isBusy: true, sandboxUrl }), 'en');
+    expect(working.dotColor).toBe('blue');
+    expect(working.dotAnimated).toBe(true);
+    expect(working.pulseMode).toBe('heartbeat');
+
+    // 3. Waiting for user (pending permission/question even while isBusy is still true) -> stops animation
+    const waiting = deriveComputerDockView(
+      deriveComputerState({ turns: bashTurn, isBusy: true, isWaitingForUser: true, sandboxUrl }),
+      'en',
+    );
+    expect(waiting.label).toBe('Waiting for you');
+    expect(waiting.dotColor).toBe('amber');
+    expect(waiting.dotAnimated).toBe(false);
+    expect(waiting.pulseMode).toBe('steady');
+
+    // 4. Completed -> Ready, static green, NOT animated
+    const completed = deriveComputerDockView(deriveComputerState({ turns: bashTurn, isBusy: false, sandboxUrl }), 'en');
+    expect(completed.label).toBe('Ready');
+    expect(completed.dotColor).toBe('green');
+    expect(completed.dotAnimated).toBe(false);
+
+    // 5. Error (latest turn errored, not busy) -> static red, NOT animated
+    const erroredTurn = [
+      { ...bashTurn[0], error: { code: 'PROVIDER_ERROR', message: 'Model failed' } } as unknown as SessionLogTurn,
+    ];
+    const errored = deriveComputerDockView(deriveComputerState({ turns: erroredTurn, isBusy: false, sandboxUrl }), 'en');
+    expect(errored.dotColor).toBe('red');
+    expect(errored.dotAnimated).toBe(false);
+    expect(errored.pulseMode).toBe('alert');
   });
 
   test('classifies env-prefixed agent-browser, xdg-open, playwright as Browser and other shell as Terminal', () => {
@@ -204,7 +292,7 @@ describe('computer-steps pure reducer & mapper', () => {
     });
     const wakingDock = deriveComputerDockView(wakingState, 'en', undefined, null, 2);
     expect(wakingDock.dotColor).toBe('amber');
-    expect(wakingDock.dotAnimated).toBe(true);
+    expect(wakingDock.dotAnimated).toBe(false);
     expect(wakingDock.pulseMode).toBe('breathe');
     expect(wakingDock.label).toBe('Waking the computer');
     expect(wakingDock.detail).toBe('2 queued');
