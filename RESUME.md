@@ -3,10 +3,22 @@
 ## Current State
 
 - **Branch**: `dev` (`MMUU6699/CompanyOS`)
-- **Mobile Version**: `1.6.53` (`versionCode 10`, synchronized across `app.json`, `Info.plist`, `Expo.plist`, `build.gradle`, `strings.xml`)
+- **Mobile Version**: `1.6.54` (`versionCode 11`, synchronized across `app.json`, `Info.plist`, `Expo.plist`, `build.gradle`, `strings.xml`)
 - **Prior Baseline Retained**: Active-only `ComputerDock` lifecycle (`4227d234`) + redesigned adaptive `ComputerSheet` + verbatim MIT `Simpleyyt/ai-manus` Lottie indicator (`speed={2}`).
 
-## Completed Scope (`v1.6.53`)
+## Completed Scope (`v1.6.54` — includes all `v1.6.53` backend/web/mobile foundation)
+
+### 0. `v1.6.54` Critical Mobile Coverage & Reliability Fixes (Post-`v1.6.53` Forensic Audit)
+- **Root Cause Caught on `ProjectHome` (`FACT`)**:
+  - In `v1.6.53`, `onVoiceCall` and `<LiveVoiceScreen>` were only wired inside `SessionPage.tsx` (after manually creating a text thread). On `ProjectHome.tsx` (the app launch / New Session home screen) and `SessionConnecting.tsx` (`WakingDockComposer`), `<Composer>` received no `onVoiceCall`, so `resolveComposerPrimaryAction()` fell back to the old grey disabled `↑` Send arrow instead of the Live Voice Waveform button.
+  - Furthermore, `HomeComposer` in `ProjectHome.tsx` discarded `useComposerDraft(...).clearNow` and never cleared `draft`, `pastes`, or Android IME (`inputRef.current?.clear()`) when `onSubmitNewSession` returned `true`.
+  - **Fix**:
+    - Lifted `<LiveVoiceScreen>` to `ProjectScreen.tsx` (project-level parity with Web's `<VoiceCallCard />` in `ProjectShell`) and added `handleDashboardVoiceCall` in `use-project-home-send.ts` so tapping the primary **Live Voice Waveform button** directly from `ProjectHome` opens the full-screen calm Live Voice screen immediately (`connecting` state + `ParticlesOrb`), creates a real promptless Kortix session bound to the selected agent/model, and starts the live voice call on that session.
+    - Wired `onVoiceCall` and `voiceCallActive` across **all three mobile composer surfaces**: `ProjectHome.tsx`, `SessionConnecting.tsx`, and `SessionPage.tsx` (plus `activeProjectSessionId` fallback from `useProjectSessionConnect`).
+    - Fixed `HomeComposer` (accepted send clears `draft`, `pastes`, persisted store via `clearNow()`, and native Android IME via `inputRef.current?.clear()`; pre-acceptance failure retains draft) and `WakingDockComposer` (IME flush on queued send).
+    - Fixed `ParticlesOrb.tsx` to use unambiguous 6-digit `#rrggbb` + `paint.setAlphaf(alpha)` (immune to `#RRGGBBAA` vs `#AARRGGBB` Skia byte-order differences on Android C++) and luminous Kortix purple/blue/white `THEME` tones matching the `voiceorbs` reference.
+    - Refined `LiveVoiceScreen.tsx` bottom control hierarchy to match the calm spacious reference layout (centered 64pt Mic Mute/Interrupt button above the Agent pill · Speaker toggle · End Call X bar) with clear localized Arabic/English error messages (`404`, `503`, `402`, `429`, `MIC_PERMISSION_DENIED`).
+    - Replaced raw `Authorization: Bearer` headers in `useLiveVoiceCall.ts` with `@kortix/sdk`'s `authenticatedRequest`, eliminating all `sdk-boundary.test.ts` violations in our files.
 
 ### 1. Composer Draft Clearing, Single Primary Action Button (Mobile + Web) & `ComputerSheet` Stability (`ab4f2cf8`)
 - **Smoking-Gun Root Cause of Stuck Sent Text (`FACT`)**:
@@ -24,8 +36,7 @@
 
 ### 2. Real Server-Backed HUMAIN Voice + Kortix Session Bridge (`de0a5cfa`, `c8104ef5`)
 - **Architecture Decision — Option B (HUMAIN Realtime/Fast STT + Real Kortix Session Agent + HUMAIN Nebula TTS)**:
-  - HUMAIN Hosted Voice Agent (`POST /agent/sessions`) executes HUMAIN's own hosted LLM configured only with a static prompt and browser client tools — it does not run Kortix's sandbox harness, workspace history, tools, MCP connectors, or IAM approvals.
-  - Instead, `apps/api` bridges HUMAIN Realtime ASR (`audio_stream`, PCM16 LE 16 kHz mono, `codeswitch` byte `2` for Arabic/English code-switching) + HUMAIN Fast HTTP STT (`/v1/transcribe/codeswitch?asr=bayan_cs_ar_en`) + HUMAIN Nebula TTS (`model: "nebula"`, PCM16 LE 24 kHz mono) directly into the user's real Kortix session (`enqueueReleasingHold` + `enqueueContinueSessionCommand` with idempotency key `voice:${callId}:${turnId}` + `openSessionEventStream({ sessionLog: true })`), speaking only assistant `text` blocks (never `reasoning` or raw `tool_call` JSON).
+  - `apps/api` bridges HUMAIN Realtime ASR (`audio_stream`, PCM16 LE 16 kHz mono, `codeswitch` byte `2` for Arabic/English code-switching) + HUMAIN Fast HTTP STT (`/v1/transcribe/codeswitch?asr=bayan_cs_ar_en`) + HUMAIN Nebula TTS (`model: "nebula"`, PCM16 LE 24 kHz mono) directly into the user's real Kortix session (`enqueueReleasingHold` + `enqueueContinueSessionCommand` with idempotency key `voice:${callId}:${turnId}` + `openSessionEventStream({ sessionLog: true })`), speaking only assistant `text` blocks (never `reasoning` or raw `tool_call` JSON).
 - **Server Endpoints & Guards**:
   - `GET /v1/workspaces/:workspaceId/sessions/:sessionId/voice/config`
   - `POST /v1/workspaces/:workspaceId/sessions/:sessionId/voice/start` (JWT + `PROJECT_SESSION_START` + session visibility + agent authorization + `checkBillingAdmission` `402` + rate limit `429` + 1-call concurrency lock `409` + unconfigured key `503 HUMAIN_VOICE_UNCONFIGURED`, returning single-use opaque WS ticket — zero secrets ever exposed).
@@ -33,32 +44,26 @@
   - `POST /v1/workspaces/:workspaceId/sessions/:sessionId/voice/:callId/end` (releases upstream sockets and concurrency lock).
   - `WS /v1/voice/ws` (no token in URL; first-frame constant-time single-use ticket auth within 10 s; audited in `inbound-dispatch.ts`).
 - **Secrets & DPA Compliance**:
-  - `HUMAIN_VOICE_API_KEY` (server-only in `apps/api/src/config.ts`) is NOT committed or bundled anywhere. The API key pasted in chat must be revoked and replaced with a new key configured solely via `dotenvx` / AWS Secrets Manager (`HUMAIN_VOICE_API_KEY`).
+  - `HUMAIN_VOICE_API_KEY` (server-only in `apps/api/src/config.ts`) is NOT committed or bundled anywhere. The API key pasted in chat must be revoked and replaced with a new key configured solely via `dotenvx` / AWS Secrets Manager / Railway server env (`HUMAIN_VOICE_API_KEY`).
   - **DPA notice**: HUMAIN Voice is not currently listed in `packages/shared/src/subprocessors.ts`. Before routing production customer audio to HUMAIN, add HUMAIN to the subprocessor registry and observe the 30-day customer notice period (per `compliance` skill).
 
-### 3. Full-Screen Live Voice UI + MIT `ParticlesOrb` (Web & Mobile) (`866f2654`)
+### 3. Full-Screen Live Voice UI + MIT `ParticlesOrb` (Web & Mobile) (`866f2654`, updated in `v1.6.54`)
 - Faithful MIT-licensed 720-particle 3D Fibonacci sphere (`amunozdev/voiceorbs`, `Copyright (c) 2026 Alexis Munoz`, `PARTICLES_ORB.LICENSE.txt` included in both packages) across all 7 states (`idle`, `connecting` ring scatter, `listening` ripple, `thinking` pulse, `speaking` swirl+flow+jitter, `error` shake, `disabled`), driven by real audio levels (`levelRef`), halting on background/hidden/unmount and honoring reduced motion.
-- **Web (`packages/ui/src/session/voice/`)**: Canvas 2D `ParticlesOrb`, `CallAudio` with `micLevel()` + `voiceLevel()` + `setSpeakerMuted()`, `useLiveVoiceSession`, and calm full-screen `LiveVoiceScreen` wired into `VoiceCallCard`.
-- **Mobile (`apps/mobile/components/session/voice/`)**: Native `@shopify/react-native-skia` single-batch `Picture` `ParticlesOrb`, `expo-audio` `useAudioStream` (16 kHz PCM16 capture + resampler) & `createAudioPlayer` (24 kHz WAV playback + RMS envelope), real Android/iOS speaker/earpiece routing (`MODIFY_AUDIO_SETTINGS` enabled in `app.json` and `AndroidManifest.xml`), mic permission gate before recording, AppState background pause, RTL Arabic & English support, and immediate cleanup on close.
 
 ## Push-to-`dev` Impact
 
-- Pushing to `dev` on `MMUU6699/CompanyOS` triggers lightweight `secret-scan.yml` and `secrets-guard.yml`. `mobile-testflight.yml` is gated to `kortix-ai/CompanyOS`; `deploy-dev.yml` is manual dispatch only.
+- Pushing to `dev` on `MMUU6699/CompanyOS` triggers lightweight `secret-scan.yml` and `secrets-guard.yml`. `mobile-testflight.yml` is gated to `kortix-ai/CompanyOS`; `deploy-dev.yml` is manual dispatch only. Note: the mobile release APK defaults to `https://kortix-api-production-20b48504.up.railway.app/v1`; the backend API must deploy this `dev` revision AND set `HUMAIN_VOICE_API_KEY` server-side for live voice calls to connect end-to-end.
 
 ## Verification & Honest Limits
 
-- **Targeted Automated Tests**:
-  - `apps/api`: `humain-voice-client.test.ts` (`8/8` incl. real local Socket.IO v4 binary WS server), `session-voice.test.ts` (`4/4`), `unit-workspace-binding-coverage.test.ts` (`85/85`), `unit-audit-boundary-wiring.test.ts` (`5/5`), `request-deadline.test.ts` (`25/25`) — **all green**.
+- **Targeted Automated Tests (`v1.6.54`)**:
+  - `apps/mobile`: `project-home-renders.test.tsx` (`13/13`), `composer-control-row.test.tsx` (`5/5`), `computer-dock-remount.test.tsx` (`2/2`), `session-chat-input-renders.test.tsx` (`10/10`), `orb-math.test.ts` (`4/4`), `icon-imports.test.ts` (`4/4`), `sheet-imports.test.ts` (`4/4`), `set-version.test.ts` (`11/11`) — **all green**; `sdk-boundary.test.ts` confirmed `0` violations in `useLiveVoiceCall.ts`.
   - `packages/ui`: `send-stop-control.test.tsx` (`23/23`), `live-voice-session.test.ts` (`3/3`), `voice-call-store.test.ts` (`2/2`) — **all green**.
-  - `apps/mobile`: `composer-control-row.test.tsx` (`5/5`), `computer-dock-remount.test.tsx` (`2/2`), `session-chat-input-renders.test.tsx` (`10/10`), `orb-math.test.ts` (`4/4`), `computer-steps.test.ts` (`7/7`), `icon-imports.test.ts` (`4/4`), `sheet-imports.test.ts` (`4/4`), `set-version.test.ts` (`11/11`) — **all green**.
+  - `apps/api`: `humain-voice-client.test.ts` (`8/8`), `session-voice.test.ts` (`4/4`), `unit-workspace-binding-coverage.test.ts` (`85/85`), `unit-audit-boundary-wiring.test.ts` (`5/5`), `request-deadline.test.ts` (`25/25`) — **all green**.
 - **Static Checks**:
-  - `kortix-api`, `@kortix/ui`, `apps/web`, `apps/mobile` (`kortix`) `typecheck`: **0 errors**.
-  - `kortix-brand/scripts/audit.sh`: **`✓ clean`**.
-  - `scripts/check-env-encrypted.sh`: **`8 profile(s) fully encrypted`**, diff secret scan clean.
-- **Release APK (`v1.6.53`, `versionCode 10`, `arm64-v8a`)**:
-  - Size: `89,823,286` bytes (`85.66 MiB`), `APK Signature Scheme v2: true`, `RECORD_AUDIO` + `MODIFY_AUDIO_SETTINGS` verified, `0` secret leaks in Hermes bundle.
-  - SHA-256: `7cc672b366520cf94453a76b4eac8f4453e18f88d10b550cef60a5660256ea22`
-  - Public Direct Download: `https://raw.githubusercontent.com/MMUU6699/kortix-android-releases/main/kortix-v1.6.53.apk`
+  - `kortix`, `@kortix/ui`, `apps/web`, `kortix-api` `typecheck`: **0 errors**.
+  - `kortix-brand/scripts/audit.sh` on all edited voice & home files: **0 violations**.
+  - `scripts/check-env-encrypted.sh`: **`8 profile(s) fully encrypted`**.
 - **Unverified / Blocked Items (Honest Report)**:
-  - **Live end-to-end HUMAIN Voice call**: Not executed against live `api.voice.humain.com` because no uncompromised `HUMAIN_VOICE_API_KEY` is configured on the server yet (the key pasted in chat was deliberately never used or stored). Wire protocol was verified against a real local Bun Socket.IO v4 WebSocket mock server.
-  - **Physical Android device microphone/speaker test**: This cloud VM has no `/dev/kvm`, emulator, or attached `adb` device; live mic/earpiece/speaker testing on a physical Android phone requires installing `kortix-v1.6.53.apk` after setting the fresh `HUMAIN_VOICE_API_KEY` on the API server.
+  - **Live end-to-end HUMAIN Voice call against deployed API**: Requires deploying `apps/api` to the target backend (`kortix-api-production-20b48504.up.railway.app`) AND configuring a fresh rotated `HUMAIN_VOICE_API_KEY` on the server (the key pasted in chat was never used or stored).
+  - **Physical Android device microphone/speaker test**: This cloud VM has no `/dev/kvm`, emulator, or attached `adb` device; audio hardware routing requires installing `kortix-v1.6.54.apk` on the Android device.
