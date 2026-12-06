@@ -1,0 +1,484 @@
+/**
+ * Full-duplex WebSocket endpoint for Live Voice calls: `wss://<api>/v1/voice/ws`.
+ *
+ * Security & Lifecycle:
+ * - Upgrade carries NO bearer token or API key in the URL.
+ * - First frame must be `{ type: 'auth', call_id, ticket }` within 10 s,
+ *   using the single-use opaque ticket returned by `POST .../voice/start`
+ *   (which already verified user JWT, workspace/session/agent IAM & billing).
+ * - Client streams binary PCM16 LE 16 kHz mono frames -> HUMAIN Realtime ASR
+ *   (`audio_stream`, Arabic/English/Codeswitch).
+ * - Finalized user utterances run through the user's real Kortix session
+ *   (`runSessionVoiceTurn`), and assistant replies stream sentence-by-sentence
+ *   through HUMAIN Nebula TTS (`tts` -> binary PCM16 LE 24 kHz mono) back to
+ *   the client.
+ * - Disconnect, error, idle timeout, or `{ type: 'end' }` immediately closes
+ *   the upstream HUMAIN socket, aborts any in-flight turn/TTS, and releases
+ *   the active-call concurrency lock.
+ */
+
+import { randomUUID } from 'node:crypto';
+import { logger } from '../../lib/logger';
+import { clientKeyFromHeaders } from '../../shared/client-ip';
+import { tunnelRateLimiter } from '../../tunnel/core/rate-limiter';
+import {
+  HUMAIN_ASR_SAMPLE_RATE,
+  HUMAIN_TTS_SAMPLE_RATE,
+  HumainVoiceError,
+  connectHumainSocket,
+  createHumainRealtimeAsrStream,
+  sanitizeTextForSpeech,
+  synthesizeHumainTtsStream,
+  type HumainRealtimeAsrHandle,
+  type VoiceLanguage,
+} from './humain-voice-client';
+import {
+  consumeVoiceWsTicket,
+  endVoiceCall,
+  runSessionVoiceTurn,
+  touchVoiceCall,
+  type ActiveVoiceCall,
+} from './session-voice-bridge';
+import type { SocketIoWsClient } from './socketio-ws';
+
+const VOICE_AUTH_TIMEOUT_MS = 10_000;
+const MAX_JSON_FRAME_BYTES = 32 * 1024;
+const MAX_AUDIO_FRAME_BYTES = 512 * 1024;
+const BAD_AUTH_CLOSE = 4001;
+
+export interface VoiceWsSocket {
+  data: VoiceWsData;
+  send: (data: string | Uint8Array | ArrayBuffer) => void;
+  close: (code?: number, reason?: string) => void;
+}
+
+export interface VoiceWsData {
+  type: 'session-voice';
+  authTimer?: ReturnType<typeof setTimeout>;
+  call?: ActiveVoiceCall;
+  humainSocket?: SocketIoWsClient;
+  asr?: HumainRealtimeAsrHandle;
+  activeTurnAbort?: AbortController;
+  ttsQueue: string[];
+  ttsRunning: boolean;
+  turnInFlight: boolean;
+  currentTurnId: string | null;
+  pendingUserText: string;
+  closed: boolean;
+}
+
+export function prepareVoiceWsUpgrade(
+  headers: Headers,
+): { ok: true; data: VoiceWsData } | { ok: false; status: number; message: string } {
+  const client = clientKeyFromHeaders((name) => headers.get(name));
+  const check = tunnelRateLimiter.check('wsConnectIp', `voice:${client}`);
+  if (!check.allowed) {
+    return { ok: false, status: 429, message: 'Too many voice connection attempts' };
+  }
+  return {
+    ok: true,
+    data: {
+      type: 'session-voice',
+      ttsQueue: [],
+      ttsRunning: false,
+      turnInFlight: false,
+      currentTurnId: null,
+      pendingUserText: '',
+      closed: false,
+    },
+  };
+}
+
+function sendJson(ws: VoiceWsSocket, payload: Record<string, unknown>): void {
+  if (ws.data.closed) return;
+  try {
+    ws.send(JSON.stringify(payload));
+  } catch {
+    // Ignore sends to closing sockets.
+  }
+}
+
+function safeClose(ws: VoiceWsSocket, code: number, reason: string): void {
+  try {
+    ws.close(code, reason);
+  } catch {
+    // Already closed.
+  }
+}
+
+function cleanupWs(ws: VoiceWsSocket, reason = 'ws_closed'): void {
+  if (ws.data.closed) return;
+  ws.data.closed = true;
+  if (ws.data.authTimer) {
+    clearTimeout(ws.data.authTimer);
+    ws.data.authTimer = undefined;
+  }
+  ws.data.ttsQueue.length = 0;
+  ws.data.activeTurnAbort?.abort();
+  ws.data.activeTurnAbort = undefined;
+  ws.data.asr?.dispose();
+  ws.data.asr = undefined;
+  ws.data.humainSocket?.close();
+  ws.data.humainSocket = undefined;
+  if (ws.data.call) {
+    const callId = ws.data.call.callId;
+    ws.data.call.onForceClose = undefined;
+    ws.data.call = undefined;
+    endVoiceCall(callId, reason);
+  }
+}
+
+function interruptAgentSpeech(ws: VoiceWsSocket): void {
+  ws.data.ttsQueue.length = 0;
+  ws.data.activeTurnAbort?.abort();
+  ws.data.activeTurnAbort = undefined;
+  ws.data.ttsRunning = false;
+  sendJson(ws, { type: 'audio_clear' });
+  sendJson(ws, { type: 'state', state: 'listening' });
+}
+
+async function pumpTtsQueue(ws: VoiceWsSocket, turnId: string, signal: AbortSignal): Promise<void> {
+  if (ws.data.ttsRunning || ws.data.closed) return;
+  const socket = ws.data.humainSocket;
+  const call = ws.data.call;
+  if (!socket || !call) return;
+
+  ws.data.ttsRunning = true;
+  sendJson(ws, { type: 'state', state: 'speaking' });
+  try {
+    while (ws.data.ttsQueue.length > 0 && !signal.aborted && !ws.data.closed) {
+      const sentence = ws.data.ttsQueue.shift()!;
+      const cleaned = sanitizeTextForSpeech(sentence);
+      if (!cleaned) continue;
+      await synthesizeHumainTtsStream({
+        socket,
+        text: cleaned,
+        voiceId: call.voiceId,
+        signal,
+        onAudioChunk: (pcm16_24k) => {
+          if (!signal.aborted && !ws.data.closed) {
+            try {
+              ws.send(pcm16_24k);
+            } catch {
+              // Ignore closed socket writes.
+            }
+          }
+        },
+      });
+    }
+    if (!signal.aborted && !ws.data.closed) {
+      sendJson(ws, { type: 'audio_end', turn_id: turnId });
+    }
+  } catch (err) {
+    if (!signal.aborted && !ws.data.closed) {
+      const info = err instanceof HumainVoiceError ? err : null;
+      sendJson(ws, {
+        type: 'error',
+        code: info?.code ?? 'TTS_FAILED',
+        message: info?.message ?? 'Speech synthesis failed.',
+        retryable: info?.retryable ?? true,
+        ...(info?.retryAfterSeconds ? { retry_after_seconds: info.retryAfterSeconds } : {}),
+      });
+    }
+  } finally {
+    ws.data.ttsRunning = false;
+    if (!ws.data.closed && !ws.data.turnInFlight) {
+      sendJson(ws, { type: 'state', state: 'listening' });
+    }
+  }
+}
+
+async function handleFinalizedUtterance(ws: VoiceWsSocket, transcript: string): Promise<void> {
+  const call = ws.data.call;
+  const cleaned = transcript.trim();
+  if (!call || !cleaned || ws.data.closed) return;
+
+  // Interrupt any still-playing agent audio if a fresh user turn completes.
+  ws.data.activeTurnAbort?.abort();
+  ws.data.ttsQueue.length = 0;
+
+  const turnId = randomUUID();
+  ws.data.currentTurnId = turnId;
+  ws.data.turnInFlight = true;
+  const abort = new AbortController();
+  ws.data.activeTurnAbort = abort;
+
+  sendJson(ws, {
+    type: 'transcript',
+    role: 'user',
+    turn_id: turnId,
+    text: cleaned,
+    is_final: true,
+  });
+  sendJson(ws, { type: 'state', state: 'thinking' });
+
+  try {
+    const result = await runSessionVoiceTurn({
+      call,
+      turnId,
+      userText: cleaned,
+      signal: abort.signal,
+      onAssistantDelta: (fullText) => {
+        if (!abort.signal.aborted && !ws.data.closed) {
+          sendJson(ws, {
+            type: 'transcript',
+            role: 'assistant',
+            turn_id: turnId,
+            text: fullText,
+            is_final: false,
+          });
+        }
+      },
+      onAssistantSentence: (sentence) => {
+        if (abort.signal.aborted || ws.data.closed) return;
+        ws.data.ttsQueue.push(sentence);
+        void pumpTtsQueue(ws, turnId, abort.signal);
+      },
+      onPermissionRequired: (message) => {
+        if (abort.signal.aborted || ws.data.closed) return;
+        sendJson(ws, {
+          type: 'permission_required',
+          turn_id: turnId,
+          message,
+        });
+      },
+    });
+
+    if (!abort.signal.aborted && !ws.data.closed && result.assistantText) {
+      sendJson(ws, {
+        type: 'transcript',
+        role: 'assistant',
+        turn_id: turnId,
+        text: result.assistantText,
+        is_final: true,
+      });
+    }
+  } catch (err) {
+    if (!abort.signal.aborted && !ws.data.closed) {
+      const e = err as Error & { status?: number; code?: string };
+      sendJson(ws, {
+        type: 'error',
+        code: e.code ?? (e.status === 402 ? 'CREDITS_EXHAUSTED' : 'SESSION_TURN_FAILED'),
+        message: e.message || 'Could not complete agent turn.',
+        retryable: e.status !== 402,
+      });
+    }
+  } finally {
+    ws.data.turnInFlight = false;
+    if (!ws.data.closed && !ws.data.ttsRunning) {
+      sendJson(ws, { type: 'state', state: 'listening' });
+    }
+  }
+}
+
+async function authenticateVoiceWs(ws: VoiceWsSocket, frame: Record<string, unknown>): Promise<void> {
+  const callId = typeof frame.call_id === 'string' ? frame.call_id.trim() : '';
+  const ticket = typeof frame.ticket === 'string' ? frame.ticket.trim() : '';
+  const call = callId && ticket ? consumeVoiceWsTicket(callId, ticket) : null;
+  if (!call) {
+    safeClose(ws, BAD_AUTH_CLOSE, 'invalid voice ticket');
+    return;
+  }
+
+  if (ws.data.authTimer) {
+    clearTimeout(ws.data.authTimer);
+    ws.data.authTimer = undefined;
+  }
+
+  ws.data.call = call;
+  call.onForceClose = (reason) => {
+    sendJson(ws, { type: 'closed', reason });
+    safeClose(ws, 1000, reason);
+  };
+
+  let humainSocket: SocketIoWsClient;
+  try {
+    humainSocket = await connectHumainSocket();
+  } catch (err) {
+    const info = err instanceof HumainVoiceError ? err : null;
+    sendJson(ws, {
+      type: 'error',
+      code: info?.code ?? 'HUMAIN_CONNECT_FAILED',
+      message: info?.message ?? 'Could not connect to HUMAIN Voice.',
+      retryable: info?.retryable ?? true,
+    });
+    cleanupWs(ws, 'provider_connect_failed');
+    safeClose(ws, 1011, 'provider unavailable');
+    return;
+  }
+
+  if (ws.data.closed) {
+    humainSocket.close();
+    return;
+  }
+
+  ws.data.humainSocket = humainSocket;
+  humainSocket.on('disconnect', () => {
+    if (ws.data.closed) return;
+    sendJson(ws, {
+      type: 'error',
+      code: 'VOICE_PROVIDER_DISCONNECTED',
+      message: 'Voice provider connection dropped.',
+      retryable: true,
+    });
+    cleanupWs(ws, 'provider_disconnected');
+    safeClose(ws, 1011, 'provider disconnected');
+  });
+
+  ws.data.asr = createHumainRealtimeAsrStream({
+    socket: humainSocket,
+    language: call.language,
+    onTranscript: (ev) => {
+      if (ws.data.closed) return;
+      touchVoiceCall(call.callId);
+      const text = ev.transcription.trim();
+      if (!text) return;
+
+      // Barge-in: if user starts speaking clearly while agent audio plays, interrupt playback.
+      if (ws.data.ttsRunning && text.length >= 2) {
+        interruptAgentSpeech(ws);
+      }
+
+      ws.data.pendingUserText = text;
+      const isUtteranceDone = ev.is_speech_final || ev.is_final;
+      if (!isUtteranceDone) {
+        sendJson(ws, {
+          type: 'transcript',
+          role: 'user',
+          turn_id: `asr_${ev.id}`,
+          text,
+          is_final: false,
+        });
+        return;
+      }
+
+      const finalText = ws.data.pendingUserText;
+      ws.data.pendingUserText = '';
+      void handleFinalizedUtterance(ws, finalText);
+    },
+    onError: (errInfo) => {
+      if (ws.data.closed) return;
+      sendJson(ws, {
+        type: 'error',
+        code: errInfo.code,
+        message: errInfo.message,
+        retryable: errInfo.retryable,
+        ...(errInfo.retryAfterSeconds ? { retry_after_seconds: errInfo.retryAfterSeconds } : {}),
+      });
+      if (errInfo.code === 'CREDITS_EXHAUSTED' || errInfo.code === 'AUTH_UNAUTHORIZED') {
+        cleanupWs(ws, errInfo.code);
+        safeClose(ws, errInfo.code === 'CREDITS_EXHAUSTED' ? 4402 : 4401, errInfo.code);
+      }
+    },
+  });
+
+  sendJson(ws, {
+    type: 'ready',
+    call_id: call.callId,
+    session_id: call.sessionId,
+    agent: call.agentName,
+    sample_rate_in: HUMAIN_ASR_SAMPLE_RATE,
+    sample_rate_out: HUMAIN_TTS_SAMPLE_RATE,
+    language: call.language,
+    voice_id: call.voiceId ?? null,
+    voices: call.voices,
+  });
+  sendJson(ws, { type: 'state', state: 'listening' });
+}
+
+export const voiceWsHandlers = {
+  open(ws: VoiceWsSocket) {
+    ws.data.authTimer = setTimeout(() => {
+      safeClose(ws, BAD_AUTH_CLOSE, 'auth timeout');
+    }, VOICE_AUTH_TIMEOUT_MS);
+  },
+
+  message(ws: VoiceWsSocket, raw: string | Buffer | Uint8Array) {
+    if (ws.data.closed) return;
+
+    // Binary PCM16 LE 16 kHz mono audio frames (only after auth).
+    if (typeof raw !== 'string') {
+      if (!ws.data.call || !ws.data.asr) {
+        safeClose(ws, BAD_AUTH_CLOSE, 'auth required');
+        return;
+      }
+      if (raw.byteLength > MAX_AUDIO_FRAME_BYTES) {
+        safeClose(ws, 1009, 'audio frame too large');
+        return;
+      }
+      touchVoiceCall(ws.data.call.callId);
+      const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+      ws.data.asr.sendAudio(bytes);
+      return;
+    }
+
+    if (raw.length > MAX_JSON_FRAME_BYTES) {
+      safeClose(ws, 1009, 'frame too large');
+      return;
+    }
+
+    let frame: Record<string, unknown>;
+    try {
+      frame = JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (!frame || typeof frame !== 'object') return;
+
+    if (!ws.data.call) {
+      if (frame.type === 'auth') {
+        void authenticateVoiceWs(ws, frame).catch((err) => {
+          logger.error('[voice-ws] auth error', {
+            error: err instanceof Error ? err.message : String(err),
+          });
+          cleanupWs(ws, 'auth_error');
+          safeClose(ws, 1011, 'auth failed');
+        });
+      } else {
+        safeClose(ws, BAD_AUTH_CLOSE, 'auth required');
+      }
+      return;
+    }
+
+    touchVoiceCall(ws.data.call.callId);
+
+    switch (frame.type) {
+      case 'ping':
+        sendJson(ws, { type: 'pong', ts: Date.now() });
+        return;
+      case 'commit':
+        ws.data.asr?.finishUtterance();
+        return;
+      case 'barge_in':
+        interruptAgentSpeech(ws);
+        return;
+      case 'config': {
+        const lang = frame.language;
+        if (lang === 'codeswitch' || lang === 'ar' || lang === 'en' || lang === 'auto') {
+          ws.data.call.language = lang as VoiceLanguage;
+          ws.data.asr?.setLanguage(lang as VoiceLanguage);
+        }
+        if (typeof frame.voice_id === 'string' && frame.voice_id.trim()) {
+          const valid = ws.data.call.voices.some((v) => v.id === frame.voice_id);
+          if (valid || ws.data.call.voices.length === 0) {
+            ws.data.call.voiceId = frame.voice_id.trim();
+          }
+        }
+        sendJson(ws, {
+          type: 'config_updated',
+          language: ws.data.call.language,
+          voice_id: ws.data.call.voiceId ?? null,
+        });
+        return;
+      }
+      case 'end':
+        cleanupWs(ws, 'client_ended');
+        safeClose(ws, 1000, 'ended');
+        return;
+    }
+  },
+
+  close(ws: VoiceWsSocket) {
+    cleanupWs(ws, 'socket_closed');
+  },
+};

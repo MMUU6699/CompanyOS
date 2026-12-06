@@ -19,6 +19,7 @@ import { appWsHandlers } from './apps/ws-proxy';
 import { wsHandlers as tunnelWsHandlers } from './tunnel';
 import { chromeWsHandlers } from './chrome/ws';
 import { previewWsHandlers } from './sandbox-proxy/ws-proxy';
+import { voiceWsHandlers } from './projects/voice/voice-ws';
 
 // The assembled app; the server entry below only serves it.
 import { app } from './app';
@@ -156,6 +157,10 @@ export default {
         appWsHandlers.open(ws as any);
         return;
       }
+      if (ws.data?.type === 'session-voice') {
+        voiceWsHandlers.open(ws as any);
+        return;
+      }
       // No other WS upgrades are accepted.
       try {
         ws.close(1011, 'unsupported websocket upgrade');
@@ -182,6 +187,10 @@ export default {
         appWsHandlers.message(ws as any, message);
         return;
       }
+      if (ws.data?.type === 'session-voice') {
+        voiceWsHandlers.message(ws as any, message);
+        return;
+      }
     },
 
     close(ws: { data: any }) {
@@ -199,6 +208,10 @@ export default {
       }
       if (ws.data?.type === 'app-ws') {
         appWsHandlers.close(ws as any);
+        return;
+      }
+      if (ws.data?.type === 'session-voice') {
+        voiceWsHandlers.close(ws as any);
         return;
       }
     },

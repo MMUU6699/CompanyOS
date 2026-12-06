@@ -678,6 +678,11 @@ const envSchema = z.object({
   NVIDIA_API_KEY: optStr,
   NVIDIA_NIM_BASE_URL: optUrl('https://integrate.api.nvidia.com/v1'),
   OPENAI_API_KEY: optStr,
+  // ── HUMAIN Voice (server-side live speech ASR & Nebula TTS; NEVER client-exposed) ──
+  HUMAIN_VOICE_API_KEY: optStr,
+  HUMAIN_VOICE_API_URL: optUrl('https://api.voice.humain.com'),
+  HUMAIN_VOICE_API_PATH: optStrDefault('/socket.io'),
+  HUMAIN_VOICE_DEFAULT_VOICE: optStr,
   // ── Billing — Stripe (optional, only for cloud billing) ──────────────────
   STRIPE_SECRET_KEY: optStr,
   STRIPE_WEBHOOK_SECRET: optStr,
@@ -1686,6 +1691,11 @@ export const config = {
   NVIDIA_API_KEY: env.NVIDIA_API_KEY,
   NVIDIA_NIM_BASE_URL: env.NVIDIA_NIM_BASE_URL,
   OPENAI_API_KEY: env.OPENAI_API_KEY,
+  // ─── HUMAIN Voice (Server-only ASR / Nebula TTS) ──────────────────────────
+  HUMAIN_VOICE_API_KEY: env.HUMAIN_VOICE_API_KEY,
+  HUMAIN_VOICE_API_URL: env.HUMAIN_VOICE_API_URL,
+  HUMAIN_VOICE_API_PATH: env.HUMAIN_VOICE_API_PATH,
+  HUMAIN_VOICE_DEFAULT_VOICE: env.HUMAIN_VOICE_DEFAULT_VOICE,
   // ─── Stripe (Billing) ─────────────────────────────────────────────────────
   STRIPE_SECRET_KEY: env.STRIPE_SECRET_KEY,
   STRIPE_WEBHOOK_SECRET: env.STRIPE_WEBHOOK_SECRET,

@@ -144,6 +144,9 @@ const EXEMPT_METHOD_PATH_PATTERNS: Array<{ method: string; path: RegExp }> = [
   // substring. The `/v1/workspaces` alias exempts identically
   // (`asLegacyWorkspaceRoute`).
   { method: 'POST', path: /\/sessions\/[^/]+\/config-release$/ },
+  // Live voice turn runs STT -> real Kortix session agent -> Nebula TTS and
+  // enforces its own bounded VOICE_TURN_TIMEOUT_MS deadline.
+  { method: 'POST', path: /\/sessions\/[^/]+\/voice\/[^/]+\/turn$/ },
   // The ws UPGRADE needs no entry — `isExempt` returns true for any request
   // carrying `Upgrade: websocket` before it reaches these lists.
 ];

@@ -28,6 +28,7 @@ import {
  * same `server.timeout(req, 0)` treatment as /v1/p/ and /v1/llm-gateway.
  */
 const SECRET_RELAY_PATH = /^\/v1\/projects\/[^/]+\/secrets\/[^/]+\/relay(?:\/|$)/;
+const SESSION_VOICE_TURN_PATH = /^\/v1\/projects\/[^/]+\/sessions\/[^/]+\/voice\/[^/]+\/turn$/;
 
 /**
  * Route one inbound request. Everything here runs inside the audit boundary
@@ -104,6 +105,14 @@ export async function dispatchInbound(
     return upgradeChromeWs(req, server);
   }
 
+  // ── Live Session Voice WebSocket ────────────────────────────────────
+  // Connects with no secret in the URL; first frame authenticates via the
+  // single-use opaque ticket returned by POST .../sessions/:id/voice/start.
+  if (isWsUpgrade && url.pathname === '/v1/voice/ws') {
+    server.timeout(req, 0);
+    return upgradeVoiceWs(req, server);
+  }
+
   // ── Preview WebSocket proxy ─────────────────────────────────────────
   // Path-based preview upgrades (`/v1/p/{sandboxId}/{port}/...`) — today the
   // xterm PTY terminal. Authenticate via the `?token=` query param (browsers
@@ -130,7 +139,8 @@ function applyStreamTimeouts(req: Request, url: URL, server: any): void {
   // into a 502 with no CORS headers — the same shape as the gateway
   // idleTimeout incident. The global `idleTimeout: 0` above is necessary but
   // not sufficient: `server.timeout(req, …)` is the PER-REQUEST budget.
-  if (SECRET_RELAY_PATH.test(asLegacyWorkspaceRoute(url.pathname))) {
+  const legacyPath = asLegacyWorkspaceRoute(url.pathname);
+  if (SECRET_RELAY_PATH.test(legacyPath) || SESSION_VOICE_TURN_PATH.test(legacyPath)) {
     server.timeout(req, 0);
   }
 
@@ -142,6 +152,29 @@ function applyStreamTimeouts(req: Request, url: URL, server: any): void {
   if (url.pathname.startsWith('/v1/llm')) {
     server.timeout(req, 0);
   }
+}
+
+async function upgradeVoiceWs(req: Request, server: any): Promise<Response | undefined> {
+  setInboundAuditEntrypoint('ws_upgrade', 'ws:/v1/voice/ws');
+  if (!schemaReady) {
+    return new Response(JSON.stringify({ error: 'Service starting up, try again shortly' }), {
+      status: 503,
+      headers: { 'Content-Type': 'application/json', 'Retry-After': '5' },
+    });
+  }
+  const { prepareVoiceWsUpgrade } = await import('./projects/voice/voice-ws');
+  const prepared = prepareVoiceWsUpgrade(req.headers);
+  if (!prepared.ok) {
+    return new Response(JSON.stringify({ error: prepared.message }), {
+      status: prepared.status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+  if (server.upgrade(req, { data: prepared.data })) return undefined;
+  return new Response(JSON.stringify({ error: 'Voice WebSocket upgrade failed' }), {
+    status: 500,
+    headers: { 'Content-Type': 'application/json' },
+  });
 }
 
 async function upgradeAppOriginWs(req: Request, url: URL, server: any): Promise<Response | undefined> {
