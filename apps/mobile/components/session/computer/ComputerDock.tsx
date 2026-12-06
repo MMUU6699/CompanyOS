@@ -1,19 +1,20 @@
 /**
- * ComputerDock — Flush architectural computer banner above the Composer card.
+ * ComputerDock — Manus-inspired 3-plane floating miniature computer card + live
+ * status bar anchored cleanly above `SessionChatInput` (without altering it).
  *
- * Design philosophy ("unified flat instrument, living core, zero clutter"):
- * 1. Flush Concentric Crown: Sits cleanly inside the top `44dp` band of the
- *    shared `rounded-3xl` hairline shell (`ComputerDockShell`) directly above
- *    `SessionChatInput` — zero protruding floating box, zero drop shadow, full
- *    light/dark and LTR/RTL parity with Kortix's flat surface ladder.
- * 2. Living Biometric Core (`VitalPulseOrb`): 5-layer cardiac-rhythm indicator
- *    that conveys live activity through asymmetric lub-dub pulse waves (working),
- *    calm breathing (waking), poised crystalline presence (ready), hollow ring
- *    (inactive/offline), or crisp alert framing (error).
- * 3. Direct Functionality: Shows humanized live status + contextual detail
- *    (optional flush inline micro-thumbnail during active browser streaming),
- *    tabular step count, 1-tap `Live` quick-launch pill straight to Live view,
- *    and 1-tap `Wake` when the cloud computer is sleeping.
+ * Scope & Philosophy:
+ * 1. Recessed Status Tray (`ComputerDockShell`): Soft tinted backing rising
+ *    behind the Composer card with no heavy double border clash.
+ * 2. Floating Miniature Computer Card: `64x44dp` elevated card rising `8dp`
+ *    above the tray start edge. Renders real previews when available (live
+ *    validated browser/desktop frame, real miniature terminal/file/tool text
+ *    snippet) or an honest monitor silhouette + concise caption when no
+ *    preview exists — never a blank/black box and never repeating `"agent"`.
+ * 3. Live Status Indicator (`ManusLiveStatusOrb`): Plays the verbatim MIT
+ *    `live-status-loading.json` Lottie animation from `Simpleyyt/ai-manus` at
+ *    `speed={2}` ONLY during real `Working`, and switches immediately to a
+ *    calm static indicator on `Ready`, `Waiting`, `Error`, `Offline`, or
+ *    `Stopped`.
  */
 
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -35,22 +36,26 @@ import { useLanguage } from '@/contexts';
 import { useSandboxReachability } from '@/hooks/useSandboxReachability';
 import { haptics } from '@/lib/haptics';
 import {
-  CaretUpIcon,
+  FileCodeIcon,
+  GlobeIcon,
   LightningIcon,
-  MonitorPlayIcon,
+  MonitorIcon,
+  PlugIcon,
+  WarningCircleIcon,
+  WifiSlashIcon,
 } from '@/lib/icons';
 import { useOnlineStatus } from '@/lib/network/use-online-status';
 import { startProjectSession } from '@/lib/projects/projects-client';
 import {
   computeComputerDockGeometry,
   resolveDockDirectionalLayout,
-  type ComputerDockGeometry,
 } from '@/lib/session/computer-dock-geometry';
 import {
   deriveComputerDockView,
   deriveComputerState,
   getComputerCopy,
   shouldShowComputerDock,
+  type ComputerDockPreview,
   type ComputerDockView,
   type DeriveComputerStateInput,
 } from '@/lib/session/computer-steps';
@@ -61,13 +66,17 @@ import {
   type ComputerWindowRect,
 } from '@/stores/computer-sheet-store';
 
+import { ManusLiveStatusOrb } from './ManusLiveStatusOrb';
 import { useDesktopThumbnail } from './useDesktopThumbnail';
-import { VitalPulseOrb } from './VitalPulseOrb';
 
 export interface ComputerDockProps {
   sessionId: string;
   turns: ReadonlyArray<SessionLogTurn>;
   isBusy: boolean;
+  /** True when the session awaits user input (pending question or permission). */
+  isWaitingForUser?: boolean;
+  /** Latest turn error when the session is not busy. */
+  turnError?: DeriveComputerStateInput['turnError'];
   sandboxUrl?: string;
   sandboxStatus?: DeriveComputerStateInput['sandboxStatus'];
   queuedCount?: number;
@@ -76,8 +85,10 @@ export interface ComputerDockProps {
 }
 
 /**
- * Shared concentric hairline shell wrapping the `44dp` Computer Bar crown and
- * `SessionChatInput` below it without modifying `SessionChatInput.tsx`.
+ * Recessed soft-tinted tray wrapping the status band and `SessionChatInput`
+ * below it without modifying `SessionChatInput.tsx`.
+ * Uses an ultra-subtle hairline edge instead of a heavy stacked border so it
+ * frames the Composer card lightly, matching the Manus mobile silhouette.
  */
 export function ComputerDockShell({
   active,
@@ -108,7 +119,10 @@ export function ComputerDockShell({
           bottom: g.trayBottomInset,
           borderRadius: g.trayRadius,
           borderWidth: 1,
-          borderColor: isDark ? THEME.dark.border : THEME.light.border,
+          borderColor: withAlpha(
+            isDark ? THEME.dark.foreground : THEME.light.foreground,
+            isDark ? 0.1 : 0.05,
+          ),
           backgroundColor: isDark ? THEME.dark.muted : THEME.light.card,
         }}
       />
@@ -118,21 +132,17 @@ export function ComputerDockShell({
 }
 
 /**
- * Flush inline live browser thumbnail (28x18dp, zero protrusion, zero shadow).
- * Appears only when a real live desktop screenshot frame has been captured.
+ * Smooth crossfading real live screenshot inside the floating miniature card.
+ * Retains the previous valid frame during swap so there is zero flash.
  */
-const InlineMicroPreview = memo(function InlineMicroPreview({
+const MiniScreenshotFrame = memo(function MiniScreenshotFrame({
   uri,
   dimmed,
-  isDark,
   reducedMotion,
-  g,
 }: {
   uri: string;
   dimmed: boolean;
-  isDark: boolean;
   reducedMotion: boolean;
-  g: ComputerDockGeometry;
 }) {
   const [prevUri, setPrevUri] = useState<string | null>(null);
   const currentRef = useRef<string>(uri);
@@ -159,20 +169,7 @@ const InlineMicroPreview = memo(function InlineMicroPreview({
   }));
 
   return (
-    <View
-      testID="computer-dock-inline-preview"
-      style={{
-        width: g.previewWidth,
-        height: g.previewHeight,
-        borderRadius: g.previewRadius,
-        borderWidth: 1,
-        borderColor: isDark ? THEME.dark.border : THEME.light.border,
-        backgroundColor: isDark ? THEME.dark.background : THEME.light.background,
-        overflow: 'hidden',
-        opacity: dimmed ? 0.68 : 1,
-        flexShrink: 0,
-      }}
-    >
+    <View style={{ width: '100%', height: '100%', opacity: dimmed ? 0.72 : 1 }}>
       {prevUri ? (
         <Image
           source={{ uri: prevUri }}
@@ -192,6 +189,287 @@ const InlineMicroPreview = memo(function InlineMicroPreview({
   );
 });
 
+function resolveInactiveCardCaption(
+  reason: Extract<ComputerDockPreview, { kind: 'inactive' }>['reason'],
+  isRtl: boolean,
+): string {
+  switch (reason) {
+    case 'stopped':
+      return isRtl ? 'غير نشط' : 'Computer inactive';
+    case 'waking':
+      return isRtl ? 'جارٍ التشغيل' : 'Waking up';
+    case 'offline':
+      return isRtl ? 'غير متصل' : 'Offline';
+    case 'error':
+    case 'network_restricted':
+      return isRtl ? 'تنبيه' : 'Check status';
+    case 'waiting':
+      return isRtl ? 'بانتظار ردك' : 'Waiting';
+    case 'empty':
+    case 'idle':
+    default:
+      return isRtl ? 'جاهز' : 'Computer ready';
+  }
+}
+
+/**
+ * Interior surface of the floating 64x44dp miniature computer card.
+ * - Real browser/desktop image when a validated frame is available.
+ * - Authentic miniature text/output preview when terminal, files, browser text,
+ *   or connector output is active (matching Manus active card thumbnail).
+ * - Clean muted monitor silhouette + concise caption when no preview exists
+ *   (matching Manus inactive card thumbnail — never blank or black).
+ */
+const MiniCardContent = memo(function MiniCardContent({
+  preview,
+  dimmed,
+  isDark,
+  isRtl,
+  reducedMotion,
+}: {
+  preview: ComputerDockPreview;
+  dimmed: boolean;
+  isDark: boolean;
+  isRtl: boolean;
+  reducedMotion: boolean;
+}) {
+  const mutedInk = isDark ? THEME.dark.mutedForeground : THEME.light.mutedForeground;
+  const subtleInk = withAlpha(
+    isDark ? THEME.dark.foreground : THEME.light.foreground,
+    isDark ? 0.42 : 0.34,
+  );
+  const bodyInk = withAlpha(
+    isDark ? THEME.dark.foreground : THEME.light.foreground,
+    isDark ? 0.8 : 0.72,
+  );
+
+  if (preview.kind === 'browser' && preview.screenshotUrl) {
+    return (
+      <MiniScreenshotFrame
+        uri={preview.screenshotUrl}
+        dimmed={dimmed}
+        reducedMotion={reducedMotion}
+      />
+    );
+  }
+
+  if (preview.kind === 'terminal') {
+    const lines = preview.lines.slice(0, 4);
+    return (
+      <View
+        testID="computer-dock-preview-terminal"
+        style={{
+          flex: 1,
+          paddingHorizontal: 5,
+          paddingVertical: 4,
+          justifyContent: 'center',
+          gap: 1.5,
+          opacity: dimmed ? 0.72 : 1,
+        }}
+      >
+        {lines.map((line, idx) => (
+          <Text
+            key={`${idx}-${line.slice(0, 12)}`}
+            numberOfLines={1}
+            allowFontScaling={false}
+            style={{
+              fontFamily: 'monospace',
+              fontSize: 6,
+              lineHeight: 7.5,
+              color: idx === 0 ? bodyInk : mutedInk,
+            }}
+          >
+            {line}
+          </Text>
+        ))}
+      </View>
+    );
+  }
+
+  if (preview.kind === 'browser') {
+    return (
+      <View
+        testID="computer-dock-preview-browser-text"
+        style={{
+          flex: 1,
+          paddingHorizontal: 5,
+          paddingVertical: 4,
+          justifyContent: 'center',
+          gap: 2,
+          opacity: dimmed ? 0.72 : 1,
+        }}
+      >
+        <View style={{ flexDirection: isRtl ? 'row-reverse' : 'row', alignItems: 'center', gap: 3 }}>
+          <Icon
+            as={preview.restricted ? WarningCircleIcon : GlobeIcon}
+            size={9}
+            color={preview.restricted ? THEME.accent.red : THEME.accent.blue}
+          />
+          <Text
+            numberOfLines={1}
+            allowFontScaling={false}
+            style={{
+              flex: 1,
+              fontSize: 6.5,
+              lineHeight: 8,
+              color: bodyInk,
+              textAlign: isRtl ? 'right' : 'left',
+            }}
+          >
+            {preview.host}
+          </Text>
+        </View>
+        {preview.pageTitle ? (
+          <Text
+            numberOfLines={2}
+            allowFontScaling={false}
+            style={{
+              fontSize: 5.5,
+              lineHeight: 7,
+              color: mutedInk,
+              textAlign: isRtl ? 'right' : 'left',
+            }}
+          >
+            {preview.pageTitle}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+
+  if (preview.kind === 'files') {
+    const hasDiff = (preview.additions ?? 0) > 0 || (preview.deletions ?? 0) > 0;
+    return (
+      <View
+        testID="computer-dock-preview-files"
+        style={{
+          flex: 1,
+          paddingHorizontal: 5,
+          paddingVertical: 4,
+          justifyContent: 'center',
+          gap: 2,
+          opacity: dimmed ? 0.72 : 1,
+        }}
+      >
+        <View style={{ flexDirection: isRtl ? 'row-reverse' : 'row', alignItems: 'center', gap: 3 }}>
+          <Icon as={FileCodeIcon} size={9} color={mutedInk} />
+          <Text
+            numberOfLines={1}
+            allowFontScaling={false}
+            style={{
+              flex: 1,
+              fontSize: 6.5,
+              lineHeight: 8,
+              color: bodyInk,
+              textAlign: isRtl ? 'right' : 'left',
+            }}
+          >
+            {preview.fileName}
+          </Text>
+        </View>
+        {hasDiff ? (
+          <Text
+            numberOfLines={1}
+            allowFontScaling={false}
+            style={{
+              fontFamily: 'monospace',
+              fontSize: 6,
+              lineHeight: 7.5,
+              color: mutedInk,
+              textAlign: isRtl ? 'right' : 'left',
+            }}
+          >
+            {`+${preview.additions ?? 0} -${preview.deletions ?? 0}`}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+
+  if (preview.kind === 'mcp') {
+    return (
+      <View
+        testID="computer-dock-preview-mcp"
+        style={{
+          flex: 1,
+          paddingHorizontal: 5,
+          paddingVertical: 4,
+          justifyContent: 'center',
+          gap: 2,
+          opacity: dimmed ? 0.72 : 1,
+        }}
+      >
+        <View style={{ flexDirection: isRtl ? 'row-reverse' : 'row', alignItems: 'center', gap: 3 }}>
+          <Icon as={PlugIcon} size={9} color={mutedInk} />
+          <Text
+            numberOfLines={1}
+            allowFontScaling={false}
+            style={{
+              flex: 1,
+              fontSize: 6.5,
+              lineHeight: 8,
+              color: bodyInk,
+              textAlign: isRtl ? 'right' : 'left',
+            }}
+          >
+            {preview.label}
+          </Text>
+        </View>
+        {preview.snippet ? (
+          <Text
+            numberOfLines={2}
+            allowFontScaling={false}
+            style={{
+              fontSize: 5.5,
+              lineHeight: 7,
+              color: mutedInk,
+              textAlign: isRtl ? 'right' : 'left',
+            }}
+          >
+            {preview.snippet}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+
+  // Honest inactive / ready / error / offline placeholder (matching Manus 143716)
+  const isOffline = preview.reason === 'offline';
+  const isError = preview.reason === 'error' || preview.reason === 'network_restricted';
+  const caption = resolveInactiveCardCaption(preview.reason, isRtl);
+
+  return (
+    <View
+      testID={`computer-dock-preview-inactive-${preview.reason}`}
+      style={{
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 4,
+        gap: 2.5,
+      }}
+    >
+      <Icon
+        as={isOffline ? WifiSlashIcon : isError ? WarningCircleIcon : MonitorIcon}
+        size={15}
+        color={isError ? THEME.accent.red : subtleInk}
+      />
+      <Text
+        numberOfLines={1}
+        allowFontScaling={false}
+        style={{
+          fontSize: 5.5,
+          lineHeight: 7,
+          color: mutedInk,
+          textAlign: 'center',
+        }}
+      >
+        {caption}
+      </Text>
+    </View>
+  );
+});
+
 export type ComputerDockWindowRef = React.ComponentRef<typeof View>;
 
 export interface ComputerDockVisualProps {
@@ -200,19 +478,18 @@ export interface ComputerDockVisualProps {
   isDark: boolean;
   reducedMotion?: boolean;
   trayWidth?: number;
-  liveLabel?: string;
   wakeLabel?: string;
   wakingNow?: boolean;
   onPress?: () => void;
-  onOpenLive?: () => void;
   onWake?: () => void;
   windowRef?: React.RefObject<ComputerDockWindowRef | null>;
 }
 
 /**
- * Pure presentational flush Computer Bar.
- * Used by both `ComputerDock` (active thread) and `SessionConnecting` (waking
- * thread), and directly renderable in component tests.
+ * Pure presentational 3-plane Computer Dock:
+ * Floating miniature computer card (Plane 2) + Manus live status orb & label (Plane 3)
+ * sitting over `ComputerDockShell`'s recessed tray (Plane 1).
+ * Used by both `ComputerDock` and `SessionConnecting` (`WakingDockComposer`).
  */
 export const ComputerDockVisual = memo(function ComputerDockVisual({
   view,
@@ -220,29 +497,22 @@ export const ComputerDockVisual = memo(function ComputerDockVisual({
   isDark,
   reducedMotion = false,
   trayWidth,
-  liveLabel = 'Live',
   wakeLabel = 'Wake',
   wakingNow = false,
   onPress,
-  onOpenLive,
   onWake,
   windowRef,
 }: ComputerDockVisualProps) {
   const g = useMemo(() => computeComputerDockGeometry(trayWidth), [trayWidth]);
   const dir = useMemo(() => resolveDockDirectionalLayout(g, isRtl), [g, isRtl]);
-
-  const showLiveButton = Boolean(view.canOpenLiveDesktop && onOpenLive);
   const showWakeButton = Boolean(view.canWake && onWake);
-  const showStepCount = view.stepCount > 0;
-  const screenshotUri =
-    view.preview.kind === 'browser' && view.preview.screenshotUrl
-      ? view.preview.screenshotUrl
-      : null;
 
-  const badgeFill = withAlpha(
+  const cardSurface = isDark ? THEME.dark.card : THEME.light.background;
+  const cardBorder = withAlpha(
     isDark ? THEME.dark.foreground : THEME.light.foreground,
-    isDark ? 0.1 : 0.06,
+    isDark ? 0.14 : 0.08,
   );
+  const shadowColor = THEME.light.foreground;
 
   return (
     <View
@@ -254,23 +524,20 @@ export const ComputerDockVisual = memo(function ComputerDockVisual({
         overflow: 'visible',
       }}
     >
+      {/* Plane 3: Status band hit target + ManusLiveStatusOrb + Status text */}
       <View
-        ref={windowRef}
-        collapsable={false}
         testID="computer-dock-band"
         style={{
           position: 'absolute',
           top: g.trayTop,
-          left: g.trayHorizontalInset,
-          right: g.trayHorizontalInset,
+          left: dir.isRtl ? dir.statusRowEnd : dir.statusRowStart,
+          right: dir.isRtl ? dir.statusRowStart : dir.statusRowEnd,
           height: g.bandHeight,
           flexDirection: dir.flexDirection,
           alignItems: 'center',
-          paddingHorizontal: g.rowPaddingHorizontal,
-          gap: g.rowGap,
+          gap: g.labelGapFromOrb,
         }}
       >
-        {/* Primary tappable zone: Living Heart + optional inline preview + Status + Detail + Count */}
         <Pressable
           testID="session-computer-dock-button"
           accessibilityRole="button"
@@ -283,27 +550,17 @@ export const ComputerDockVisual = memo(function ComputerDockVisual({
             height: g.bandHeight,
             flexDirection: dir.flexDirection,
             alignItems: 'center',
-            gap: g.rowGap,
+            gap: g.labelGapFromOrb,
           }}
           className="active:opacity-75"
         >
-          <VitalPulseOrb
+          <ManusLiveStatusOrb
             color={view.dotColor}
             mode={view.pulseMode}
             isDark={isDark}
             reducedMotion={reducedMotion}
             size={g.orbStageSize}
           />
-
-          {screenshotUri ? (
-            <InlineMicroPreview
-              uri={screenshotUri}
-              dimmed={view.previewDimmed}
-              isDark={isDark}
-              reducedMotion={reducedMotion}
-              g={g}
-            />
-          ) : null}
 
           <View
             style={{
@@ -345,33 +602,9 @@ export const ComputerDockVisual = memo(function ComputerDockVisual({
               </Text>
             ) : null}
           </View>
-
-          {showStepCount ? (
-            <View
-              testID="computer-dock-step-count"
-              style={{
-                minWidth: 20,
-                paddingHorizontal: 5,
-                paddingVertical: 1.5,
-                borderRadius: 6,
-                backgroundColor: badgeFill,
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-              }}
-            >
-              <Text
-                className="font-roobert-medium text-xs text-muted-foreground"
-                style={{ fontVariant: ['tabular-nums'], lineHeight: 15 }}
-                allowFontScaling={false}
-              >
-                {view.stepCount > 99 ? '99+' : String(view.stepCount)}
-              </Text>
-            </View>
-          ) : null}
         </Pressable>
 
-        {/* Peer contextual action slot (never nested inside main Pressable) */}
+        {/* Contextual Wake pill only when sandbox is stopped */}
         {showWakeButton ? (
           <Pressable
             testID="computer-dock-wake-button"
@@ -388,13 +621,12 @@ export const ComputerDockVisual = memo(function ComputerDockVisual({
               paddingVertical: 4,
               borderRadius: 999,
               backgroundColor: isDark ? THEME.dark.foreground : THEME.light.foreground,
-              opacity: wakingNow ? 0.65 : 1,
               flexShrink: 0,
             }}
             className="active:opacity-80"
           >
             {wakingNow ? (
-              <KortixLoader size="small" />
+              <KortixLoader size="small" customSize={12} forceTheme={isDark ? 'light' : 'dark'} />
             ) : (
               <Icon
                 as={LightningIcon}
@@ -404,73 +636,63 @@ export const ComputerDockVisual = memo(function ComputerDockVisual({
             )}
             <Text
               className="font-roobert-medium text-xs text-background"
-              style={{ lineHeight: 16 }}
-              numberOfLines={1}
+              allowFontScaling={false}
+              style={{ lineHeight: 15 }}
             >
               {wakeLabel}
             </Text>
           </Pressable>
-        ) : showLiveButton ? (
-          <Pressable
-            testID="computer-dock-live-button"
-            accessibilityRole="button"
-            accessibilityLabel={liveLabel}
-            hitSlop={6}
-            onPress={onOpenLive}
-            style={{
-              flexDirection: dir.flexDirection,
-              alignItems: 'center',
-              gap: 4,
-              paddingHorizontal: 9,
-              paddingVertical: 4,
-              borderRadius: 999,
-              borderWidth: 1,
-              borderColor: isDark ? THEME.dark.border : THEME.light.border,
-              backgroundColor: isDark ? THEME.dark.background : THEME.light.background,
-              flexShrink: 0,
-            }}
-            className="active:opacity-75"
-          >
-            <Icon
-              as={MonitorPlayIcon}
-              size={12}
-              color={
-                view.pulseMode === 'heartbeat'
-                  ? THEME.accent.blue
-                  : isDark
-                    ? THEME.dark.foreground
-                    : THEME.light.foreground
-              }
-            />
-            <Text
-              className="font-roobert-medium text-xs text-foreground"
-              style={{ lineHeight: 16 }}
-              numberOfLines={1}
-            >
-              {liveLabel}
-            </Text>
-          </Pressable>
-        ) : null}
-
-        {onPress ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={view.accessibilityLabel}
-            hitSlop={8}
-            onPress={onPress}
-            style={{
-              width: 20,
-              height: 24,
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}
-            className="active:opacity-60"
-          >
-            <Icon as={CaretUpIcon} size={13} className="text-muted-foreground" />
-          </Pressable>
         ) : null}
       </View>
+
+      {/* Plane 2: Floating miniature computer card protruding +8dp above the recessed tray */}
+      <Pressable
+        testID="computer-dock-window"
+        accessibilityRole="button"
+        accessibilityLabel={view.accessibilityLabel}
+        onPress={onPress}
+        disabled={!onPress}
+        hitSlop={4}
+        style={{
+          position: 'absolute',
+          top: g.windowTop,
+          left: dir.windowLeft,
+          right: dir.windowRight,
+          width: g.windowWidth,
+          height: g.windowHeight,
+          zIndex: 20,
+          borderRadius: g.windowRadius,
+          backgroundColor: cardSurface,
+          shadowColor,
+          shadowOpacity: isDark ? 0.34 : 0.11,
+          shadowRadius: 8,
+          shadowOffset: { width: 0, height: 3 },
+          elevation: 4,
+        }}
+        className="active:opacity-85"
+      >
+        <View
+          ref={windowRef}
+          collapsable={false}
+          style={{
+            width: '100%',
+            height: '100%',
+            borderRadius: g.windowRadius,
+            borderWidth: 1,
+            borderColor: cardBorder,
+            backgroundColor: cardSurface,
+            overflow: 'hidden',
+          }}
+        >
+          <MiniCardContent
+            preview={view.preview}
+            dimmed={view.previewDimmed}
+            isDark={isDark}
+            isRtl={isRtl}
+            reducedMotion={reducedMotion}
+          />
+        </View>
+      </Pressable>
     </View>
   );
 });
@@ -479,6 +701,8 @@ function ComputerDockImpl({
   sessionId,
   turns,
   isBusy,
+  isWaitingForUser = false,
+  turnError = null,
   sandboxUrl,
   sandboxStatus,
   queuedCount,
@@ -509,29 +733,30 @@ function ComputerDockImpl({
       deriveComputerState({
         turns,
         isBusy,
+        isWaitingForUser,
+        turnError,
         isOffline,
         sandboxUrl,
         sandboxStatus,
         reachability,
         locale: currentLanguage,
       }),
-    [turns, isBusy, isOffline, sandboxUrl, sandboxStatus, reachability, currentLanguage],
+    [turns, isBusy, isWaitingForUser, turnError, isOffline, sandboxUrl, sandboxStatus, reachability, currentLanguage],
   );
 
-  const pollBrowserThumbnail =
-    state.activeSurface === 'browser' &&
+  const pollVisualThumbnail =
     state.status === 'working' &&
     !isSheetOpen &&
-    Boolean(state.desktopScreenshotUrl);
+    Boolean(state.desktopScreenshotUrl) &&
+    (state.activeSurface === 'browser' || Boolean(state.activeStep?.isComputerAction));
 
-  const liveThumbUri = useDesktopThumbnail(state.desktopScreenshotUrl, pollBrowserThumbnail);
+  const liveThumbUri = useDesktopThumbnail(state.desktopScreenshotUrl, pollVisualThumbnail);
 
   const dockView = useMemo(
     () => deriveComputerDockView(state, currentLanguage, t, liveThumbUri, queuedCount),
     [state, currentLanguage, t, liveThumbUri, queuedCount],
   );
 
-  // Only mount animates; band height stays strictly constant across states.
   const appearProgress = useSharedValue(reducedMotion ? 1 : 0);
   useEffect(() => {
     if (reducedMotion) {
@@ -572,10 +797,6 @@ function ComputerDockImpl({
     openWithMeasuredRect(defaultTab);
   }, [openWithMeasuredRect, state.activeSurface, state.desktopProxyUrl]);
 
-  const handleOpenLive = useCallback(() => {
-    openWithMeasuredRect('desktop');
-  }, [openWithMeasuredRect]);
-
   const handleWake = useCallback(async () => {
     if (!projectId || !projectSessionId || wakingNow) return;
     haptics.tap();
@@ -583,7 +804,6 @@ function ComputerDockImpl({
     try {
       await startProjectSession(projectId, projectSessionId, { waitMs: 15_000 });
     } catch {
-      // Open sheet so the user can see any detailed wake error / retry action.
       openWithMeasuredRect('steps');
     } finally {
       setWakingNow(false);
@@ -602,11 +822,9 @@ function ComputerDockImpl({
         isDark={isDark}
         reducedMotion={reducedMotion}
         trayWidth={g.trayWidth}
-        liveLabel={copy.liveShort}
         wakeLabel={wakingNow ? copy.wakingAction : copy.wakeShort}
         wakingNow={wakingNow}
         onPress={handlePress}
-        onOpenLive={dockView.canOpenLiveDesktop ? handleOpenLive : undefined}
         onWake={projectId && projectSessionId && dockView.canWake ? () => void handleWake() : undefined}
         windowRef={windowRef}
       />

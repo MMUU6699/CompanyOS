@@ -19,6 +19,7 @@ mock.module('react-native', () => ({
   ScrollView: 'ScrollView',
   useWindowDimensions: () => ({ width: 412, height: 915, scale: 2, fontScale: 1 }),
   Platform: { OS: 'android', select: (obj: Record<string, unknown>) => obj.android ?? obj.default },
+  NativeModules: {},
   Linking: { openURL: mock(async () => true) },
   AppState: {
     currentState: 'active',
@@ -31,6 +32,10 @@ mock.module('react-native', () => ({
 
 mock.module('react-native-webview', () => ({
   WebView: 'WebView',
+}));
+
+mock.module('lottie-react-native', () => ({
+  default: 'LottieView',
 }));
 
 mock.module('expo-clipboard', () => ({
@@ -196,6 +201,7 @@ mock.module('@/lib/icons', () => {
     LockOpenIcon: stub,
     MonitorIcon: stub,
     MonitorPlayIcon: stub,
+    PlugIcon: stub,
     TerminalWindowIcon: stub,
     WarningCircleIcon: stub,
     WifiSlashIcon: stub,
@@ -299,7 +305,7 @@ function collectText(node: TestRenderer.ReactTestRendererJSON | TestRenderer.Rea
   return (node.children ?? []).map((c) => collectText(c as TestRenderer.ReactTestRendererJSON)).join(' ');
 }
 
-describe('ComputerDock + ComputerSheet redesigned UI, VitalPulseOrb & functional controls', () => {
+describe('ComputerDock + ComputerSheet Manus floating card, live Lottie orb & controls', () => {
   beforeEach(() => {
     presentCalls = 0;
     dismissCalls = 0;
@@ -314,7 +320,7 @@ describe('ComputerDock + ComputerSheet redesigned UI, VitalPulseOrb & functional
     })) as unknown as typeof fetch;
   });
 
-  test('dock renders flush 44dp crown with VitalPulseOrb, opens Live view with voxl HUD reset, zero-overlap control bar, fallback, and Steps', async () => {
+  test('dock renders floating 64x44dp card + Manus Lottie orb at speed=2 during Working, opens Live view via card press preserving Take control', async () => {
     const turns = makeBrowserTurn();
     let renderer!: TestRenderer.ReactTestRenderer;
 
@@ -344,20 +350,27 @@ describe('ComputerDock + ComputerSheet redesigned UI, VitalPulseOrb & functional
       );
     });
 
-    // 1. Flush 44dp crown + VitalPulseOrb layers + step count + 1-tap Live button
+    // 1. Floating 64x44dp miniature card + 54dp slot / 46dp band + official Manus Lottie at speed=2
     expect(presentCalls).toBe(0);
     expect(renderer.root.findByProps({ testID: 'computer-dock-label' }).props.children).toBe('Using Browser');
     expect(renderer.root.findByProps({ testID: 'computer-dock-detail' }).props.children).toBe('· github.com');
-    expect(renderer.root.findAllByProps({ testID: 'computer-dock-orb-blue' })).toHaveLength(1);
-    expect(renderer.root.findAllByProps({ testID: 'vital-orb-wave-primary' })).toHaveLength(1);
-    expect(renderer.root.findAllByProps({ testID: 'vital-orb-wave-secondary' })).toHaveLength(1);
-    expect(renderer.root.findAllByProps({ testID: 'computer-dock-live-button' })).toHaveLength(1);
-    expect(renderer.root.findByProps({ testID: 'session-computer-dock' }).props.style.height).toBe(40);
-    expect(renderer.root.findByProps({ testID: 'computer-dock-band' }).props.style.height).toBe(44);
+    const lottie = renderer.root.findByProps({ testID: 'manus-live-status-lottie' });
+    expect(lottie.props.speed).toBe(2);
+    expect(lottie.props.autoPlay).toBe(true);
+    expect(lottie.props.loop).toBe(true);
+    expect(lottie.props.renderMode).toBe('SOFTWARE');
+    expect(lottie.props.source).toBeTruthy();
 
-    // 2. Tap dock -> mounts sheet with humanized title ("My Kortix's computer"), probes /6901/ -> mounts WebView
+    const floatingCard = renderer.root.findByProps({ testID: 'computer-dock-window' });
+    expect(floatingCard.props.style.width).toBe(64);
+    expect(floatingCard.props.style.height).toBe(44);
+    expect(floatingCard.props.style.top).toBe(4);
+    expect(renderer.root.findByProps({ testID: 'session-computer-dock' }).props.style.height).toBe(54);
+    expect(renderer.root.findByProps({ testID: 'computer-dock-band' }).props.style.height).toBe(46);
+
+    // 2. Tap floating card itself -> opens ComputerSheet via existing openComputer flow
     await act(async () => {
-      renderer.root.findByProps({ testID: 'session-computer-dock-button' }).props.onPress();
+      floatingCard.props.onPress();
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -439,17 +452,14 @@ describe('ComputerDock + ComputerSheet redesigned UI, VitalPulseOrb & functional
       );
     });
 
-    // Multi-surface filters appear (All, Browser, Terminal)
     expect(r.root.findAllByProps({ testID: 'computer-surface-filters' })).toHaveLength(1);
     expect(r.root.findByProps({ testID: 'computer-step-header-title' }).props.children).toBe('Terminal');
 
-    // Filter down to Browser -> switches immediately to Browser step
     act(() => {
       r.root.findByProps({ testID: 'computer-filter-browser' }).props.onPress();
     });
     expect(r.root.findByProps({ testID: 'computer-step-header-title' }).props.children).toBe('Browser');
 
-    // Reset to All and toggle step list quick-jump view
     act(() => {
       r.root.findByProps({ testID: 'computer-filter-all' }).props.onPress();
     });
@@ -464,7 +474,6 @@ describe('ComputerDock + ComputerSheet redesigned UI, VitalPulseOrb & functional
     expect(r.root.findByProps({ testID: 'computer-step-header-title' }).props.children).toBe('Browser');
     act(() => r.unmount());
 
-    // Empty ready state shows Open live view CTA (no redundant footer caption)
     useComputerSheetStore.setState({ openSessionId: 'sess-empty', initialTab: 'steps', originRect: null });
     let emptyR!: TestRenderer.ReactTestRenderer;
     act(() => {
@@ -481,7 +490,6 @@ describe('ComputerDock + ComputerSheet redesigned UI, VitalPulseOrb & functional
     expect(emptyR.root.findAllByProps({ testID: 'computer-sheet-caption' })).toHaveLength(0);
     act(() => emptyR.unmount());
 
-    // 1-tap Wake directly from ComputerDock when stopped
     let dockR!: TestRenderer.ReactTestRenderer;
     act(() => {
       dockR = TestRenderer.create(
@@ -504,64 +512,117 @@ describe('ComputerDock + ComputerSheet redesigned UI, VitalPulseOrb & functional
     act(() => dockR.unmount());
   });
 
-  test('renders all 5 dock states with constant 40dp slot / 44dp band and distinct VitalPulseOrb modes', () => {
+  test('gates Manus Lottie strictly to Working across Ready -> Working -> Waiting -> Completed -> Error + RTL + 360dp narrow screen + previews', () => {
     const turns = makeBrowserTurn();
-    const stateInputs = [
+    const multiTurns = makeMultiSurfaceTurns();
+
+    const cases = [
       {
-        name: 'working',
-        state: deriveComputerState({ turns, isBusy: true, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
-        expectedOrb: 'computer-dock-orb-blue',
-        expectedLabel: 'Using Browser',
-      },
-      {
-        name: 'ready',
-        state: deriveComputerState({ turns, isBusy: false, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
-        expectedOrb: 'computer-dock-orb-green',
+        name: 'ready-empty',
+        state: deriveComputerState({ turns: [], isBusy: false, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
+        expectLottie: false,
         expectedLabel: 'Ready',
+        expectedPreviewId: 'computer-dock-preview-inactive-empty',
       },
       {
-        name: 'inactive',
+        name: 'working-terminal-preview',
+        state: deriveComputerState({ turns: multiTurns, isBusy: true, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
+        expectLottie: true,
+        expectedLabel: 'Using Terminal',
+        expectedPreviewId: 'computer-dock-preview-terminal',
+      },
+      {
+        name: 'working-live-screenshot',
+        state: deriveComputerState({ turns, isBusy: true, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
+        liveThumb: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB',
+        expectLottie: true,
+        expectedLabel: 'Using Browser',
+        expectedPreviewId: 'computer-dock-window-screenshot',
+      },
+      {
+        name: 'waiting-for-user',
+        state: deriveComputerState({ turns, isBusy: true, isWaitingForUser: true, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
+        expectLottie: false,
+        expectedLabel: 'Waiting for you',
+        expectedPreviewId: 'computer-dock-preview-browser-text',
+      },
+      {
+        name: 'completed-ready',
+        state: deriveComputerState({ turns, isBusy: false, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
+        expectLottie: false,
+        expectedLabel: 'Ready',
+        expectedPreviewId: 'computer-dock-preview-browser-text',
+      },
+      {
+        name: 'inactive-stopped',
         state: deriveComputerState({ turns: [], isBusy: false, sandboxUrl: 'https://api.example.com/v1/p/e/8000', sandboxStatus: 'stopped' }),
-        expectedOrb: 'computer-dock-orb-grey',
+        expectLottie: false,
         expectedLabel: 'Computer is inactive',
+        expectedPreviewId: 'computer-dock-preview-inactive-stopped',
       },
       {
-        name: 'waking',
+        name: 'error-turn',
         state: deriveComputerState({
           turns: [],
           isBusy: false,
-          sandboxUrl: 'https://api.example.com/v1/p/e/8000',
-          reachability: { checked: true, reachable: false, connection: 'waking' },
+          turnError: { code: 'PROVIDER_ERROR', message: 'Failed' },
         }),
-        expectedOrb: 'computer-dock-orb-amber',
-        expectedLabel: 'Waking the computer',
-      },
-      {
-        name: 'error',
-        state: deriveComputerState({
-          turns: [],
-          isBusy: false,
-          connectError: { code: 'DAYTONA_ORG_SUSPENDED', title: 'Suspended', message: 'Out of credits' },
-        }),
-        expectedOrb: 'computer-dock-orb-red',
-        expectedLabel: 'Out of credits',
+        expectLottie: false,
+        expectedLabel: 'Error',
+        expectedPreviewId: 'computer-dock-preview-inactive-error',
       },
     ];
 
-    for (const s of stateInputs) {
-      const view = deriveComputerDockView(s.state, 'en');
+    for (const c of cases) {
+      const view = deriveComputerDockView(c.state, 'en', undefined, c.liveThumb ?? null);
       let r!: TestRenderer.ReactTestRenderer;
       act(() => {
         r = TestRenderer.create(
-          React.createElement(ComputerDockVisual, { view, isRtl: false, isDark: false, trayWidth: 380 }),
+          React.createElement(ComputerDockVisual, { view, isRtl: false, isDark: false, trayWidth: 328 }),
         );
       });
-      expect(r.root.findByProps({ testID: 'session-computer-dock' }).props.style.height).toBe(40);
-      expect(r.root.findByProps({ testID: 'computer-dock-band' }).props.style.height).toBe(44);
-      expect(r.root.findAllByProps({ testID: s.expectedOrb })).toHaveLength(1);
-      expect(r.root.findByProps({ testID: 'computer-dock-label' }).props.children).toBe(s.expectedLabel);
+      expect(r.root.findByProps({ testID: 'session-computer-dock' }).props.style.height).toBe(54);
+      expect(r.root.findByProps({ testID: 'computer-dock-band' }).props.style.height).toBe(46);
+      expect(r.root.findByProps({ testID: 'computer-dock-label' }).props.children).toBe(c.expectedLabel);
+      expect(r.root.findAllByProps({ testID: 'manus-live-status-lottie' })).toHaveLength(c.expectLottie ? 1 : 0);
+      expect(r.root.findAllByProps({ testID: c.expectedPreviewId })).toHaveLength(1);
       act(() => r.unmount());
     }
+
+    // Reduced-motion Working freezes Lottie at progress=0.22 without autoPlay
+    const workingView = deriveComputerDockView(
+      deriveComputerState({ turns, isBusy: true, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
+      'en',
+    );
+    let rmR!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      rmR = TestRenderer.create(
+        React.createElement(ComputerDockVisual, { view: workingView, isRtl: false, isDark: false, reducedMotion: true, trayWidth: 328 }),
+      );
+    });
+    const frozenLottie = rmR.root.findByProps({ testID: 'manus-live-status-lottie' });
+    expect(frozenLottie.props.autoPlay).toBe(false);
+    expect(frozenLottie.props.loop).toBe(false);
+    expect(frozenLottie.props.progress).toBe(0.22);
+    act(() => rmR.unmount());
+
+    // Arabic RTL on narrow 360dp phone (328dp tray): floating card anchors to right edge
+    const rtlView = deriveComputerDockView(
+      deriveComputerState({ turns: [], isBusy: true, sandboxUrl: 'https://api.example.com/v1/p/e/8000' }),
+      'ar',
+    );
+    let rtlR!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      rtlR = TestRenderer.create(
+        React.createElement(ComputerDockVisual, { view: rtlView, isRtl: true, isDark: false, trayWidth: 328 }),
+      );
+    });
+    const rtlCard = rtlR.root.findByProps({ testID: 'computer-dock-window' });
+    expect(rtlCard.props.style.right).toBe(28);
+    expect(rtlCard.props.style.left).toBeUndefined();
+    expect(rtlR.root.findByProps({ testID: 'computer-dock-band' }).props.style.flexDirection).toBe('row-reverse');
+    expect(rtlR.root.findByProps({ testID: 'computer-dock-label' }).props.children).toBe('يعمل الآن');
+    act(() => rtlR.unmount());
   });
 
   test('unreachable desktop shows clear Retry state instead of a black screen', async () => {
@@ -591,7 +652,7 @@ describe('ComputerDock + ComputerSheet redesigned UI, VitalPulseOrb & functional
     });
 
     await act(async () => {
-      renderer.root.findByProps({ testID: 'session-computer-dock-button' }).props.onPress();
+      renderer.root.findByProps({ testID: 'computer-dock-window' }).props.onPress();
       await Promise.resolve();
       await Promise.resolve();
     });
