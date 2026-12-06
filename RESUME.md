@@ -1,55 +1,64 @@
-# CompanyOS Mobile — Session Computer Dock & Sheet Resume
+# CompanyOS — Composer Fix, Server-Backed HUMAIN Live Voice & Mobile Resume
 
 ## Current State
 
 - **Branch**: `dev` (`MMUU6699/CompanyOS`)
-- **Mobile Version**: `1.6.52` (`versionCode 9`, synchronized across all 6 native version sites via `apps/mobile/scripts/set-version.mjs`)
-- **Scope Completed** (without touching `ChatBox`, `SessionChatInput`, `Composer`, chat transcript layout, or backend):
-  1. **Active-Only ComputerDock Lifecycle (`ComputerDock`, `SessionComputerComposerShell`, `computer-steps.ts`, `useDesktopThumbnail.ts`)**:
-     - `shouldShowComputerDock` returns `true` **only** while the agent is actively executing (`isBusy && !isWaitingForUser && !isOffline && sandboxStatus !== 'stopped'/'archived' && !connectError && !unreachable`).
-     - When a task completes, stops, cancels, fails, goes offline, or pauses awaiting user input/permission (`pendingQuestions` / `pendingPermissions`), `SessionComputerComposerShell` unmounts BOTH `ComputerDockShell`'s tray/border/shadow and `ComputerDock`'s `54dp` slot/floating card together in the same frame so `SessionChatInput` returns flush with zero gap or flash.
-     - `deriveComputerState` separates `activeStep` (full session history for `ComputerSheet`) from `currentRunStep` (strictly scoped to the current live turn) and `isSessionLive` (`status === 'working'`), eliminating stale `"Ready · Reading page"` copy and cross-turn step bleed.
-     - `useDesktopThumbnail` accepts `resetKey={state.currentTurnId}`, clears `uri` immediately when polling disables or the turn/sandbox changes, enforces a `3.5s` timeout, and validates PNG/JPEG/WEBP magic bytes before rendering.
-     - Retains the verbatim MIT-licensed `Simpleyyt/ai-manus` Lottie indicator (`apps/mobile/components/animations/manus-live-status.json`, SHA-256 `a4a1ddc4540dffcdc66b54dab665d66bbbf06b1f12bca28e77cee28c9924da3b`, `speed={2}`) during active `Working`.
-  2. **Redesigned Adaptive `ComputerSheet` (`apps/mobile/components/session/computer/ComputerSheet.tsx`)**:
-     - **Minimal header**: `SheetTitleRow` (`X`, normalized `My Kortix's computer` / `حاسوب My Kortix`) + ONE compact `[🖥️ ▾]` dropdown pill (`Activity view`, `Live desktop`, `All steps`, `Full screen` when live) — removes the bulky top `Live view | Steps (N)` segmented bar.
-     - **ONE adaptive central activity card**:
-       - *Live Browser / Desktop*: centered trusted host bar (`github.com`), WebView with `4s` `AbortController` preflight probe timeout + `4.5s` paint watchdog + `detectValidImageMime` snapshot fallback labeled honestly **`Last snapshot · View only`** (never `Live`), floating bottom-center **`Take control`** pill only when `stream_live` and controllable (switching to `You are controlling · Return control`), and automatic fallback to clean Browser Summary Card + `Retry` on timeout/error.
-       - *Non-visual MCP / Connector / Search*: structured header (server/tool name + monospace `methodName` + `Copy`) + **`Arguments`** and **`Result`** sections — never a desktop/connecting box.
-       - *Terminal / Files*: focused command/output or diff card + `Open` / `Copy`.
-       - *Historical Browser*: instant centered host bar + screenshot (`Preview`) or Browser Summary Card + collapsible `Details` + optional `Live desktop` CTA.
-     - **Calm 2-line activity description below card** (`formatComputerSheetActivity`): present tense (`My Kortix is using Browser`) only while live, past tense (`My Kortix used Browser`) when completed or reviewing history.
-     - **Interactive timeline scrubber + 3-column bottom bar**: tap-to-seek track + `<` / center status / `>`. Center shows `• Live` strictly while `state.isSessionLive && resolved.isAtLatest`, clickable `Jump to live` when scrubbed back during a live run, and honest non-live status (`Finished · X / Y` / `انتهى العمل · X / Y`, `Waiting`, `Stopped`, `Error`, `Offline`) after completion.
-     - **Open-sheet completion safety**: stopping or completing a session while `ComputerSheet` is open keeps the sheet open and all steps scrubbable while immediately turning `Live` off and switching tense to past.
+- **Mobile Version**: `1.6.53` (`versionCode 10`, synchronized across `app.json`, `Info.plist`, `Expo.plist`, `build.gradle`, `strings.xml`)
+- **Prior Baseline Retained**: Active-only `ComputerDock` lifecycle (`4227d234`) + redesigned adaptive `ComputerSheet` + verbatim MIT `Simpleyyt/ai-manus` Lottie indicator (`speed={2}`).
 
-## State Sources & Stale-Leak Audit (FACT vs INFERENCE)
+## Completed Scope (`v1.6.53`)
 
-| State / Concept | Verified Source in Code (`FACT`) | Prior Bug / Stale Leak Fixed |
-|---|---|---|
-| Active execution (`working`) | `SessionPage.tsx:553` `isBusy` (`runtime.isBusy` on root thread, `sessionStatus` on sub-thread) + `packages/sdk/.../turn.ts:482` `turn.live` | `shouldShowComputerDock` returned `true` whenever `sandboxUrl` or historical steps existed, keeping the dock permanently mounted after completion. |
-| Waiting for user input | `SessionPage.tsx:544-545,716` `hasQuestion \|\| pendingPermissions.length > 0` -> `isWaitingForUser` | Dock remained mounted during permission/question waits; now hides completely while `ComputerSheet` reports `Waiting`. |
-| Finished / idle / stopped / error | `isBusy === false`, `lastTurn?.error`, `sandboxStatus`, `useOnlineStatus()`, `useSandboxReachability(sandboxUrl)` | `deriveComputerDockView` paired `label: 'Ready'` with stale `activeStep.humanDetail` (`Reading page`), and `useDesktopThumbnail` retained the previous frame across `working -> idle`. |
-| Cross-turn isolation | `deriveComputerState` now tracks `currentTurnId` & `currentRunStep` (strictly `step.turnId === liveTurn.id`) | Starting Turn 2 could briefly display Turn 1's browser tool/thumbnail before Turn 2 invoked a tool. |
-| Desktop stream liveness | `ComputerSheet.tsx` `LiveDesktopCard`: `GET /v1/p/:externalId/6901/` probe (`4s` timeout) + `4.5s` paint watchdog + `voxl_live` / `voxl_fallback` | Initial `fetch` probe had no timeout and paint watchdog only ran in `stream_connecting`, causing infinite `"Connecting to live desktop..."`. |
-| Timeline `Live` status | `resolveComputerStepIndex(filteredSteps, selectedStepId, state.isSessionLive)` + `showLiveBadge = state.isSessionLive && resolved.isAtLatest` | Prior `resolved.isLive` checked only `selectedStepId === null`, displaying a green `• Live` dot and `"is using Browser"` after completion; fallback snapshots falsely said `"Live snapshot · View only"`. |
+### 1. Composer Draft Clearing, Single Primary Action Button (Mobile + Web) & `ComputerSheet` Stability (`ab4f2cf8`)
+- **Smoking-Gun Root Cause of Stuck Sent Text (`FACT`)**:
+  - `ComputerDockShell` (`apps/mobile/components/session/computer/ComputerDock.tsx`) returned `<View>{children}</View>` when `active === false` vs `<View><View testID="session-computer-tray" />{children}</View>` when `active === true`, changing React child slot 1 between `<View>` and a nested Array.
+  - Submitting a message flipped `isBusy` `false -> true` synchronously before `useComposerDraft`'s passive `useEffect` cleared `useComposerDraftStore`. React unmounted and remounted `<SessionChatInput>`, which immediately restored the just-sent message back into the text box.
+  - **Fix**: `ComputerDockShell` now keeps an identical two-slot tree (`{active ? <View tray /> : null}` + `{children}`), eliminating remounts. `useComposerDraft` exposes synchronous `clearNow()` and fixes the `pendingRestore` latch bug. `SessionChatInput` clears persisted draft + `textRef` + parent `onTextChange('')` + native `inputRef.current?.clear()` (Android Fabric IME flush) synchronously before `onSend`, keys by `sessionId`, and restores unsent text cleanly on pre-acceptance failure.
+- **Single Primary Action Button (Mobile `composer.tsx` + Web `send-stop-control.tsx`)**:
+  - One primary circular button in the trailing slot (`resolveComposerPrimaryAction`):
+    - Idle + empty → **Start Live Voice Call** (`WaveformIcon`), clearly distinct from the separate **Dictation** mic (`useDictation`).
+    - Idle + valid text/attachments/pastes → **Send (`↑`)**.
+    - Busy (`isBusy` + `canStop`) → **Stop (`■`)** only (never dual Stop + Send side by side), even if the user starts typing a new draft — Stop cancels the turn and preserves the new draft unsent.
+- **`ComputerSheet` Stability (`ComputerSheet.tsx` + `SessionPage.tsx`)**:
+  - Added 300 ms trailing busy debounce on mobile (matching web `session-chat.tsx`) plus running-step coherence to stop bottom status flickering between `Finished` and `Live` during terminal tool steps.
+  - `BrowserSummaryBody` now expands extracted command/page details by default when a completed browser step has no screenshot (and centers cleanly if no details exist), removing the empty grey void above `Live desktop`.
 
-## Reference Diff vs `Simpleyyt/ai-manus`
+### 2. Real Server-Backed HUMAIN Voice + Kortix Session Bridge (`de0a5cfa`, `c8104ef5`)
+- **Architecture Decision — Option B (HUMAIN Realtime/Fast STT + Real Kortix Session Agent + HUMAIN Nebula TTS)**:
+  - HUMAIN Hosted Voice Agent (`POST /agent/sessions`) executes HUMAIN's own hosted LLM configured only with a static prompt and browser client tools — it does not run Kortix's sandbox harness, workspace history, tools, MCP connectors, or IAM approvals.
+  - Instead, `apps/api` bridges HUMAIN Realtime ASR (`audio_stream`, PCM16 LE 16 kHz mono, `codeswitch` byte `2` for Arabic/English code-switching) + HUMAIN Fast HTTP STT (`/v1/transcribe/codeswitch?asr=bayan_cs_ar_en`) + HUMAIN Nebula TTS (`model: "nebula"`, PCM16 LE 24 kHz mono) directly into the user's real Kortix session (`enqueueReleasingHold` + `enqueueContinueSessionCommand` with idempotency key `voice:${callId}:${turnId}` + `openSessionEventStream({ sessionLog: true })`), speaking only assistant `text` blocks (never `reasoning` or raw `tool_call` JSON).
+- **Server Endpoints & Guards**:
+  - `GET /v1/workspaces/:workspaceId/sessions/:sessionId/voice/config`
+  - `POST /v1/workspaces/:workspaceId/sessions/:sessionId/voice/start` (JWT + `PROJECT_SESSION_START` + session visibility + agent authorization + `checkBillingAdmission` `402` + rate limit `429` + 1-call concurrency lock `409` + unconfigured key `503 HUMAIN_VOICE_UNCONFIGURED`, returning single-use opaque WS ticket — zero secrets ever exposed).
+  - `POST /v1/workspaces/:workspaceId/sessions/:sessionId/voice/:callId/turn` (self-bounded HTTP fallback, exempted from 25 s deadline middleware).
+  - `POST /v1/workspaces/:workspaceId/sessions/:sessionId/voice/:callId/end` (releases upstream sockets and concurrency lock).
+  - `WS /v1/voice/ws` (no token in URL; first-frame constant-time single-use ticket auth within 10 s; audited in `inbound-dispatch.ts`).
+- **Secrets & DPA Compliance**:
+  - `HUMAIN_VOICE_API_KEY` (server-only in `apps/api/src/config.ts`) is NOT committed or bundled anywhere. The API key pasted in chat must be revoked and replaced with a new key configured solely via `dotenvx` / AWS Secrets Manager (`HUMAIN_VOICE_API_KEY`).
+  - **DPA notice**: HUMAIN Voice is not currently listed in `packages/shared/src/subprocessors.ts`. Before routing production customer audio to HUMAIN, add HUMAIN to the subprocessor registry and observe the 30-day customer notice period (per `compliance` skill).
 
-- `Simpleyyt/ai-manus` (`ComputerPanel.vue`, `ComputerPanelContent.vue`, `LiveStatusCanvas.vue`, `LoadingIndicator.vue`) has a sidebar/modal computer panel with header controls, step-type adaptive content views (Browser / Terminal / File / Tool), timeline scrubber, and `Jump to live` when scrubbing back.
-- Kortix Mobile uses `ai-manus`'s verbatim MIT `live-status-loading.json` (`speed=2`) and adapts its calm single-card + scrubber + `Take control` layout to Kortix's `KortixBottomSheetModal`, `THEME` tokens, narrow `360dp` Android viewports, and Arabic RTL.
+### 3. Full-Screen Live Voice UI + MIT `ParticlesOrb` (Web & Mobile) (`866f2654`)
+- Faithful MIT-licensed 720-particle 3D Fibonacci sphere (`amunozdev/voiceorbs`, `Copyright (c) 2026 Alexis Munoz`, `PARTICLES_ORB.LICENSE.txt` included in both packages) across all 7 states (`idle`, `connecting` ring scatter, `listening` ripple, `thinking` pulse, `speaking` swirl+flow+jitter, `error` shake, `disabled`), driven by real audio levels (`levelRef`), halting on background/hidden/unmount and honoring reduced motion.
+- **Web (`packages/ui/src/session/voice/`)**: Canvas 2D `ParticlesOrb`, `CallAudio` with `micLevel()` + `voiceLevel()` + `setSpeakerMuted()`, `useLiveVoiceSession`, and calm full-screen `LiveVoiceScreen` wired into `VoiceCallCard`.
+- **Mobile (`apps/mobile/components/session/voice/`)**: Native `@shopify/react-native-skia` single-batch `Picture` `ParticlesOrb`, `expo-audio` `useAudioStream` (16 kHz PCM16 capture + resampler) & `createAudioPlayer` (24 kHz WAV playback + RMS envelope), real Android/iOS speaker/earpiece routing (`MODIFY_AUDIO_SETTINGS` enabled in `app.json` and `AndroidManifest.xml`), mic permission gate before recording, AppState background pause, RTL Arabic & English support, and immediate cleanup on close.
 
 ## Push-to-`dev` Impact
 
-- On `MMUU6699/CompanyOS`, pushing to `dev` runs `secret-scan.yml` and `secrets-guard.yml`. `mobile-testflight.yml` is gated to `github.repository == 'kortix-ai/CompanyOS'`, and `deploy-dev.yml` is manual dispatch only.
+- Pushing to `dev` on `MMUU6699/CompanyOS` triggers lightweight `secret-scan.yml` and `secrets-guard.yml`. `mobile-testflight.yml` is gated to `kortix-ai/CompanyOS`; `deploy-dev.yml` is manual dispatch only.
 
-## Verification & Physical-Device Caveat
+## Verification & Honest Limits
 
-- Targeted unit/component tests (`bun test` per file across `computer-steps.test.ts`, `computer-dock-geometry.test.ts`, `useDesktopThumbnail.test.ts`, `ComputerDockAndSheet.test.tsx`, `icon-imports.test.ts`, `sheet-imports.test.ts`, `set-version.test.ts`): **36 pass, 0 fail** (`320` assertions).
-- TypeScript (`pnpm --filter ./apps/mobile typecheck`): **exit 0**.
-- Brand allowlist (`bash .agents/skills/kortix-brand/scripts/audit.sh`): **`✓ clean`**.
-- Headless Chrome visual verification at `360dp` (LTR + Arabic RTL): verified active dock, full dock disappearance on completion (0dp gap), redesigned live Browser sheet with floating `Take control`, structured MCP `Arguments`/`Result` card, and finished RTL sheet (`انتهى العمل · 3 / 3`, no `Live`).
-- **Release APK (`v1.6.52`, `versionCode 9`, `arm64-v8a`)**:
-  - Size: `89,775,098` bytes (`85.62 MiB`), `APK Signature Scheme v2: true`, `0` secret leaks, Hermes bundle symbols verified.
-  - SHA-256: `60bcedc129b43771a07286b221ea12dc58cf4f7192ebffed98bbea112fbc82ae`
-  - Public Direct Download: `https://raw.githubusercontent.com/MMUU6699/kortix-android-releases/main/kortix-v1.6.52.apk`
-- **Physical Android device caveat**: This cloud VM has no `/dev/kvm`, Android emulator, or attached `adb` device. Live on-device testing of `v1.6.52` (`versionCode 9`) on a physical Android phone remains the final user-side confirmation step.
+- **Targeted Automated Tests**:
+  - `apps/api`: `humain-voice-client.test.ts` (`8/8` incl. real local Socket.IO v4 binary WS server), `session-voice.test.ts` (`4/4`), `unit-workspace-binding-coverage.test.ts` (`85/85`), `unit-audit-boundary-wiring.test.ts` (`5/5`), `request-deadline.test.ts` (`25/25`) — **all green**.
+  - `packages/ui`: `send-stop-control.test.tsx` (`23/23`), `live-voice-session.test.ts` (`3/3`), `voice-call-store.test.ts` (`2/2`) — **all green**.
+  - `apps/mobile`: `composer-control-row.test.tsx` (`5/5`), `computer-dock-remount.test.tsx` (`2/2`), `session-chat-input-renders.test.tsx` (`10/10`), `orb-math.test.ts` (`4/4`), `computer-steps.test.ts` (`7/7`), `icon-imports.test.ts` (`4/4`), `sheet-imports.test.ts` (`4/4`), `set-version.test.ts` (`11/11`) — **all green**.
+- **Static Checks**:
+  - `kortix-api`, `@kortix/ui`, `apps/web`, `apps/mobile` (`kortix`) `typecheck`: **0 errors**.
+  - `kortix-brand/scripts/audit.sh`: **`✓ clean`**.
+  - `scripts/check-env-encrypted.sh`: **`8 profile(s) fully encrypted`**, diff secret scan clean.
+- **Release APK (`v1.6.53`, `versionCode 10`, `arm64-v8a`)**:
+  - Size: `89,823,286` bytes (`85.66 MiB`), `APK Signature Scheme v2: true`, `RECORD_AUDIO` + `MODIFY_AUDIO_SETTINGS` verified, `0` secret leaks in Hermes bundle.
+  - SHA-256: `7cc672b366520cf94453a76b4eac8f4453e18f88d10b550cef60a5660256ea22`
+  - Public Direct Download: `https://raw.githubusercontent.com/MMUU6699/kortix-android-releases/main/kortix-v1.6.53.apk`
+- **Unverified / Blocked Items (Honest Report)**:
+  - **Live end-to-end HUMAIN Voice call**: Not executed against live `api.voice.humain.com` because no uncompromised `HUMAIN_VOICE_API_KEY` is configured on the server yet (the key pasted in chat was deliberately never used or stored). Wire protocol was verified against a real local Bun Socket.IO v4 WebSocket mock server.
+  - **Physical Android device microphone/speaker test**: This cloud VM has no `/dev/kvm`, emulator, or attached `adb` device; live mic/earpiece/speaker testing on a physical Android phone requires installing `kortix-v1.6.53.apk` after setting the fresh `HUMAIN_VOICE_API_KEY` on the API server.
