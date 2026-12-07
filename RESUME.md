@@ -3,10 +3,24 @@
 ## Current State
 
 - **Branch**: `dev` (`MMUU6699/CompanyOS`)
-- **Mobile Version**: `1.6.55` (`versionCode 12`, synchronized across `app.json`, `Info.plist`, `Expo.plist`, `build.gradle`, `strings.xml`)
+- **Mobile Version**: `1.6.56` (`versionCode 13`, synchronized across `app.json`, `Info.plist`, `Expo.plist`, `build.gradle`, `strings.xml`)
 - **Prior Baseline Retained**: Active-only `ComputerDock` lifecycle (`4227d234`) + redesigned adaptive `ComputerSheet` + verbatim MIT `Simpleyyt/ai-manus` Lottie indicator (`speed={2}`).
 
-## Completed Scope (`v1.6.55` — includes all `v1.6.54` and `v1.6.53` backend/web/mobile foundation)
+## Completed Scope (`v1.6.56` — includes all `v1.6.55`, `v1.6.54`, and `v1.6.53` backend/web/mobile foundation)
+
+### 0b. `v1.6.56` End-to-End Live Voice Repair (API + Web + Android) (`7f79c28c`, `35a1c00a`, `f9f052c2`)
+- **Backend Root Causes Fixed (`7f79c28c`)**:
+  - **HUMAIN Realtime ASR `missing is_start flag` (`humain-voice-client.ts`)**: `setLanguage()` previously mutated the `language` byte on an active UUID without closing it (`is_final=1`) or rotating the UUID, and failed UUIDs were not retired. Fixed with strict per-UUID lifecycle (`activeLanguage` vs `targetLanguage`, `closingStreamIds`, `retiredStreamIds`, `resetStream()`): language switching closes the old UUID with `is_final=1` + old language byte and rotates to a fresh UUID whose first packet always sets `is_start=1`; failed UUIDs are permanently retired.
+  - **Stuck `Thinking...` with no audio (`session-voice-bridge.ts`, `voice-ws.ts`)**: `openSessionEventStream` wraps SSE frames inside `{ channel, type, seq, epoch, payload }`, and v2 `SessionLogMessage` uses `message_id`, `status: 'complete'`, and ISO 8601 `created_at`. `session-voice-bridge.ts` previously read top-level fields and checked `id` / `status === 'completed'` / numeric `created_at`, dropping 100% of live assistant turns even while the Kortix agent completed and journaled the Arabic reply in ~3.9 s. Added `unwrapSessionStreamEnvelope`, v2 `SessionLogMessage` parsing, `kortix.hello` (`head_seq` replay filter), multi-step `finish: 'tool_calls'` continuation, Postgres `kortix.session_log_messages` journal fallback (`preTurnMaxSeq`), explicit 45 s `VoiceTurnError('AGENT_TURN_TIMEOUT', 504)` & `EMPTY_AGENT_REPLY`, per-sentence `audio_sentence_end`, terminal `audio_end` after `ttsPromise` drain, `TTS_EMPTY_AUDIO` guard, and `playback_done` sync.
+  - **Kortix Assistant Identity & Permissions (`session-voice.ts`)**: Preserved the full Kortix IAM/billing chain and bound `authorizedAgent.agentName` in `POST .../voice/start`.
+- **Web Live Voice & ParticlesOrb (`35a1c00a`)**:
+  - Wired Web Live Voice entry consistently across `SpaceComposer` (`/workspaces/[id]/chat`), `ThreadBootRows`, `ProjectHome`, `ComposerChatInput`, and `composer-call.ts` while preserving `SendStopControl` single-button invariants.
+  - Upgraded `packages/ui/src/session/voice/particles-orb.tsx` to upstream `amunozdev/voiceorbs` 6-tone × 10-alpha luminous particles with `'lighter'` blend on dark and **zero** flat/radial background disc.
+  - Added `Spk` AudioWorklet `'playing'` / `'drained'` sync in `call-audio.ts`, mic gating during `thinking`, 15 s connect + 55 s thinking watchdogs, `offline` listener, compact dismissible settings overlay (backdrop / `X` / `Escape`), automatic Arabic/RTL switching (`uiAr = docIsAr || voice.language === 'ar'`), Bidi-safe `<bdi>` transcript rows, and non-overlapping banner slot above footer controls.
+- **Android Live Voice & ParticlesOrb (`f9f052c2`)**:
+  - Added Android echo gating in `useLiveVoiceCall.ts` (suppresses mic PCM forwarding during `thinking` / `speaking` + 350 ms cooldown), FIFO sentence WAV playback queue (`audio_sentence_end` + `audio_end`) with duration & error watchdogs, and 15 s connect + 55 s thinking watchdogs.
+  - Upgraded `apps/mobile/components/session/voice/ParticlesOrb.tsx` & `orb-math.ts` to 60 pre-allocated Skia paints (`6 tones × 10 alpha`, `BlendMode.Plus`) and removed the flat `paints.halo` background disc.
+  - Rebuilt `LiveVoiceScreen.tsx` with a compact dismissible overlay drawer (tap backdrop or `X`), automatic Arabic/RTL switching, FSI/PDI Bidi-safe transcripts, responsive `orbSize`, and a dedicated `live-voice-banner-slot` above bottom controls.
 
 ### 0a. `v1.6.55` Live Voice HUMAIN Dialect/Voice/Emotion Controls, UI Cleanup & Railway Readiness
 - **Backend (`apps/api`)**:
@@ -67,23 +81,28 @@
 
 ## Verification & Honest Limits
 
-- **Targeted Automated Tests (`v1.6.55`)**:
-  - `apps/mobile`: `voice-options.test.ts` (`3/3`), `live-voice-screen.test.tsx` (`2/2`), `orb-math.test.ts` (`4/4`), `project-home-renders.test.tsx` (`13/13`), `icon-imports.test.ts` (`4/4`), `sheet-imports.test.ts` (`4/4`), `set-version.test.ts` (`11/11`) — **all green**; `sdk-boundary.test.ts` confirmed `0` violations in touched files.
-  - `packages/ui`: `live-voice-session.test.ts` (`3/3`) — **all green**.
-  - `apps/api`: `humain-voice-client.test.ts` (`8/8`), `voice-ws.test.ts` (`1/1`), `session-voice.test.ts` (`4/4`), `unit-workspace-binding-coverage.test.ts` (`85/85`), `unit-audit-boundary-wiring.test.ts` (`5/5`), `request-deadline.test.ts` (`25/25`) — **all green**.
-- **Static Checks**:
-  - `kortix-api`, `@kortix/ui`, `kortix` `typecheck`: **0 errors**.
-  - `kortix-brand/scripts/audit.sh` on all edited mobile & web voice files: **0 violations**.
+- **Targeted Automated Tests (`v1.6.56`)**:
+  - `apps/api`: `humain-voice-client.test.ts`, `voice-ws.test.ts`, `session-voice.test.ts` (**20/20 pass, 124 expects**); `unit-workspace-binding-coverage.test.ts`, `unit-audit-boundary-wiring.test.ts` (**90/90 pass, 168 expects**).
+  - `packages/ui`: `live-voice-session.test.ts`, `voice-call-store.test.ts`, `send-stop-control.test.tsx` (**29/29 pass, 70 expects**).
+  - `apps/mobile`: `voice-options.test.ts`, `live-voice-screen.test.tsx`, `orb-math.test.ts` (**10/10 pass, 2230 expects**); `set-version.test.ts` (**11/11 pass, 39 expects**); `sheet-imports.test.ts`, `project-home-renders.test.tsx`, `icon-imports.test.ts` (**all pass**).
+- **Static Checks & Audits**:
+  - `kortix-api`, `@kortix/ui`, `./apps/web` (`Kortix-Computer-Frontend`), and `kortix` (`apps/mobile`) `typecheck`: **0 errors**.
+  - `kortix-brand/scripts/audit.sh` on all 14 touched UI files: **`✓ clean` (0 violations)**.
   - `scripts/check-env-encrypted.sh`: **`8 profile(s) fully encrypted`**.
+  - GitHub Actions on `f9f052c2`: `secrets-guard` (`47836606440`) and `secret-scan` (`47836606327`) both **success**.
+- **Web End-to-End Verification in Real Google Chrome (Playwright)**:
+  - Bundled real `LiveVoiceScreen`, `ParticlesOrb`, `CallAudio`, and `useLiveVoiceSession` against real `createHumainRealtimeAsrStream` strict `is_start` validation and audible 24 kHz PCM16 replies.
+  - Confirmed zero solid halo disc (`cornerAlpha: 0`, `litPixels: 3621`, `litRatio: 0.0623`), `isStartViolations: 0` across 352 live PCM frames during English→Arabic switch, two full Arabic turns (`أستمع إليك` → `يفكر…` → `يتحدث` with real AudioWorklet playback + `client:playback_done` → `أستمع إليك`), RTL settings drawer + Bidi-correct transcripts, non-overlapping error banner (`20 px` clearance above bottom controls), and `consoleErrors: []`.
 - **Live Production Verification (`kortix-api-production-20b48504.up.railway.app`)**:
-  - Railway deployment `c9ced7f3-10ee-49f8-8acc-aa372effd341` (`SUCCESS`, `2026-12-06T18:54:24Z`), `HUMAIN_VOICE_API_KEY` configured in `production`.
-  - `GET /v1/health`: `HTTP 200`, `commit: "7bf86149428367a274341fc04292ed5ce141d351"`, `started_at: "2026-12-06T18:54:23.402Z"`.
-  - `GET /v1/openapi.json`: exposes `/v1/workspaces/{workspaceId}/sessions/{sessionId}/voice/{config,start,{callId}/turn,{callId}/end}` (plus `/v1/projects/...` aliases).
-  - `POST /v1/workspaces/.../voice/start` (unauthenticated): `HTTP 401` (`Missing Authorization header`).
+  - Railway deployment `cde2a6e1-e180-40bb-a8bc-06795f053f85` (`SUCCESS`, `2026-12-07T14:05:12Z`), clean startup logs (`[TUNNEL] Tunnel service started`, zero crashes), `HUMAIN_VOICE_API_KEY` configured server-side in `production`.
+  - `GET /v1/health`: `HTTP 200`, `commit: "f9f052c2dda7bb81c501f7ff88d7d66310264fbb"`, `started_at: "2026-12-07T14:05:10.773Z"`.
+  - `POST /v1/workspaces/.../voice/start` (unauthenticated): `HTTP/2 401` (`Missing Authorization header`).
   - `WSS /v1/voice/ws` handshake probe: opened and closed cleanly with `4001` (`invalid voice ticket`).
-- **Live HUMAIN Provider Check**:
-  - Verified live `tts_voice_list` (7 Nebula voices across `ars`, `apc`, `arz`, `ary` with 7 emotions) and live Nebula `tts` synthesis with `generation_config.emotion` (`happy`, `whisper`).
-- **Android Release Artifact (`v1.6.55`, `versionCode 12`, `arm64-v8a`)**:
-  - `kortix-v1.6.55.apk`: `89,842,186` bytes (`85.68 MiB`), SHA-256 `7e1fed7ca8dd7efb9cfce023b1c807a4fb7dcf7ea926c6d7008363ce28acce79`, APK v2 signature verified.
+- **Android Release Artifact (`v1.6.56`, `versionCode 13`, `arm64-v8a`)**:
+  - `kortix-v1.6.56.apk`: `89,848,722` bytes (`85.69 MiB`), SHA-256 `678b4e61747e26b95990fe6fabfe34fbcda38da643c40734dbddd0332824fd92`, APK Signature Scheme v2 verified (`apksigner verify`), `versionName='1.6.56'`, `versionCode='13'`, `RECORD_AUDIO` present, zero leaked secrets in bundle.
+  - Published at `https://raw.githubusercontent.com/MMUU6699/kortix-android-releases/main/kortix-v1.6.56.apk` (`android-v1.6.56`).
 - **Unverified / Blocked Items (Honest Report)**:
-  - **Physical Android device microphone/speaker test**: This cloud VM has no `/dev/kvm`, emulator, or attached `adb` device; audio hardware routing requires installing `kortix-v1.6.55.apk` on the Android device.
+  - **Physical Android device microphone/speaker test**: This cloud VM has no `/dev/kvm`, Android emulator, or attached `adb` device; live hardware audio routing requires installing `kortix-v1.6.56.apk` on a physical Android device.
+  - **Netlify production web deployment (`https://kortix-computer-app.netlify.app`)**: No Netlify plugin or CLI token is connected to this VM and no Netlify GitHub commit status appeared on `f9f052c2`; `apps/web` + `packages/ui` fixes (`35a1c00a`) are pushed to `origin/dev`, typechecked, and verified in local Google Chrome, and require Netlify auto-deploy or manual Netlify deploy from `dev` to go live on `kortix-computer-app.netlify.app`.
+  - **Key rotation reminder**: Any `HUMAIN_VOICE_API_KEY` previously pasted in chat must be rotated in the HUMAIN dashboard and updated solely inside Railway `production` variables.
+
