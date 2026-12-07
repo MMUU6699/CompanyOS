@@ -38,6 +38,7 @@ export {
   deployNotice,
   gridApps,
   hiddenApps,
+  isAppListed,
   appTriggers,
   backgroundSummary,
   localizedAppCopy,

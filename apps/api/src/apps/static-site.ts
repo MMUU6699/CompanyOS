@@ -179,6 +179,8 @@ export interface PublishResult {
   reusedBlobs: number;
   /** Entries left out as unpublished names (`.git`, `.env*`, `.DS_Store`). */
   skippedFiles: number;
+  /** True when the published static root contains an `index.html` entry page. */
+  hasIndexHtml?: boolean;
 }
 
 /**
@@ -267,6 +269,7 @@ export async function publishStaticSite(input: {
     uploadedBlobs: missing.length,
     reusedBlobs: unique.size - missing.length,
     skippedFiles: skipped,
+    hasIndexHtml: paths.includes('index.html'),
   };
 }
 
@@ -506,6 +509,35 @@ function plain(status: number, body: string, extra: Record<string, string> = {})
   });
 }
 
+/**
+ * Rewrites static HTML served under a path mount (e.g. `/apps/<routeKey>`) so
+ * both relative assets (`styles.css`, `./app.js`) and root-relative links
+ * (`href="/styles.css"`, `src="/assets/app.js"`, `action="/submit"`) resolve
+ * inside the App's own path prefix without touching external or `//` URLs.
+ */
+export function rewriteHtmlForBasePath(html: string, basePath: string): string {
+  const cleanBase = basePath.replace(/\/+$/, '');
+  if (!cleanBase) return html;
+  const escapedBase = cleanBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Rewrite root-relative href/src/action attributes not already prefixed or protocol-relative.
+  const attrRe = new RegExp(
+    `(\\b(?:href|src|action)\\s*=\\s*)(["'])\\/(?!\\/)(?!${escapedBase.slice(1)}\\/)([^"']*)\\2`,
+    'gi',
+  );
+  let out = html.replace(attrRe, `$1$2${cleanBase}/$3$2`);
+  // Inject <base href="<basePath>/"> when the document has no <base> tag so
+  // relative fetch()/links resolve cleanly from nested paths too.
+  if (!/<base\b/i.test(out)) {
+    const baseTag = `<base href="${cleanBase}/">`;
+    if (/<head\b[^>]*>/i.test(out)) {
+      out = out.replace(/<head\b[^>]*>/i, (match) => `${match}${baseTag}`);
+    } else {
+      out = `${baseTag}${out}`;
+    }
+  }
+  return out;
+}
+
 /** Answers one request for a static deployment. The caller already passed the access gate. */
 export async function serveStaticDeployment(input: {
   request: Request;
@@ -514,9 +546,11 @@ export async function serveStaticDeployment(input: {
   deploymentId: string;
   spa: boolean;
   publicApp: boolean;
+  basePath?: string;
   storage?: SiteStorage;
 }): Promise<Response> {
   const { request, url } = input;
+  const basePath = (input.basePath ?? '').replace(/\/+$/, '');
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return plain(405, 'Method not allowed', { allow: 'GET, HEAD' });
   }
@@ -530,38 +564,40 @@ export async function serveStaticDeployment(input: {
   }
   if ('redirect' in resolved) {
     return plain(308, '', {
-      location: `${resolved.redirect}${url.search}`,
+      location: `${basePath}${resolved.redirect}${url.search}`,
       'cache-control': `${input.publicApp ? 'public' : 'private'}, max-age=0, must-revalidate`,
     });
   }
   const file = manifest.get(resolved.path)!;
+  const rewriteHtml = Boolean(basePath) && /^text\/html\b/i.test(file.contentType) && file.sizeBytes <= MAX_COMPRESS_BYTES;
   // Weak: the identity, gzip and Brotli bodies share it (RFC 9110 §8.8.1).
-  const etag = `W/"${file.sha256}"`;
+  const etagToken = rewriteHtml ? `${file.sha256}:bp` : file.sha256;
+  const etag = `W/"${etagToken}"`;
   const headers = appPublicResponseHeaders(new Headers({
     'content-type': file.contentType,
     'cache-control': siteCacheControl(resolved.path, input.publicApp),
     etag,
-    'accept-ranges': 'bytes',
+    'accept-ranges': rewriteHtml ? 'none' : 'bytes',
     'x-content-type-options': 'nosniff',
     // On the 304 too: a cache must not reuse one encoding for another client.
     vary: 'accept-encoding',
   }));
   if (input.publicApp) headers.set(APP_EDGE_CACHEABLE_HEADER, 'public');
   const ifNoneMatch = (request.headers.get('if-none-match') ?? '').split(/\s*,\s*/).map((tag) => tag.replace(/^W\//, ''));
-  if (resolved.status === 200 && ifNoneMatch.includes(`"${file.sha256}"`)) {
+  if (resolved.status === 200 && ifNoneMatch.includes(`"${etagToken}"`)) {
     return new Response(null, { status: 304, headers });
   }
   const size = file.sizeBytes;
   const encoding = chooseEncoding(request.headers.get('accept-encoding'), file.contentType, size);
-  // HEAD answers from the manifest: no storage read.
-  if (request.method === 'HEAD') {
+  // HEAD answers from the manifest: no storage read (unless HTML basePath rewriting changes length).
+  if (request.method === 'HEAD' && !rewriteHtml) {
     if (encoding) headers.set('content-encoding', encoding);
     else headers.set('content-length', String(size));
     return new Response(null, { status: resolved.status, headers });
   }
   const storage = input.storage ?? supabaseSiteStorage;
   const key = blobKey(input.accountId, file.sha256);
-  const range = resolved.status === 200 ? parseRange(request.headers.get('range'), size) : null;
+  const range = !rewriteHtml && resolved.status === 200 ? parseRange(request.headers.get('range'), size) : null;
   if (range === 'invalid') {
     headers.set('content-range', `bytes */${size}`);
     return new Response(null, { status: 416, headers });
@@ -580,13 +616,19 @@ export async function serveStaticDeployment(input: {
       if (!stream) return await unavailable();
       body = stream;
     } else {
-      const bytes = await readSmallBlob(storage, key);
-      if (!bytes) return await unavailable();
+      const rawBytes = await readSmallBlob(storage, key);
+      if (!rawBytes) return await unavailable();
+      const bytes = rewriteHtml
+        ? new TextEncoder().encode(rewriteHtmlForBasePath(new TextDecoder().decode(rawBytes), basePath))
+        : rawBytes;
+      const effectiveEncoding = rewriteHtml
+        ? chooseEncoding(request.headers.get('accept-encoding'), file.contentType, bytes.byteLength)
+        : encoding;
       // A range is served from the identity bytes; anything else may be compressed.
       body = range ? bytes.subarray(range.start, range.end + 1)
-        : encoding ? await encodeSiteBody(file.sha256, encoding, bytes)
+        : effectiveEncoding ? await encodeSiteBody(`${etagToken}:${basePath}`, effectiveEncoding, bytes)
         : bytes;
-      if (!range && encoding) headers.set('content-encoding', encoding);
+      if (!range && effectiveEncoding) headers.set('content-encoding', effectiveEncoding);
     }
   } catch (error) {
     logger.error('[apps] static file read failed', { deploymentId: input.deploymentId, error: String(error) });
@@ -594,7 +636,7 @@ export async function serveStaticDeployment(input: {
   }
   if (range) headers.set('content-range', `bytes ${range.start}-${range.end}/${size}`);
   headers.set('content-length', String(body instanceof Uint8Array ? body.byteLength : range ? range.end - range.start + 1 : size));
-  return new Response(body as Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array>, {
+  return new Response(request.method === 'HEAD' ? null : (body as Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array>), {
     status: range ? 206 : resolved.status,
     headers,
   });

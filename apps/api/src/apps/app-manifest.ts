@@ -11,6 +11,7 @@
  * A field the block does not declare stays the App's own. Everything else on
  * the row (name, access, external URL, runtime state) is not declarable.
  */
+import { isAbsolute } from 'node:path';
 import { appLinks, apps } from '@kortix/db';
 import { validateAppsV2, type ManifestIssue } from '@kortix/manifest-schema';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
@@ -41,6 +42,32 @@ const isRow = (value: unknown): value is Row => typeof value === 'object' && val
 type ProjectLoad =
   | { ok: true; project: Awaited<ReturnType<typeof withProjectGitAuth>> }
   | { ok: false; error: string; status: number };
+
+/**
+ * True when this workspace has writable Git access to commit `kortix.yaml`.
+ * A workspace without Git credentials (or without a repo URL) still persists
+ * App settings durably in Postgres (`kortix.apps` / `kortix.app_links`); linking
+ * GitHub is never required to configure or publish an App.
+ */
+export function hasWritableGitConnection(project: { repoUrl?: string | null; gitAuthToken?: string | null }): boolean {
+  const repoUrl = project.repoUrl?.trim() ?? '';
+  if (!repoUrl) return false;
+  if (project.gitAuthToken) return true;
+  // Local filesystem repositories in dev/test mode can commit without a remote token.
+  return process.env.KORTIX_LOCAL_DEV === '1' && isAbsolute(repoUrl);
+}
+
+/** Validate `apps.<slug>` fields against the manifest schema without touching Git. */
+function validateStandaloneAppFields(slug: string, fields: AppManifestFields): ManifestCommitResult {
+  const appsNode: Row = { [slug]: withAppFields({}, fields) };
+  const parent = fields.display?.parent;
+  if (typeof parent === 'string' && !(parent in appsNode)) appsNode[parent] = {};
+  const issues: ManifestIssue[] = [];
+  validateAppsV2(appsNode, 'apps', issues);
+  const error = issues.find((issue) => issue.severity === 'error' && issue.path.startsWith(`apps.${slug}`));
+  if (error) return { ok: false, error: `${error.path} ${error.message}`, status: 400 };
+  return { ok: true };
+}
 
 /** The fields of an App update that kortix.yaml can declare. */
 export function manifestFieldsOf(input: Row): AppManifestFields {
@@ -88,13 +115,19 @@ async function loadManifestProject(projectId: string): Promise<ProjectLoad> {
 
 /**
  * Commit `fields` to `apps.<slug>` in the project's kortix.yaml (adding the
- * block when the App has none). Nothing is committed for an empty change.
+ * block when the App has none). When the workspace has no writable Git
+ * connection, validates the fields against the same schema and succeeds so the
+ * caller persists them durably in Postgres without requiring GitHub linking.
+ * Nothing is committed for an empty change.
  */
 export async function commitAppFields(projectId: string, slug: string, fields: AppManifestFields): Promise<ManifestCommitResult> {
   if (Object.keys(fields).length === 0) return { ok: true };
   const loaded = await loadManifestProject(projectId);
   if (!loaded.ok) return loaded;
   const project = loaded.project;
+  if (!hasWritableGitConnection(project)) {
+    return validateStandaloneAppFields(slug, fields);
+  }
   return mutateManifestWithRetry(project, `the App ${slug} was being updated`, (manifest) => {
     const appsNode: Row = isRow(manifest.raw.apps) ? { ...manifest.raw.apps } : {};
     const before = JSON.stringify(appsNode[slug] ?? null);
@@ -136,14 +169,18 @@ export type AppRemovalResult = (ManifestCommitResult & { ok: false }) | { ok: tr
 /**
  * Remove `apps.<slug>`, the references to it, and the triggers that name it
  * (its work triggers and the schedule that calls it) from kortix.yaml, in one
- * commit. Nothing is committed when the file names the App nowhere. Without
- * `mayRemoveTriggers` a file with such triggers is refused (403), so an App
- * delete never removes a trigger its caller could not delete.
+ * commit. Nothing is committed when the file names the App nowhere, or when
+ * the workspace has no writable Git connection. Without `mayRemoveTriggers` a
+ * file with such triggers is refused (403), so an App delete never removes a
+ * trigger its caller could not delete.
  */
 export async function commitAppRemoval(projectId: string, slug: string, options: { mayRemoveTriggers: boolean }): Promise<AppRemovalResult> {
   const loaded = await loadManifestProject(projectId);
   if (!loaded.ok) return loaded;
   const project = loaded.project;
+  if (!hasWritableGitConnection(project)) {
+    return { ok: true, removedTriggers: [] };
+  }
   let removedTriggers: string[] = [];
   const result = await mutateManifestWithRetry(project, `the App ${slug} was being deleted`, (manifest) => {
     const retired = withoutAppTriggers(manifest, slug);

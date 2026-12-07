@@ -45,7 +45,13 @@ interface AppAccessTokenPayload {
   exp: number;
 }
 
-export function appAccessCookieName(localHttp = false): string {
+export interface AppCookieScope {
+  routeKey: string;
+  basePath: string;
+}
+
+export function appAccessCookieName(localHttp = false, scope?: AppCookieScope): string {
+  if (scope?.routeKey) return `kortix_app_access_${scope.routeKey}`;
   return localHttp ? 'kortix_app_access' : '__Host-kortix_app_access';
 }
 
@@ -746,8 +752,10 @@ export function appAccessCookie(
   token: string,
   maxAgeSeconds = 8 * 60 * 60,
   localHttp = false,
+  scope?: AppCookieScope,
 ): string {
-  return `${appAccessCookieName(localHttp)}=${token}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=None; Partitioned`;
+  const path = scope?.basePath || '/';
+  return `${appAccessCookieName(localHttp, scope)}=${token}; Path=${path}; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=None; Partitioned`;
 }
 
 export function cookieValue(request: Request, name: string): string | null {

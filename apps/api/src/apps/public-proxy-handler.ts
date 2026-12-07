@@ -85,7 +85,7 @@ async function routeAppPublicRequest(
   const url = new URL(request.url);
   const matched = resolveAppRequest(request, url);
   if (!matched) return null;
-  if (!verifyAppEdgeRequest(request, url, matched.local, matched.publicHost)) {
+  if (!verifyAppEdgeRequest(request, url, matched.local, matched.publicHost, matched.pathRouted)) {
     return Response.json({ error: 'Invalid App edge signature' }, { status: 403 });
   }
   const state = await loadPublicAppState(matched.routeKey, matched.service);
@@ -94,28 +94,49 @@ async function routeAppPublicRequest(
   if (matched.service !== 'http' && !state.service) {
     return Response.json({ error: 'Service not found', code: 'app_service_not_found' }, { status: 404 });
   }
-  const gateApp = { ...state.app, agentPrincipal: state.agentPrincipal };
-  const accessResponse = await authorizeServiceRequest(request, url, gateApp, state.service?.access ?? 'app');
+  const cookieScope = matched.pathRouted
+    ? { routeKey: matched.routeKey, basePath: matched.basePath }
+    : undefined;
+  const appUrl = matched.pathRouted
+    ? new URL(`${matched.appPathname}${url.search}`, url.origin)
+    : url;
+  const gateApp = {
+    ...state.app,
+    agentPrincipal: state.agentPrincipal,
+    ...(cookieScope ? { cookieScope } : {}),
+  };
+  const accessResponse = await authorizeServiceRequest(request, appUrl, gateApp, state.service?.access ?? 'app');
   if (accessResponse) return accessResponse;
+  // Normalize bare `/apps/<routeKey>` -> `/apps/<routeKey>/` so relative links
+  // inside the served document resolve against the App root directory.
+  if (matched.needsTrailingSlash && (request.method === 'GET' || request.method === 'HEAD')) {
+    return new Response(null, {
+      status: 308,
+      headers: {
+        location: `${matched.basePath}/${url.search}`,
+        'cache-control': 'no-store',
+      },
+    });
+  }
   // An external App's Kortix host is a stable link to its site.
   if (state.app.externalUrl) return Response.redirect(state.app.externalUrl, 302);
-  const sessionViewer = resolveAppViewerUserId(request, url, gateApp);
+  const sessionViewer = resolveAppViewerUserId(request, appUrl, gateApp);
   if (sessionViewer) bindAppViewerSession(sessionViewer);
   // Answered by the gate itself, before any runtime work: reading who you are
   // must never wake a sleeping sandbox.
-  if (url.pathname === '/_kortix/viewer') {
-    return appViewerEndpointResponse(request, url, gateApp);
+  if (appUrl.pathname === '/_kortix/viewer') {
+    return appViewerEndpointResponse(request, appUrl, gateApp);
   }
-  if (url.pathname === '/_kortix/token') {
-    return appTokenResponse(request, url, gateApp);
+  if (appUrl.pathname === '/_kortix/token') {
+    return appTokenResponse(request, appUrl, gateApp);
   }
   // The bindings mount: an App it uses (./bindings.ts). Loaded on use, like the links graph.
-  if (url.pathname.startsWith('/_kortix/apps/')) {
+  if (appUrl.pathname.startsWith('/_kortix/apps/')) {
     const { appBindingResponse } = await import('./bindings');
-    return appBindingResponse(request, url, matched.publicHost, gateApp);
+    return appBindingResponse(request, appUrl, matched.publicHost, gateApp);
   }
-  if (forwardApi && url.pathname.startsWith(`${APP_API_PROXY_PREFIX}/`)) {
-    return appApiProxyResponse(request, url, matched.publicHost, gateApp, forwardApi);
+  if (forwardApi && appUrl.pathname.startsWith(`${APP_API_PROXY_PREFIX}/`)) {
+    return appApiProxyResponse(request, appUrl, matched.publicHost, gateApp, forwardApi);
   }
   // A static App has no runtime: its files are served from storage here, past
   // the same access gate, with no wake, meter or upstream.
@@ -126,14 +147,15 @@ async function routeAppPublicRequest(
   ) {
     return serveStaticDeployment({
       request,
-      url,
+      url: appUrl,
       accountId: state.app.accountId,
       deploymentId: state.deployment.deploymentId,
       spa: (state.deployment.runtimeSpec as { spa?: boolean }).spa === true,
       publicApp: state.app.accessMode === 'public',
+      basePath: matched.basePath,
     });
   }
-  const viewer = await appViewerContextHeader(request, url, state.app);
+  const viewer = await appViewerContextHeader(request, appUrl, gateApp);
   if (
     !state.app.activeDeploymentId ||
     state.deployment?.deploymentId !== state.app.activeDeploymentId ||
@@ -152,7 +174,7 @@ async function routeAppPublicRequest(
       console.warn(`[apps] runtime refresh queue failed for ${state.app.appId}:`, error);
     });
   }
-  return proxyRunningApp(request, url, matched.publicHost, viewer, loaded, hosting, coldStart, servicePort);
+  return proxyRunningApp(request, appUrl, matched.publicHost, viewer, loaded, hosting, coldStart, servicePort);
 }
 
 export async function proxyRunningApp(

@@ -1,6 +1,7 @@
 import { config, type SandboxProviderName } from '../config';
 import { aliasFrontendOrigins } from '../shared/domain-aliases';
 import { escapeHtml } from '../shared/html';
+import { isSharedPlatformHostname } from './hostnames';
 
 // The `frame-ancestors` directive for App responses. It decides which origins
 // may embed an App in an iframe — the dashboard's App preview does exactly this.
@@ -29,8 +30,10 @@ export function appFrameAncestors(): string {
       parts.add(u.origin);
       // Also allow any sibling subdomain of the operator's registrable-ish
       // domain (drop the leftmost label): sampleco.kortix.cloud -> *.kortix.cloud.
+      // Never wildcard shared PaaS domains (e.g. *.netlify.app) so unrelated sites
+      // on the same hosting provider cannot frame private Apps.
       const labels = host.split('.');
-      if (labels.length >= 3 && !/^\d+$/.test(labels[labels.length - 1])) {
+      if (labels.length >= 3 && !isSharedPlatformHostname(host) && !/^\d+$/.test(labels[labels.length - 1])) {
         parts.add(`${u.protocol}//*.${labels.slice(1).join('.')}`);
       }
     }

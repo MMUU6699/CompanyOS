@@ -95,6 +95,23 @@ export function connectionStatusLabel(
   return { tone: 'unknown', label: copy.disconnected };
 }
 
+/**
+ * Context under the Status row when a workspace has a repository URL configured
+ * without an active GitHub/GitLab connection. Clarifies that Apps and workspace
+ * settings work without linking GitHub, and linking is only required for pushing
+ * changes and syncing `kortix.yaml`.
+ */
+export function connectionStatusDescription(
+  status: string | null | undefined,
+  repoUrl: string | null | undefined,
+): string | undefined {
+  if (status === 'connected' || status === 'pending' || status === 'connecting') return undefined;
+  if (repoUrl?.trim()) {
+    return 'Apps and workspace settings work without GitHub. Connect GitHub only if you want to push code or sync kortix.yaml.';
+  }
+  return 'Optional. Connect GitHub only if you want to push code or sync kortix.yaml.';
+}
+
 /** Rows the default-branch picker renders at once. */
 export const BRANCH_PICKER_LIMIT = 50;
 

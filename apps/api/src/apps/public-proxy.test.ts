@@ -18,7 +18,8 @@ const {
   resolveAppRequest,
   verifyAppEdgeRequest,
 } = await import('./public-proxy');
-const { createAppAccessToken } = await import('./access');
+const { appAccessSessionUrl, createAppAccessToken } = await import('./access');
+const { appFrameAncestors } = await import('./public-proxy-status');
 const { config } = await import('../config');
 
 describe('Apps public edge', () => {
@@ -329,6 +330,10 @@ describe('Apps public edge', () => {
         local: false,
         service: 'http',
         publicHost: spoofed,
+        basePath: '',
+        appPathname: '/',
+        needsTrailingSlash: false,
+        pathRouted: false,
       });
     } finally {
       delete process.env.KORTIX_APPS_ALLOW_DIRECT_EDGE;
@@ -341,6 +346,10 @@ describe('Apps public edge', () => {
       local: false,
       service: 'http',
       publicHost: spoofed,
+      basePath: '',
+      appPathname: '/secret',
+      needsTrailingSlash: false,
+      pathRouted: false,
     });
   });
 
@@ -393,6 +402,10 @@ describe('Apps public edge', () => {
       local: false,
       service: 'http',
       publicHost,
+      basePath: '',
+      appPathname: '/assets/app.js',
+      needsTrailingSlash: false,
+      pathRouted: false,
     });
     expect(verifyAppEdgeRequest(
       request,
@@ -668,5 +681,117 @@ describe('Apps public edge', () => {
     const html = await response.text();
     expect(html).toContain('Deployment failed');
     expect(html).not.toContain('http-equiv="refresh"');
+  });
+
+  test('path-mounted Apps on *.up.railway.app verify host, isolate cookies per /apps/<routeKey>, and survive reload', async () => {
+    const previousUrl = config.KORTIX_URL;
+    const previousLocal = process.env.KORTIX_APPS_LOCAL;
+    const previousBase = process.env.KORTIX_APPS_BASE_DOMAIN;
+    try {
+      delete process.env.KORTIX_APPS_LOCAL;
+      delete process.env.KORTIX_APPS_BASE_DOMAIN;
+      (config as { KORTIX_URL: string }).KORTIX_URL = 'https://kortix-api-prod.up.railway.app';
+
+      const appUrl = new URL('https://kortix-api-prod.up.railway.app/apps/aaaaaaaaaaaaaaaa/');
+      const req = new Request(appUrl);
+      const resolved = resolveAppRequest(req, appUrl);
+      expect(resolved).toEqual({
+        routeKey: 'aaaaaaaaaaaaaaaa',
+        local: false,
+        service: 'http',
+        publicHost: 'kortix-api-prod.up.railway.app',
+        basePath: '/apps/aaaaaaaaaaaaaaaa',
+        appPathname: '/',
+        needsTrailingSlash: false,
+        pathRouted: true,
+      });
+      expect(verifyAppEdgeRequest(req, appUrl, false, resolved!.publicHost, true)).toBe(true);
+      expect(
+        verifyAppEdgeRequest(
+          new Request('https://evil.up.railway.app/apps/aaaaaaaaaaaaaaaa/'),
+          new URL('https://evil.up.railway.app/apps/aaaaaaaaaaaaaaaa/'),
+          false,
+          'evil.up.railway.app',
+          true,
+        ),
+      ).toBe(false);
+
+      const appRow = {
+        appId: '00000000-0000-4000-8000-0000000000aa',
+        accountId: '00000000-0000-4000-8000-000000000001',
+        projectId: '00000000-0000-4000-8000-000000000002',
+        name: 'Static Site',
+        accessMode: 'project',
+        accessPasswordHash: null,
+        accessRevision: 1,
+        createdBy: '00000000-0000-4000-8000-000000000099',
+        updatedAt: new Date(),
+        cookieScope: { routeKey: 'aaaaaaaaaaaaaaaa', basePath: '/apps/aaaaaaaaaaaaaaaa' },
+      };
+
+      const exchangeLink = appAccessSessionUrl(
+        'https://kortix-api-prod.up.railway.app/apps/aaaaaaaaaaaaaaaa/',
+        appRow,
+        '00000000-0000-4000-8000-000000000099',
+      );
+      const exchangeUrl = new URL(exchangeLink.url);
+      const strippedUrl = new URL(`/${exchangeUrl.search}`, exchangeUrl.origin);
+      const exchangeRes = await authorizeAppRequest(
+        new Request(exchangeLink.url),
+        strippedUrl,
+        appRow,
+        async () => true,
+      );
+      expect(exchangeRes?.status).toBe(303);
+      expect(exchangeRes?.headers.get('location')).toBe('/apps/aaaaaaaaaaaaaaaa/');
+      const setCookie = exchangeRes?.headers.get('set-cookie') ?? '';
+      expect(setCookie).toContain('kortix_app_access_aaaaaaaaaaaaaaaa=');
+      expect(setCookie).toContain('Path=/apps/aaaaaaaaaaaaaaaa');
+      expect(setCookie).toContain('HttpOnly; Secure; SameSite=None; Partitioned');
+
+      // Reload with ONLY the scoped cookie succeeds without re-exchanging a token.
+      const cookiePair = setCookie.split(';')[0]!;
+      const reloadRes = await authorizeAppRequest(
+        new Request('https://kortix-api-prod.up.railway.app/apps/aaaaaaaaaaaaaaaa/', {
+          headers: { cookie: cookiePair },
+        }),
+        new URL('https://kortix-api-prod.up.railway.app/'),
+        appRow,
+        async () => true,
+      );
+      expect(reloadRes).toBeNull();
+
+      // Another App on the same origin does NOT accept the first App's cookie.
+      const otherApp = {
+        ...appRow,
+        appId: '00000000-0000-4000-8000-0000000000bb',
+        cookieScope: { routeKey: 'bbbbbbbbbbbbbbbb', basePath: '/apps/bbbbbbbbbbbbbbbb' },
+      };
+      const otherRes = await authorizeAppRequest(
+        new Request('https://kortix-api-prod.up.railway.app/apps/bbbbbbbbbbbbbbbb/', {
+          headers: { cookie: cookiePair },
+        }),
+        new URL('https://kortix-api-prod.up.railway.app/'),
+        otherApp,
+        async () => true,
+      );
+      expect(otherRes?.status).toBe(401);
+    } finally {
+      (config as { KORTIX_URL: string }).KORTIX_URL = previousUrl;
+      if (previousLocal !== undefined) process.env.KORTIX_APPS_LOCAL = previousLocal;
+      if (previousBase !== undefined) process.env.KORTIX_APPS_BASE_DOMAIN = previousBase;
+    }
+  });
+
+  test('does not wildcard shared PaaS frontend hostnames in frame-ancestors', () => {
+    const previousFrontend = config.FRONTEND_URL;
+    try {
+      (config as { FRONTEND_URL: string }).FRONTEND_URL = 'https://example-frontend.netlify.app';
+      const ancestors = appFrameAncestors();
+      expect(ancestors).toContain('https://example-frontend.netlify.app');
+      expect(ancestors).not.toContain('*.netlify.app');
+    } finally {
+      (config as { FRONTEND_URL: string }).FRONTEND_URL = previousFrontend;
+    }
   });
 });

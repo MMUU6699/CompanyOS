@@ -82,20 +82,30 @@ export async function prepareAppWsUpgrade(
 ): Promise<{ ok: true; data: AppWsData | PreviewWsData } | { ok: false; status: number; message: string }> {
   const matched = resolveAppRequest(request, url);
   if (!matched) return { ok: false, status: 404, message: 'not an App hostname' };
-  if (!verifyAppEdgeRequest(request, url, matched.local, matched.publicHost)) {
+  if (!verifyAppEdgeRequest(request, url, matched.local, matched.publicHost, matched.pathRouted)) {
     return { ok: false, status: 403, message: 'Invalid App edge signature' };
   }
-  if (url.pathname.startsWith('/_kortix/apps/')) return prepareBindingWsUpgrade(request, url, matched);
+  const cookieScope = matched.pathRouted
+    ? { routeKey: matched.routeKey, basePath: matched.basePath }
+    : undefined;
+  const appUrl = matched.pathRouted
+    ? new URL(`${matched.appPathname}${url.search}`, url.origin)
+    : url;
+  if (appUrl.pathname.startsWith('/_kortix/apps/')) return prepareBindingWsUpgrade(request, appUrl, matched);
   const loaded = await dependencies.loadPublicApp(matched.routeKey, matched.service);
   if (!loaded) return { ok: false, status: 404, message: 'App not found' };
   if (matched.service !== 'http' && !loaded.service) return { ok: false, status: 404, message: 'Service not found' };
-  const gateApp = { ...loaded.app, agentPrincipal: loaded.agentPrincipal ?? false };
+  const gateApp = {
+    ...loaded.app,
+    agentPrincipal: loaded.agentPrincipal ?? false,
+    ...(cookieScope ? { cookieScope } : {}),
+  };
   const access = loaded.service?.access ?? 'app';
   const accessResponse = access === 'public'
     ? null
     : access === 'admins'
-      ? await authorizeServiceRequest(request, url, gateApp, 'admins')
-      : await dependencies.authorizeAppRequest(request, url, gateApp);
+      ? await authorizeServiceRequest(request, appUrl, gateApp, 'admins')
+      : await dependencies.authorizeAppRequest(request, appUrl, gateApp);
   if (accessResponse) {
     return { ok: false, status: accessResponse.status, message: 'App authentication required' };
   }
@@ -121,7 +131,7 @@ export async function prepareAppWsUpgrade(
       ok: true,
       data: {
         type: 'app-ws',
-        url: websocketUrl(ingressTargetUrl(ingress, `${url.pathname}${url.search}`)),
+        url: websocketUrl(ingressTargetUrl(ingress, `${appUrl.pathname}${appUrl.search}`)),
         headers: headerObject,
         runtimeId: runtime.runtimeId,
         idleTimeoutSeconds: loaded.app.idleTimeoutSeconds,

@@ -7,7 +7,7 @@ delete process.env.KORTIX_APPS_BASE_DOMAIN;
 delete process.env.KORTIX_APPS_LOCAL;
 
 const { config } = await import('../config');
-const { appPublicUrl, appServiceUrl, appsBaseDomain, resolveAppHost } = await import('./hostnames');
+const { appPublicUrl, appServiceUrl, appsBaseDomain, appsPathRoutingOrigin, resolveAppHost, resolveAppPath } = await import('./hostnames');
 
 const ROW = { slug: 'store', routeKey: 'aaaaaaaaaaaaaaaa' };
 const originalUrl = config.KORTIX_URL;
@@ -124,5 +124,49 @@ describe('App hostnames', () => {
       if (prev === undefined) delete process.env.KORTIX_APPS_LOCAL;
       else process.env.KORTIX_APPS_LOCAL = prev;
     }
+  });
+
+  test('shared single-host PaaS domains (*.up.railway.app) route Apps safely under https://<api-host>/apps/<routeKey>/', () => {
+    setApiOrigin('https://kortix-api-prod.up.railway.app');
+    expect(appsPathRoutingOrigin()).toBe('https://kortix-api-prod.up.railway.app');
+    expect(appsBaseDomain()).toBeNull();
+    expect(appPublicUrl(ROW)).toBe('https://kortix-api-prod.up.railway.app/apps/aaaaaaaaaaaaaaaa/');
+    expect(appServiceUrl(ROW, 'api')).toBe('https://kortix-api-prod.up.railway.app/apps/aaaaaaaaaaaaaaaa--api/');
+
+    // Never fabricates *.apps.up.railway.app with an invalid wildcard cert.
+    expect(appPublicUrl(ROW)).not.toContain('.apps.up.railway.app');
+
+    expect(resolveAppPath(new URL('https://kortix-api-prod.up.railway.app/apps/aaaaaaaaaaaaaaaa/'))).toEqual({
+      routeKey: 'aaaaaaaaaaaaaaaa',
+      local: false,
+      service: 'http',
+      basePath: '/apps/aaaaaaaaaaaaaaaa',
+      appPathname: '/',
+      needsTrailingSlash: false,
+    });
+    expect(resolveAppPath(new URL('https://kortix-api-prod.up.railway.app/apps/aaaaaaaaaaaaaaaa/about?x=1'))).toEqual({
+      routeKey: 'aaaaaaaaaaaaaaaa',
+      local: false,
+      service: 'http',
+      basePath: '/apps/aaaaaaaaaaaaaaaa',
+      appPathname: '/about',
+      needsTrailingSlash: false,
+    });
+    expect(resolveAppPath(new URL('https://kortix-api-prod.up.railway.app/apps/aaaaaaaaaaaaaaaa'))).toEqual({
+      routeKey: 'aaaaaaaaaaaaaaaa',
+      local: false,
+      service: 'http',
+      basePath: '/apps/aaaaaaaaaaaaaaaa',
+      appPathname: '/',
+      needsTrailingSlash: true,
+    });
+    // Rejects another host or non-App path.
+    expect(resolveAppPath(new URL('https://other.up.railway.app/apps/aaaaaaaaaaaaaaaa/'))).toBeNull();
+    expect(resolveAppPath(new URL('https://kortix-api-prod.up.railway.app/v1/health'))).toBeNull();
+
+    // Explicit wildcard KORTIX_APPS_BASE_DOMAIN still overrides back to subdomains.
+    process.env.KORTIX_APPS_BASE_DOMAIN = 'apps.custom.example';
+    expect(appsPathRoutingOrigin()).toBeNull();
+    expect(appPublicUrl(ROW)).toBe('https://dev-store-aaaaaaaaaaaaaaaa.apps.custom.example');
   });
 });

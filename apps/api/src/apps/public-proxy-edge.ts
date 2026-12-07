@@ -1,9 +1,17 @@
 import { APP_EDGE_HEADERS, edgeSecret as sharedEdgeSecret, edgeSignature, verifyEdgeSignedRequest } from '../shared/edge-signature';
-import { appsLocalMode, resolveAppHost, type ResolvedAppHost } from './hostnames';
+import { appsLocalMode, appsPathRoutingOrigin, resolveAppHost, resolveAppPath, type ResolvedAppHost } from './hostnames';
 const EDGE_HOST_HEADER = APP_EDGE_HEADERS.host;
 
 export interface ResolvedAppRequest extends ResolvedAppHost {
   publicHost: string;
+  /** Non-empty mount prefix (`/apps/<routeKey>`) when served via path routing, else `''`. */
+  basePath: string;
+  /** Path relative to the App root, always starting with `/`. */
+  appPathname: string;
+  /** True when a path-mounted request hit `/apps/<routeKey>` without a trailing `/`. */
+  needsTrailingSlash: boolean;
+  /** True when matched via `/apps/<routeKey>` on the API's own HTTPS origin. */
+  pathRouted: boolean;
 }
 
 /**
@@ -43,7 +51,28 @@ export function edgePublicHost(request: Request, url: URL): string {
 export function resolveAppRequest(request: Request, url: URL): ResolvedAppRequest | null {
   const publicHost = edgePublicHost(request, url);
   const matched = resolveAppHost(publicHost);
-  return matched ? { ...matched, publicHost } : null;
+  if (matched) {
+    return {
+      ...matched,
+      publicHost,
+      basePath: '',
+      appPathname: url.pathname,
+      needsTrailingSlash: false,
+      pathRouted: false,
+    };
+  }
+  const pathMatched = resolveAppPath(url);
+  if (!pathMatched) return null;
+  return {
+    routeKey: pathMatched.routeKey,
+    local: pathMatched.local,
+    service: pathMatched.service,
+    publicHost: url.hostname.toLowerCase().replace(/\.$/, ''),
+    basePath: pathMatched.basePath,
+    appPathname: pathMatched.appPathname,
+    needsTrailingSlash: pathMatched.needsTrailingSlash,
+    pathRouted: true,
+  };
 }
 
 function edgeSecret(): string {
@@ -65,7 +94,16 @@ export function verifyAppEdgeRequest(
   url: URL,
   local: boolean,
   publicHost = url.hostname,
+  pathRouted = false,
 ): boolean {
+  // Path-mounted Apps arrive directly on this deployment's own HTTPS origin
+  // (e.g. single-host Railway service without a Cloudflare Apps Worker). Only
+  // requests whose real URL host matches `appsPathRoutingOrigin()` are accepted.
+  if (pathRouted) {
+    const origin = appsPathRoutingOrigin();
+    if (!origin) return false;
+    return url.hostname.toLowerCase().replace(/\.$/, '') === new URL(origin).hostname.toLowerCase().replace(/\.$/, '');
+  }
   // Only a deployment that hands out local App URLs serves them unsigned: a
   // deployed API must not honour a forged `Host: *.apps.localhost` either.
   if (local && appsLocalMode() && (process.env.KORTIX_APPS_ALLOW_LOCAL_EDGE !== 'false')) return true;

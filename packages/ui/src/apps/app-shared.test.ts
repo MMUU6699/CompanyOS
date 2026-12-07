@@ -90,3 +90,24 @@ test('backgroundSummary counts running, asleep and not deployed Apps', () => {
   ];
   expect(backgroundSummary(rows)).toEqual({ running: 1, asleep: 1, undeployed: 2, external: 0 });
 });
+
+test('a deployed static App appears on the Apps page by default unless explicitly unlisted', async () => {
+  const { isAppListed } = await import('./app-shared');
+  const { isKortixAppUrl } = await import('./kortix-app-url');
+
+  const deployedStatic = app({ app_id: 'st-1', slug: 'landing', hosting_type: 'static', active_deployment_id: 'dep-1', display: {} });
+  const hiddenStatic = app({ app_id: 'st-2', slug: 'hidden-site', hosting_type: 'static', active_deployment_id: 'dep-2', display: { listed: false } });
+  const undeployedStatic = app({ app_id: 'st-3', slug: 'draft-site', hosting_type: 'static', active_deployment_id: null, display: {} });
+
+  expect(isAppListed(deployedStatic)).toBe(true);
+  expect(isAppListed(hiddenStatic)).toBe(false);
+  expect(isAppListed(undeployedStatic)).toBe(false);
+
+  const all = [deployedStatic, hiddenStatic, undeployedStatic];
+  expect(gridApps(all).map((row) => row.slug)).toEqual(['landing']);
+  expect(hiddenApps(all).map((row) => row.slug)).toEqual(['hidden-site', 'draft-site']);
+
+  expect(isKortixAppUrl('https://kortix-api-prod.up.railway.app/apps/aaaaaaaaaaaaaaaa/')).toBe(true);
+  expect(isKortixAppUrl('https://kortix-api-prod.up.railway.app/apps/aaaaaaaaaaaaaaaa--api/status')).toBe(true);
+  expect(isKortixAppUrl('https://kortix-api-prod.up.railway.app/v1/health')).toBe(false);
+});

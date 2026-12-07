@@ -565,7 +565,7 @@ async function driveStaticDeployment(input: {
       (published.skippedFiles ? `; left out ${published.skippedFiles} entries (.git, .env*, .DS_Store)` : ''),
     { data: { ...published } },
   );
-  const [stillLive] = await db.select({ appId: apps.appId }).from(apps)
+  const [stillLive] = await db.select({ appId: apps.appId, display: apps.display }).from(apps)
     .where(and(eq(apps.appId, context.app.appId), isNull(apps.deletedAt)))
     .limit(1);
   if (!stillLive) throw new PermanentAppDeploymentError('App was deleted during the build', 'not_found');
@@ -575,6 +575,16 @@ async function driveStaticDeployment(input: {
     deploymentId: claimed.deploymentId,
     owner,
   });
+  // A static site with an index.html has a real page to show. If the owner has
+  // not explicitly hidden it (`listed: false`) or nested it as a tab (`parent`),
+  // surface it on the Apps page automatically so it never lands under Background.
+  const currentDisplay = (stillLive.display ?? {}) as Record<string, unknown>;
+  if (published.hasIndexHtml && currentDisplay.listed === undefined && !currentDisplay.parent) {
+    await db
+      .update(apps)
+      .set({ display: { ...currentDisplay, listed: true }, updatedAt: new Date() })
+      .where(and(eq(apps.appId, context.app.appId), isNull(apps.deletedAt)));
+  }
   await event(claimed.deploymentId, 'deployment_activated', 'Deployment is serving traffic', {
     data: { previousDeploymentId: previous, hosting: 'static' },
   });

@@ -25,7 +25,7 @@ function withoutKortixCookies(cookieHeader: string | null): string | null {
     .filter((pair) => {
       if (!pair) return false;
       const name = pair.slice(0, pair.indexOf('=') === -1 ? pair.length : pair.indexOf('=')).trim();
-      return !KORTIX_COOKIE_NAMES.has(name);
+      return !KORTIX_COOKIE_NAMES.has(name) && !name.startsWith('kortix_app_access_');
     });
   return kept.length ? kept.join('; ') : null;
 }

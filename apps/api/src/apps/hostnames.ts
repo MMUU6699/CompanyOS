@@ -27,12 +27,43 @@ import { aliasFormsOf, forRequestDomain } from '../shared/domain-aliases';
 /** `<env>-<slug>-<route key>`, plus `--<service>` for a service other than the primary `http` (slugs never hold `--`). */
 const APP_LABEL = /^(dev|staging|prod|preview)-[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?-([a-f0-9]{16})(?:--([a-z][a-z0-9-]{0,30}))?$/;
 const LOCAL_HOST = /^([a-f0-9]{16})(?:--([a-z][a-z0-9-]{0,30}))?\.apps\.localhost$/;
+const APP_PATH_ROUTE = /^\/apps\/([a-f0-9]{16})(?:--([a-z][a-z0-9-]{0,30}))?(?:(\/.*)|$)/;
+
+/**
+ * Shared single-host PaaS suffixes where the operator receives one HTTPS host
+ * (e.g. `kortix-api-prod.up.railway.app`) and cannot issue a wildcard TLS cert
+ * or route arbitrary `*.apps.<suffix>` subdomains. Unless `KORTIX_APPS_BASE_DOMAIN`
+ * is explicitly set to a custom wildcard domain, Apps mount safely under
+ * `https://<api-host>/apps/<routeKey>/` on the deployment's valid HTTPS origin.
+ */
+const SHARED_PLATFORM_SUFFIXES = [
+  'up.railway.app',
+  'railway.app',
+  'onrender.com',
+  'fly.dev',
+  'vercel.app',
+  'netlify.app',
+  'herokuapp.com',
+  'run.app',
+  'pages.dev',
+  'workers.dev',
+  'azurewebsites.net',
+] as const;
 
 export interface ResolvedAppHost {
   routeKey: string;
   local: boolean;
   /** The service this host serves: `http` (the App's own host) or a named one. */
   service: string;
+}
+
+export interface ResolvedAppPath extends ResolvedAppHost {
+  /** Mount prefix on the API origin, e.g. `/apps/<routeKey>` (no trailing slash). */
+  basePath: string;
+  /** Request pathname relative to the App root, always starting with `/`. */
+  appPathname: string;
+  /** True when the request hit `/apps/<routeKey>` without a trailing `/`. */
+  needsTrailingSlash: boolean;
 }
 
 export function appsLocalMode(): boolean {
@@ -50,6 +81,38 @@ function normalizeDomain(value: string): string {
     .replace(/^\.+|\.+$/g, '');
 }
 
+export function isSharedPlatformHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  return SHARED_PLATFORM_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+}
+
+/**
+ * The public API origin when this deployment serves Apps via path routing
+ * (`https://<api-host>/apps/<routeKey>/`), or null when Apps use wildcard
+ * subdomains or local `.apps.localhost`.
+ */
+export function appsPathRoutingOrigin(): string | null {
+  if (appsLocalMode()) return null;
+  const configured = process.env.KORTIX_APPS_BASE_DOMAIN;
+  if (configured && normalizeDomain(configured)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(config.KORTIX_URL);
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  if (!host || host === 'localhost') return null;
+  if (process.env.KORTIX_APPS_ROUTING_MODE === 'path' || isSharedPlatformHostname(host)) {
+    return parsed.origin;
+  }
+  return null;
+}
+
+export function appBasePath(routeKey: string, service = 'http'): string {
+  return service === 'http' ? `/apps/${routeKey}` : `/apps/${routeKey}--${service}`;
+}
+
 /**
  * The registrable domain of this deployment's public API origin: drop the
  * leftmost label once there are three or more, so `api.kortix.com` and
@@ -64,7 +127,7 @@ function registrableDomain(origin: string): string | null {
   } catch {
     return null;
   }
-  if (!hostname || hostname === 'localhost') return null;
+  if (!hostname || hostname === 'localhost' || isSharedPlatformHostname(hostname)) return null;
   const labels = hostname.split('.');
   if (labels.length < 2) return null;
   return (labels.length >= 3 ? labels.slice(1) : labels).join('.');
@@ -72,12 +135,13 @@ function registrableDomain(origin: string): string | null {
 
 /**
  * The base domain every App hostname sits under, or null when this deployment
- * has no App domain at all. Never falls back to a domain the deployment does
- * not own.
+ * uses path-mounted Apps or has no App domain at all. Never falls back to a
+ * domain the deployment does not own.
  */
 function primaryAppsBaseDomain(): string | null {
   const configured = process.env.KORTIX_APPS_BASE_DOMAIN;
   if (configured && normalizeDomain(configured)) return normalizeDomain(configured);
+  if (process.env.KORTIX_APPS_ROUTING_MODE === 'path') return null;
   const derived = registrableDomain(config.KORTIX_URL);
   return derived ? `apps.${derived}` : null;
 }
@@ -99,6 +163,8 @@ export function appsLocalUrl(label: string): string {
 
 export function appPublicUrl(row: { slug: string; routeKey: string }): string {
   if (appsLocalMode()) return appsLocalUrl(row.routeKey);
+  const pathOrigin = appsPathRoutingOrigin();
+  if (pathOrigin) return `${pathOrigin}${appBasePath(row.routeKey)}/`;
   const domain = appsBaseDomain();
   if (!domain) {
     throw new Error(
@@ -110,12 +176,14 @@ export function appPublicUrl(row: { slug: string; routeKey: string }): string {
 
 /**
  * The URL of an App service: `http` is the App's own URL; another service adds
- * `--<name>` to the host label. Null when that label would pass the 63-character
- * DNS limit (a long slug): the service is then reachable only through a binding.
+ * `--<name>` to the host label (or path prefix in path-mounted mode). Null when
+ * a subdomain label would pass the 63-character DNS limit.
  */
 export function appServiceUrl(row: { slug: string; routeKey: string }, service: string): string | null {
   if (service === 'http') return appPublicUrl(row);
   if (appsLocalMode()) return appsLocalUrl(`${row.routeKey}--${service}`);
+  const pathOrigin = appsPathRoutingOrigin();
+  if (pathOrigin) return `${pathOrigin}${appBasePath(row.routeKey, service)}/`;
   const label = `${config.INTERNAL_KORTIX_ENV}-${row.slug}-${row.routeKey}--${service}`;
   if (label.length > 63) return null;
   return `https://${label}.${appsBaseDomain()}`;
@@ -146,4 +214,29 @@ export function resolveAppHost(hostname: string): ResolvedAppHost | null {
   const match = APP_LABEL.exec(label);
   if (!match || match[1] !== config.INTERNAL_KORTIX_ENV) return null;
   return { routeKey: match[2]!, local: false, service: match[3] ?? 'http' };
+}
+
+/**
+ * Matches a path-mounted App URL (`https://<api-host>/apps/<routeKey>[--<service>]/...`)
+ * strictly on this deployment's own API origin when path-mounted Apps routing is active.
+ */
+export function resolveAppPath(url: URL): ResolvedAppPath | null {
+  const origin = appsPathRoutingOrigin();
+  if (!origin) return null;
+  const expectedHost = new URL(origin).hostname.toLowerCase().replace(/\.$/, '');
+  const actualHost = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (actualHost !== expectedHost) return null;
+  const match = APP_PATH_ROUTE.exec(url.pathname);
+  if (!match) return null;
+  const routeKey = match[1]!;
+  const service = match[2] ?? 'http';
+  const rest = match[3];
+  return {
+    routeKey,
+    local: false,
+    service,
+    basePath: appBasePath(routeKey, service),
+    appPathname: rest || '/',
+    needsTrailingSlash: rest === undefined,
+  };
 }

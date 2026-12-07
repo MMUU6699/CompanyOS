@@ -6,7 +6,7 @@ import { localizeUiCatalog, translateUiCatalogText } from '../i18n/ui-catalog/lo
 import { PRODUCT_CATALOG_TRANSLATION_KEYS } from '../i18n/ui-catalog/product-catalog-translation-keys.generated';
 import type { UiTranslator } from '../i18n';
 
-import { appAdminsOnly } from '@kortix/shared/app-config';
+import { appAdminsOnly, isAppListed } from '@kortix/shared/app-config';
 import { cn } from '../lib/utils';
 import { stripTrailingSlashes, type App, type AppAccessMode, type AppCapability, type AppDeployment, type AppViewerTokenScope, type ProjectTrigger } from '@kortix/sdk';
 
@@ -120,13 +120,13 @@ export function appStatus(
 }
 
 // The grid rule is shared with the API's channel Apps count (`@kortix/shared/app-config`).
-export { appAdminsOnly, gridApps } from '@kortix/shared/app-config';
+export { appAdminsOnly, gridApps, isAppListed } from '@kortix/shared/app-config';
 
 /** The Apps of the project that are neither a card nor a tab: the ones the page counts as hidden. */
 export function hiddenApps(apps: App[], canAdmin = true): App[] {
   const slugs = new Set(apps.map((app) => app.slug));
   return apps.filter((app) =>
-    app.display?.listed !== true
+    !isAppListed(app)
     && !(app.display?.parent && slugs.has(app.display.parent))
     && (canAdmin || !appAdminsOnly(app)));
 }

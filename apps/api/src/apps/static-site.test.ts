@@ -319,5 +319,59 @@ describe('serveStaticDeployment against a fake storage', () => {
     expect(response.status).toBe(503);
     expect(response.headers.get('retry-after')).toBe('5');
   });
+
+  test('path-mounted static sites rewrite root-relative asset URLs, inject base href, and keep basePath on redirects', async () => {
+    const { rewriteHtmlForBasePath, serveStaticDeployment, siteCaches, resetStaticSiteCaches, blobKey } = await import('./static-site');
+    const html = '<!doctype html><html><head><link rel="stylesheet" href="/assets/app.css"><script src="https://cdn.example/x.js"></script><img src="//cdn.example/y.png"></head><body><a href="/about">About</a><a href="contact.html">Contact</a></body></html>';
+    const rewritten = rewriteHtmlForBasePath(html, '/apps/aaaaaaaaaaaaaaaa');
+    expect(rewritten).toContain('<base href="/apps/aaaaaaaaaaaaaaaa/">');
+    expect(rewritten).toContain('href="/apps/aaaaaaaaaaaaaaaa/assets/app.css"');
+    expect(rewritten).toContain('href="/apps/aaaaaaaaaaaaaaaa/about"');
+    expect(rewritten).toContain('src="https://cdn.example/x.js"');
+    expect(rewritten).toContain('src="//cdn.example/y.png"');
+    expect(rewritten).toContain('href="contact.html"');
+
+    resetStaticSiteCaches();
+    const bytes = new TextEncoder().encode(html);
+    const sha = 'c'.repeat(64);
+    siteCaches.manifests.set(DEPLOYMENT, new Map([
+      ['docs/index.html', { path: 'docs/index.html', sha256: sha, sizeBytes: bytes.byteLength, contentType: 'text/html; charset=utf-8' }],
+    ]), 1);
+    const storage = {
+      put: async () => {},
+      remove: async () => {},
+      open: async (key: string) => key === blobKey(ACCOUNT, sha)
+        ? new ReadableStream({ start(c) { c.enqueue(bytes); c.close(); } })
+        : null,
+    };
+    const redirectRes = await serveStaticDeployment({
+      request: new Request('https://api.up.railway.app/apps/aaaaaaaaaaaaaaaa/docs?tab=1'),
+      url: new URL('https://api.up.railway.app/docs?tab=1'),
+      accountId: ACCOUNT,
+      deploymentId: DEPLOYMENT,
+      spa: false,
+      publicApp: true,
+      basePath: '/apps/aaaaaaaaaaaaaaaa',
+      storage,
+    });
+    expect(redirectRes.status).toBe(308);
+    expect(redirectRes.headers.get('location')).toBe('/apps/aaaaaaaaaaaaaaaa/docs/?tab=1');
+
+    const pageRes = await serveStaticDeployment({
+      request: new Request('https://api.up.railway.app/apps/aaaaaaaaaaaaaaaa/docs/'),
+      url: new URL('https://api.up.railway.app/docs/'),
+      accountId: ACCOUNT,
+      deploymentId: DEPLOYMENT,
+      spa: false,
+      publicApp: true,
+      basePath: '/apps/aaaaaaaaaaaaaaaa',
+      storage,
+    });
+    expect(pageRes.status).toBe(200);
+    const served = await pageRes.text();
+    expect(served).toContain('<base href="/apps/aaaaaaaaaaaaaaaa/">');
+    expect(served).toContain('href="/apps/aaaaaaaaaaaaaaaa/assets/app.css"');
+  });
 });
+
 

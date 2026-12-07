@@ -63,6 +63,14 @@ test('never echoes a raw connection status enum at the user', () => {
   expect(connectionStatusLabel(null)).toEqual({ tone: 'unknown', label: 'Not connected' });
 });
 
+test('explains that Apps and workspace settings work without GitHub when not connected', async () => {
+  const { connectionStatusDescription } = await import('./git-view-helpers');
+  expect(connectionStatusDescription('connected', 'https://github.com/acme/repo')).toBeUndefined();
+  expect(connectionStatusDescription('pending', 'https://github.com/acme/repo')).toBeUndefined();
+  expect(connectionStatusDescription(null, 'https://github.com/acme/repo')).toContain('work without GitHub');
+  expect(connectionStatusDescription(null, null)).toContain('Optional.');
+});
+
 test('copyable lines use the shared CopyButton', () => {
   expect(source).toContain("import { CopyButton } from '../../../markdown/copy-button'");
   expect(source).toContain('<CopyButton code={value}');

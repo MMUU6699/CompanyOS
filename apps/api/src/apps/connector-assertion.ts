@@ -13,7 +13,7 @@ import { apps } from '@kortix/db';
 import { and, eq, isNull } from 'drizzle-orm';
 import { db } from '../shared/db';
 import { createAppAgentAssertion } from './access';
-import { appsLocalMode, resolveAppHost } from './hostnames';
+import { appsLocalMode, resolveAppHost, resolveAppPath } from './hostnames';
 import { projectsView } from '../workspaces/rows';
 
 export interface AppAssertionLookup {
@@ -53,7 +53,7 @@ export async function appAuthorizationForConnectorCall(
   } catch {
     return null;
   }
-  const matched = resolveAppHost(url.hostname);
+  const matched = resolveAppHost(url.hostname) ?? resolveAppPath(url);
   if (!matched) return null;
   if (matched.local ? !lookup.localMode : url.protocol !== 'https:') return null;
   const app = await lookup.loadAppByRouteKey(matched.routeKey);

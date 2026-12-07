@@ -42,7 +42,7 @@ import {
 } from './limits';
 import { callerKortixSessionId } from '../middleware/caller-session';
 import { projectsApp } from '../projects/lib/app';
-import { clearAppCrashAlerts, dropRetiredAppTriggers, projectCapabilityAllowed, runtimeTriggersNamingApp } from '../projects/surface';
+import { clearAppCrashAlerts, dropRetiredAppTriggers, projectCapabilityAllowed, runtimeTriggersNamingApp, withProjectGitAuth } from '../projects/surface';
 import { PROJECT_ACTIONS } from '../iam';
 import { logger } from '../lib/logger';
 import { readAgentsGrantingApp } from './agent-grants';
@@ -421,19 +421,23 @@ export function registerAppsRoutes(): void {
       const row = await visibleApp(projectId, appId, loaded.userId);
       if (!row) return c.json({ error: 'Not found' }, 404);
       const project = loaded.row;
-      if (!project.defaultBranch) return c.json({ agents: [] });
+      if (!project.defaultBranch || !project.repoUrl) return c.json({ agents: [] });
       try {
+        const authed = await withProjectGitAuth(project).catch(() => null);
+        if (!authed) return c.json({ agents: [] });
         const agents = await readAgentsGrantingApp({
           projectId: project.projectId,
           repoUrl: project.repoUrl,
           defaultBranch: project.defaultBranch,
           manifestPath: project.manifestPath ?? 'kortix.yaml',
-          gitAuthToken: null,
+          gitAuthToken: authed.gitAuthToken ?? null,
         }, row.slug);
         return c.json({ agents });
       } catch (error) {
         rethrowDatabaseError(error);
-        return c.json({ error: `kortix.yaml could not be read: ${(error as Error).message}` }, 503);
+        // A workspace with no linked Git credentials cannot read kortix.yaml;
+        // surface an empty grant list rather than blocking the App detail page.
+        return c.json({ agents: [] });
       }
     },
   );

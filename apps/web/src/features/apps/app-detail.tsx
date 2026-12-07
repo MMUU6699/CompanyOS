@@ -65,6 +65,7 @@ import {
   childApps,
   deployNotice,
   frameKey,
+  isAppListed,
   localizedAppCopy,
   reloadFrame,
 } from '@kortix/ui/apps';
@@ -189,7 +190,7 @@ export function AppDetailModal({
   const showOverview =
     !viewedChild &&
     !app.external_url &&
-    (!preview || !app.active_deployment_id || app.display?.listed !== true);
+    (!preview || !app.active_deployment_id || !isAppListed(app));
 
   const rollback = deployments.rollback.mutateAsync;
   const onRollback = useCallback(
@@ -534,7 +535,7 @@ export function AppDetailModal({
                   description={tI18nComplete.raw('textf15a2daaaabf')}
                 >
                   <Switch
-                    checked={app.display?.listed === true}
+                    checked={isAppListed(app)}
                     disabled={apps.update.isPending}
                     aria-label={tI18nComplete.raw('text1d7b00a8a249')}
                     onCheckedChange={(listed) =>

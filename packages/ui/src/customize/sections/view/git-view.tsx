@@ -72,6 +72,7 @@ import { CopyButton } from '../../../markdown/copy-button';
 import { RepositoryDisconnectedBanner, repositoryDisconnectOf } from '../../../internal/components/repository-disconnected';
 import {
   filterBranchNames,
+  connectionStatusDescription,
   connectionStatusLabel,
   providerLabel,
   providerSentence,
@@ -561,7 +562,10 @@ function RepositoryGroup({
           {canManage ? <Button variant="outline" size="sm" onClick={() => setChangeOpen(true)}>{tRepo('change')}</Button> : null}
         </SettingsRow>
 
-        <SettingsRow label={tI18nComplete.raw('text920e413c7d41')}>
+        <SettingsRow
+          label={tI18nComplete.raw('text920e413c7d41')}
+          description={connectionStatusDescription(connection?.status, project.repo_url)}
+        >
           <StatusValue status={connection?.status} />
         </SettingsRow>
 

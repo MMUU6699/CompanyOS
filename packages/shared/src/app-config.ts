@@ -320,6 +320,20 @@ interface GridApp {
   slug: string;
   display?: AppDisplay | null;
   services?: ReadonlyArray<{ name: string; access?: string | null }> | null;
+  hosting_type?: string | null;
+  active_deployment_id?: string | null;
+}
+
+/**
+ * Whether an App is surfaced as a user-facing App rather than a Background App.
+ * Explicit `display.listed` always wins (`true` lists, `false` hides). A static
+ * site with an active deployment has a real web page to show, so when `listed`
+ * has never been explicitly set it defaults to listed instead of hiding under
+ * Background.
+ */
+export function isAppListed(app: Pick<GridApp, 'display' | 'hosting_type' | 'active_deployment_id'>): boolean {
+  if (typeof app.display?.listed === 'boolean') return app.display.listed;
+  return app.hosting_type === 'static' && Boolean(app.active_deployment_id);
 }
 
 /**
@@ -331,7 +345,8 @@ export function appAdminsOnly(app: GridApp): boolean {
 }
 
 /**
- * The Apps the grid shows as cards (`display`): registered with `listed: true`,
+ * The Apps the grid shows as cards (`display`): registered with `listed: true`
+ * (or a deployed static site whose `listed` was never explicitly set to `false`),
  * not a tab of a parent in the same list, and not admins-only for a non-admin.
  * A tab whose parent is gone stays reachable as a card. Background Apps (a
  * poller, a bot, a backend) stay out of the grid unless their author registers
@@ -342,7 +357,7 @@ export function gridApps<T extends GridApp>(apps: readonly T[], canAdmin = true)
   const slugs = new Set(apps.map((app) => app.slug));
   return apps.filter(
     (app) =>
-      app.display?.listed === true &&
+      isAppListed(app) &&
       !(app.display?.parent && slugs.has(app.display.parent)) &&
       (canAdmin || !appAdminsOnly(app)),
   );

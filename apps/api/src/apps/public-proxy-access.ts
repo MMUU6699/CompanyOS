@@ -4,7 +4,7 @@ import { validateAccountToken, validateAccountTokenById } from '../repositories/
 import { validateServiceAccountToken } from '../repositories/service-accounts';
 import { isAccountToken, isServiceAccountToken } from '../shared/crypto';
 import { annotateAuditEvent, bindAuditPrincipal } from '../shared/audit-scope';
-import { isAppAdmin, appAccessibleToAgentSession, appAccessibleToUser, appAccessCookie, appAccessCookieName, appAccessSecret, cookieValue, createAppAccessToken, isAppAgentAssertion, verifyAppAccessToken, verifyAppAgentAssertion, type AppAccessMode, type AppAgentSessionPrincipal } from './access';
+import { isAppAdmin, appAccessibleToAgentSession, appAccessibleToUser, appAccessCookie, appAccessCookieName, appAccessSecret, cookieValue, createAppAccessToken, isAppAgentAssertion, verifyAppAccessToken, verifyAppAgentAssertion, type AppAccessMode, type AppAgentSessionPrincipal, type AppCookieScope } from './access';
 import { escapeHtml } from '../shared/html';
 import { appBrowserNavigation, appFrameAncestors, PROXY_PAGE_SYMBOL, PROXY_PAGE_TOKENS } from './public-proxy-status';
 import { appViewerSecret, encodeAppViewerContext, mintAppViewerToken, normalizeViewerTokenScope, resolveAppViewerIdentity } from './viewer';
@@ -31,6 +31,8 @@ export type AppAccessRow = {
   updatedAt: Date;
   /** Judge a governed agent session as the agent (§2.5). Absent = human decision. */
   agentPrincipal?: boolean;
+  /** Set for path-mounted Apps so gate cookies stay isolated to `/apps/<routeKey>`. */
+  cookieScope?: AppCookieScope;
 };
 
 type AppUserAccessVerifier = (
@@ -67,9 +69,19 @@ export function safeAppReturnTo(value: string): string {
   return resolved?.origin === base ? `${resolved.pathname}${resolved.search}${resolved.hash}` : '/';
 }
 
+function withAppBasePath(path: string, scope?: AppCookieScope): string {
+  const safe = safeAppReturnTo(path);
+  const base = scope?.basePath;
+  if (!base) return safe;
+  if (safe === base || safe.startsWith(`${base}/`) || safe.startsWith(`${base}?`) || safe.startsWith(`${base}#`)) {
+    return safe;
+  }
+  return `${base}${safe}`;
+}
+
 function appAccessResponse(
   request: Request,
-  app: { appId: string; projectId: string; name: string; accessMode: string },
+  app: { appId: string; projectId: string; name: string; accessMode: string; cookieScope?: AppCookieScope },
   invalidPassword = false,
   returnTo = safeAppReturnTo(new URL(request.url).pathname + new URL(request.url).search),
 ): Response {
@@ -82,8 +94,9 @@ function appAccessResponse(
   }
   const name = escapeHtml(app.name);
   const isPassword = mode === 'password';
+  const basePath = app.cookieScope?.basePath ?? '';
   const action = isPassword
-    ? `<form method="post" action="/_kortix/access/password"><label for="password">Password</label><input id="password" name="password" type="password" minlength="8" required autocomplete="current-password"><input type="hidden" name="return_to" value="${escapeHtml(returnTo)}"><button type="submit">Open App</button>${invalidPassword ? '<p class="error" role="alert">The password is incorrect.</p>' : ''}</form>`
+    ? `<form method="post" action="${escapeHtml(`${basePath}/_kortix/access/password`)}"><label for="password">Password</label><input id="password" name="password" type="password" minlength="8" required autocomplete="current-password"><input type="hidden" name="return_to" value="${escapeHtml(returnTo)}"><button type="submit">Open App</button>${invalidPassword ? '<p class="error" role="alert">The password is incorrect.</p>' : ''}</form>`
     : `<a class="button" href="${escapeHtml(`${config.FRONTEND_URL.replace(/\/$/, '')}/workspaces/${app.projectId}/apps?open_app=${app.appId}`)}">Continue with Kortix</a>`;
   const message = isPassword
     ? 'Enter the password configured by the App owner.'
@@ -282,7 +295,7 @@ async function credentialMayOpenApp(
 export function resolveAppViewerUserId(
   request: Request,
   url: URL,
-  app: Pick<AppAccessRow, 'appId' | 'accessMode' | 'accessRevision'>,
+  app: Pick<AppAccessRow, 'appId' | 'accessMode' | 'accessRevision' | 'cookieScope'>,
 ): string | null {
   return resolveAppViewerSession(request, url, app)?.userId ?? null;
 }
@@ -295,7 +308,7 @@ export function resolveAppViewerUserId(
 export function appViewerSessionAal(
   request: Request,
   url: URL,
-  app: Pick<AppAccessRow, 'appId' | 'accessMode' | 'accessRevision'>,
+  app: Pick<AppAccessRow, 'appId' | 'accessMode' | 'accessRevision' | 'cookieScope'>,
   userId: string,
 ): 'aal2' | undefined {
   const session = resolveAppViewerSession(request, url, app);
@@ -305,7 +318,7 @@ export function appViewerSessionAal(
 function resolveAppViewerSession(
   request: Request,
   url: URL,
-  app: Pick<AppAccessRow, 'appId' | 'accessMode' | 'accessRevision'>,
+  app: Pick<AppAccessRow, 'appId' | 'accessMode' | 'accessRevision' | 'cookieScope'>,
 ): { userId: string; aal?: 'aal2' } | null {
   // A PUBLIC App still recognises whoever the gate signed in.
   //
@@ -324,7 +337,7 @@ function resolveAppViewerSession(
   // secret rather than a person, and the `kind !== 'kortix'` check below is
   // already what keeps it out.
   const localHttp = url.protocol === 'http:' && url.hostname.endsWith('.apps.localhost');
-  const raw = cookieValue(request, appAccessCookieName(localHttp));
+  const raw = cookieValue(request, appAccessCookieName(localHttp, app.cookieScope));
   if (!raw) return null;
   const payload = verifyAppAccessToken(raw, app.appId, appAccessSecret());
   if (!payload || payload.kind !== 'kortix' || payload.revision !== app.accessRevision || !payload.userId) return null;
@@ -546,12 +559,12 @@ const APP_SESSION_SECONDS = 8 * 60 * 60;
 export function renewedAppAccessCookie(
   request: Request,
   url: URL,
-  app: { appId: string; accessRevision: number },
+  app: { appId: string; accessRevision: number; cookieScope?: AppCookieScope },
   userId: string,
   now = new Date(),
 ): string | null {
   const localHttp = url.protocol === 'http:' && url.hostname.endsWith('.apps.localhost');
-  const raw = cookieValue(request, appAccessCookieName(localHttp));
+  const raw = cookieValue(request, appAccessCookieName(localHttp, app.cookieScope));
   if (!raw) return null;
   const payload = verifyAppAccessToken(raw, app.appId, appAccessSecret(), now);
   if (!payload || payload.kind !== 'kortix' || payload.userId !== userId || payload.revision !== app.accessRevision) {
@@ -572,7 +585,7 @@ export function renewedAppAccessCookie(
     },
     appAccessSecret(),
   );
-  return appAccessCookie(token, APP_SESSION_SECONDS, localHttp);
+  return appAccessCookie(token, APP_SESSION_SECONDS, localHttp, app.cookieScope);
 }
 
 /** `GET /_kortix/viewer` — the App asks the gate who is looking, and for a token to act with. */
@@ -681,12 +694,12 @@ async function passwordAccessResponse(
       revision: app.accessRevision,
       expiresAt: new Date(Date.now() + 8 * 60 * 60_000),
     }, secret);
-    const location = safeAppReturnTo(String(form?.get('return_to') ?? '/'));
+    const location = withAppBasePath(String(form?.get('return_to') ?? '/'), app.cookieScope);
     return new Response(null, {
       status: 303,
       headers: {
         location,
-        'set-cookie': appAccessCookie(session, 8 * 60 * 60, localHttp),
+        'set-cookie': appAccessCookie(session, 8 * 60 * 60, localHttp, app.cookieScope),
       },
     });
   }
@@ -754,8 +767,8 @@ export async function authorizeAppRequest(
       return new Response(null, {
         status: 303,
         headers: {
-          location: `${url.pathname}${url.search}`,
-          'set-cookie': appAccessCookie(session, 8 * 60 * 60, localHttp),
+          location: withAppBasePath(`${url.pathname}${url.search}`, app.cookieScope),
+          'set-cookie': appAccessCookie(session, 8 * 60 * 60, localHttp, app.cookieScope),
         },
       });
     }
@@ -767,7 +780,7 @@ export async function authorizeAppRequest(
   // simply stays anonymous.
   if (app.accessMode === 'public') return null;
 
-  const browserToken = cookieValue(request, appAccessCookieName(localHttp));
+  const browserToken = cookieValue(request, appAccessCookieName(localHttp, app.cookieScope));
   if (
     browserToken &&
     await accessTokenAuthorizesRequest(
@@ -794,5 +807,5 @@ export async function authorizeAppRequest(
   if (app.accessMode === 'password' && request.method === 'POST' && url.pathname === '/_kortix/access/password') {
     return passwordAccessResponse(request, app, secret, localHttp);
   }
-  return appAccessResponse(request, app);
+  return appAccessResponse(request, app, false, safeAppReturnTo(`${url.pathname}${url.search}`));
 }
