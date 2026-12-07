@@ -24,6 +24,7 @@ import {
   MOBILE_ALPHA_BUCKETS,
   MOBILE_ORB_STATES,
   MOBILE_PARTICLE_COUNT,
+  MOBILE_TONE_BUCKETS,
   blendMobileOrbParams,
   createMobileFibonacciParticles,
   createProjectedOrbBuffers,
@@ -45,28 +46,39 @@ interface ParticlesOrbProps {
   accessibilityLabel?: string;
 }
 
-function buildTonePalette(state: MobileOrbState, isDark: boolean): readonly [string, string, string] {
-  if (state === 'error') {
-    return [
-      THEME.accent.red,
-      isDark ? THEME.dark.destructive : THEME.light.destructive,
-      THEME.accent.orange,
-    ];
+function parseHexChannels(hex: string): [number, number, number] {
+  const clean = hex.replace(/^#/, '');
+  const n = Number.parseInt(clean.length === 6 ? clean : '888888', 16);
+  return [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
+}
+
+function mixHexColors(hexA: string, hexB: string, t: number): string {
+  const [r1, g1, b1] = parseHexChannels(hexA);
+  const [r2, g2, b2] = parseHexChannels(hexB);
+  const clamped = Math.max(0, Math.min(1, t));
+  const r = Math.round(r1 + (r2 - r1) * clamped);
+  const g = Math.round(g1 + (g2 - g1) * clamped);
+  const b = Math.round(b1 + (b2 - b1) * clamped);
+  const toByte = (v: number) => v.toString(16).padStart(2, '0');
+  return `#${toByte(r)}${toByte(g)}${toByte(b)}`;
+}
+
+function buildGradientEndpoints(kind: 'default' | 'error' | 'disabled', isDark: boolean): readonly [string, string] {
+  if (kind === 'error') {
+    return [toHexColor(THEME.accent.red), toHexColor(THEME.accent.orange)];
   }
-  if (state === 'disabled') {
-    const muted = isDark ? THEME.dark.mutedForeground : THEME.light.mutedForeground;
-    return [muted, muted, muted];
+  if (kind === 'disabled') {
+    const muted = toHexColor(isDark ? THEME.dark.mutedForeground : THEME.light.mutedForeground);
+    return [muted, muted];
   }
-  return isDark
-    ? [THEME.accent.purple, THEME.accent.blue, THEME.dark.foreground]
-    : [THEME.accent.purple, THEME.accent.blue, THEME.light.ring];
+  return [toHexColor(THEME.accent.purple), toHexColor(THEME.accent.blue)];
 }
 
 export function ParticlesOrb({
   state,
   levelRef,
   active = true,
-  size = 248,
+  size = 228,
   onPress,
   accessibilityLabel,
 }: ParticlesOrbProps) {
@@ -101,23 +113,21 @@ export function ParticlesOrb({
     return () => sub.remove();
   }, []);
 
-  const paletteKind = state === 'error' ? 'error' : state === 'disabled' ? 'disabled' : 'default';
+  const paletteKind: 'default' | 'error' | 'disabled' =
+    state === 'error' ? 'error' : state === 'disabled' ? 'disabled' : 'default';
 
-  // Pre-allocate 30 Skia paints (3 tones x 10 alpha buckets) + soft halo paint.
-  // Always pass 6-digit `#rrggbb` + `setAlphaf(alpha)` so Android/iOS C++ Skia
-  // never depends on 8-digit `#RRGGBBAA` vs `#AARRGGBB` hex byte order.
+  // Pre-allocate 60 Skia paints (6 gradient tones x 10 alpha buckets) matching
+  // upstream `amunozdev/voiceorbs` — ZERO background disc or flat halo circle.
+  // Always pass 6-digit `#rrggbb` + `setAlphaf(alpha)` so Android/iOS Skia
+  // never depends on 8-digit hex byte order.
   const paints = useMemo(() => {
-    const tones = buildTonePalette(
-      paletteKind === 'error' ? 'error' : paletteKind === 'disabled' ? 'disabled' : 'listening',
-      isDark,
-    );
-    const list = new Array(3 * MOBILE_ALPHA_BUCKETS);
-    for (let t = 0; t < 3; t += 1) {
-      const baseHsl = tones[t]!;
-      const hex = toHexColor(baseHsl);
+    const [fromHex, toHex] = buildGradientEndpoints(paletteKind, isDark);
+    const list = new Array(MOBILE_TONE_BUCKETS * MOBILE_ALPHA_BUCKETS);
+    for (let t = 0; t < MOBILE_TONE_BUCKETS; t += 1) {
+      const hex = mixHexColors(fromHex, toHex, t / Math.max(1, MOBILE_TONE_BUCKETS - 1));
       for (let a = 0; a < MOBILE_ALPHA_BUCKETS; a += 1) {
         const paint = Skia.Paint();
-        const alpha = ((a + 1) / MOBILE_ALPHA_BUCKETS) * (isDark ? 0.88 : 0.78);
+        const alpha = ((a + 1) / MOBILE_ALPHA_BUCKETS) * (isDark ? 0.92 : 0.82);
         paint.setColor(Skia.Color(hex));
         paint.setAlphaf(alpha);
         paint.setAntiAlias(true);
@@ -127,11 +137,7 @@ export function ParticlesOrb({
         list[t * MOBILE_ALPHA_BUCKETS + a] = paint;
       }
     }
-    const halo = Skia.Paint();
-    halo.setColor(Skia.Color(toHexColor(tones[0])));
-    halo.setAlphaf(isDark ? 0.14 : 0.08);
-    halo.setAntiAlias(true);
-    return { list, halo };
+    return list;
   }, [paletteKind, isDark]);
 
   const buffersRef = useRef(createProjectedOrbBuffers(MOBILE_PARTICLE_COUNT));
@@ -152,17 +158,14 @@ export function ParticlesOrb({
         audioLevel,
         out: buffers,
       });
-      const half = size / 2;
-      const haloRadius = size * (0.35 + audioLevel * 0.06);
       return createPicture(
         (canvas) => {
-          canvas.drawCircle(half, half, haloRadius, paints.halo);
           const xs = buffers.x;
           const ys = buffers.y;
           const rs = buffers.r;
           const buckets = buffers.bucket;
           for (let i = 0; i < MOBILE_PARTICLE_COUNT; i += 1) {
-            canvas.drawCircle(xs[i]!, ys[i]!, rs[i]!, paints.list[buckets[i]!]!);
+            canvas.drawCircle(xs[i]!, ys[i]!, rs[i]!, paints[buckets[i]!]!);
           }
         },
         { width: size, height: size },

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   MOBILE_ORB_STATES,
   MOBILE_PARTICLE_COUNT,
+  MOBILE_TONE_BUCKETS,
   blendMobileOrbParams,
   buildPcm16AmplitudeEnvelope,
   computePcm16Rms,
@@ -14,15 +15,18 @@ import {
 } from './orb-math';
 
 describe('Mobile ParticlesOrb 3D Fibonacci projection & audio reactivity', () => {
-  test('generates 720 unit-sphere Fibonacci particles with distinct ring scatter targets', () => {
+  test('generates 720 unit-sphere Fibonacci particles with 6 gradient tones and distinct ring scatter targets', () => {
     const particles = createMobileFibonacciParticles();
     expect(particles).toHaveLength(MOBILE_PARTICLE_COUNT);
+    const seenTones = new Set<number>();
     for (const p of particles) {
       const len = Math.sqrt(p.bx * p.bx + p.by * p.by + p.bz * p.bz);
       expect(Math.abs(len - 1)).toBeLessThan(1e-5);
       expect(p.toneIdx).toBeGreaterThanOrEqual(0);
-      expect(p.toneIdx).toBeLessThanOrEqual(2);
+      expect(p.toneIdx).toBeLessThan(MOBILE_TONE_BUCKETS);
+      seenTones.add(p.toneIdx);
     }
+    expect(seenTones.size).toBe(MOBILE_TONE_BUCKETS);
   });
 
   test('audioLevel expands projected particle spread and connecting ringBlend changes geometry', () => {

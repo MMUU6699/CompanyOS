@@ -130,13 +130,14 @@ export interface MobileParticleSeed {
   size: number;
   phase: number;
   speed: number;
-  toneIdx: 0 | 1 | 2;
+  toneIdx: number;
   ringAngle: number;
   ringR: number;
   ringZ: number;
 }
 
 export const MOBILE_PARTICLE_COUNT = 720;
+export const MOBILE_TONE_BUCKETS = 6;
 export const MOBILE_ALPHA_BUCKETS = 10;
 
 function mulberry32(seed: number): () => number {
@@ -158,6 +159,8 @@ export function createMobileFibonacciParticles(count = MOBILE_PARTICLE_COUNT): M
     const y = 1 - (i / Math.max(1, count - 1)) * 2;
     const r = Math.sqrt(Math.max(0, 1 - y * y));
     const phi = goldenAngle * i;
+    const colorT = Math.max(0, Math.min(1, (y + 1) * 0.5 + (rand() - 0.5) * 0.14));
+    const toneIdx = Math.min(MOBILE_TONE_BUCKETS - 1, Math.floor(colorT * MOBILE_TONE_BUCKETS));
     out[i] = {
       bx: Math.cos(phi) * r,
       by: y,
@@ -165,7 +168,7 @@ export function createMobileFibonacciParticles(count = MOBILE_PARTICLE_COUNT): M
       size: 1.05 + rand() * 1.45,
       phase: rand() * Math.PI * 2,
       speed: 0.72 + rand() * 0.56,
-      toneIdx: (i % 3) as 0 | 1 | 2,
+      toneIdx,
       ringAngle: (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.14,
       ringR: 1.12 + (rand() - 0.5) * 0.34,
       ringZ: (rand() - 0.5) * 0.22,
@@ -217,7 +220,7 @@ export function projectMobileOrbFrame(params: {
   const { particles, stateParams, size, time, rotY, rotX, audioLevel, out } = params;
   const cx = size / 2;
   const cy = size / 2;
-  const baseRadius = size * 0.27;
+  const baseRadius = size * 0.285;
   const fov = 3.2;
 
   const cosY = Math.cos(rotY);
@@ -278,9 +281,12 @@ export function projectMobileOrbFrame(params: {
     const depthScale = fov / (fov + z2 + 0.4);
     out.x[i] = cx + (x1 + shakeX) * baseRadius * depthScale;
     out.y[i] = cy + (y2 + shakeY) * baseRadius * depthScale;
-    out.r[i] = Math.max(0.75, p.size * depthScale * (0.72 + lvl * 0.25));
+    out.r[i] = Math.max(0.8, p.size * depthScale * (0.76 + lvl * 0.28));
 
-    const depthAlpha = Math.max(0.12, Math.min(1, (0.55 - z2 * 0.38) * stateParams.opacity));
+    // Upstream voiceorbs depth-squared alpha curve: front particles glow brightly
+    // while back-hemisphere particles recede softly without any background disc.
+    const depth = Math.max(0, Math.min(1, (1.35 - z2) / 2.65));
+    const depthAlpha = Math.max(0.1, Math.min(1, (0.12 + depth * depth * 0.82) * stateParams.opacity));
     const alphaIdx = Math.max(0, Math.min(MOBILE_ALPHA_BUCKETS - 1, Math.floor(depthAlpha * (MOBILE_ALPHA_BUCKETS - 1))));
     out.bucket[i] = p.toneIdx * MOBILE_ALPHA_BUCKETS + alphaIdx;
   }

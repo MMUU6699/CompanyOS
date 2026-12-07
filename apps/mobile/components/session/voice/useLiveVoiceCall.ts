@@ -83,6 +83,59 @@ function resolveMobileApiUrls(): { httpBase: string; wsOrigin: string } {
   return { httpBase, wsOrigin: `${wsProto}//${parsed.host}` };
 }
 
+const MOBILE_CONNECT_TIMEOUT_MS = 15_000;
+const MOBILE_THINKING_TIMEOUT_MS = 55_000;
+const MOBILE_ECHO_COOLDOWN_MS = 350;
+
+export function localizeMobileVoiceError(code: string, fallback: string, isAr: boolean): string {
+  if (!isAr) return fallback;
+  switch (code) {
+    case 'AGENT_TURN_TIMEOUT':
+      return 'استغرق المساعد وقتًا طويلًا للرد. حاول مرة أخرى.';
+    case 'EMPTY_AGENT_REPLY':
+      return 'أنهى المساعد دوره دون رد صوتي. حاول التحدث مجددًا.';
+    case 'TTS_FAILED':
+    case 'TTS_DEADLINE_EXCEEDED':
+    case 'TTS_EMPTY_AUDIO':
+      return 'تعذر توليد الصوت لهذا الرد. حاول مرة أخرى.';
+    case 'VOICE_CONNECT_TIMEOUT':
+      return 'انتهت مهلة الاتصال بخادم الصوت. تحقق من الشبكة وحاول مجددًا.';
+    case 'VOICE_PROVIDER_DISCONNECTED':
+    case 'HUMAIN_CONNECT_FAILED':
+      return 'انقطع الاتصال بخدمة الصوت. حاول إعادة الاتصال.';
+    case 'CREDITS_EXHAUSTED':
+      return 'الرصيد غير كافٍ. أضف رصيدًا للمتابعة.';
+    case 'RATE_LIMIT_EXCEEDED':
+      return 'عدد المحاولات مرتفع. انتظر لحظة ثم حاول مجددًا.';
+    case 'MIC_START_FAILED':
+      return 'تعذر تشغيل الميكروفون على هذا الجهاز.';
+    case 'AUDIO_PLAYBACK_FAILED':
+      return 'تعذر تشغيل الرد الصوتي على هذا الجهاز.';
+    default:
+      return fallback;
+  }
+}
+
+function concatUint8Arrays(chunks: readonly Uint8Array[]): Uint8Array {
+  let totalBytes = 0;
+  for (const c of chunks) totalBytes += c.byteLength;
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const c of chunks) {
+    combined.set(c, offset);
+    offset += c.byteLength;
+  }
+  return combined;
+}
+
+function toBinaryUint8Array(data: unknown): Uint8Array | null {
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data)) {
+    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  }
+  return null;
+}
+
 export function useLiveVoiceCall({
   active,
   projectId,
@@ -123,22 +176,95 @@ export function useLiveVoiceCall({
   const emotionRef = useRef<MobileVoiceEmotion>('neutral');
   const isArRef = useRef(isAr);
   isArRef.current = isAr;
+  const effectiveAr = () => isArRef.current || languageRef.current === 'ar';
   const phaseRef = useRef<MobileVoicePhase>('connecting');
   phaseRef.current = phase;
   const wsRef = useRef<WebSocket | null>(null);
   const callIdRef = useRef<string | null>(null);
   const appActiveRef = useRef(AppState.currentState === 'active');
 
-  // Playback state for streamed 24 kHz PCM16 Nebula TTS chunks
-  const ttsChunksRef = useRef<Uint8Array[]>([]);
+  // FIFO sentence playback queue for streamed 24 kHz PCM16 Nebula TTS chunks
+  const pendingSentencePcmRef = useRef<Uint8Array[]>([]);
+  const playbackQueueRef = useRef<Uint8Array[]>([]);
+  const playingTtsRef = useRef(false);
+  const serverAudioDoneRef = useRef(true);
+  const echoCooldownUntilRef = useRef(0);
+  const wavSeqRef = useRef(0);
+
   const activePlayerRef = useRef<AudioPlayer | null>(null);
   const activeFileRef = useRef<File | null>(null);
   const playbackMeterRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const playbackWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const connectWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const thinkingWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const micStartedRef = useRef(false);
+
+  const clearStageWatchdogs = useCallback(() => {
+    if (connectWatchdogRef.current) {
+      clearTimeout(connectWatchdogRef.current);
+      connectWatchdogRef.current = null;
+    }
+    if (thinkingWatchdogRef.current) {
+      clearTimeout(thinkingWatchdogRef.current);
+      thinkingWatchdogRef.current = null;
+    }
+  }, []);
+
+  const clearCurrentPlayer = useCallback(() => {
+    if (playbackMeterRef.current) {
+      clearInterval(playbackMeterRef.current);
+      playbackMeterRef.current = null;
+    }
+    if (playbackWatchdogRef.current) {
+      clearTimeout(playbackWatchdogRef.current);
+      playbackWatchdogRef.current = null;
+    }
+    const player = activePlayerRef.current;
+    activePlayerRef.current = null;
+    if (player) {
+      try {
+        player.pause();
+        player.remove();
+      } catch {
+        // Ignore already-released native player.
+      }
+    }
+    const file = activeFileRef.current;
+    activeFileRef.current = null;
+    if (file) {
+      try {
+        file.delete();
+      } catch {
+        // Temp cache file already cleaned up.
+      }
+    }
+  }, []);
+
+  const stopPlayback = useCallback(() => {
+    clearCurrentPlayer();
+    pendingSentencePcmRef.current = [];
+    playbackQueueRef.current = [];
+    playingTtsRef.current = false;
+    serverAudioDoneRef.current = true;
+    if (phaseRef.current === 'speaking') {
+      audioLevelRef.current = 0;
+    }
+  }, [clearCurrentPlayer]);
 
   const onMicBuffer = useCallback((buffer: AudioStreamBuffer) => {
     if (!appActiveRef.current || mutedRef.current) {
       if (phaseRef.current === 'listening') audioLevelRef.current = 0;
+      return;
+    }
+    // Android `expo-audio` AudioRecord uses `AudioSource.MIC` without hardware AEC.
+    // Gate mic streaming during thinking/speaking + echo cooldown so loudspeaker
+    // TTS output is never fed back into HUMAIN ASR as self-interruption.
+    if (
+      phaseRef.current === 'thinking' ||
+      phaseRef.current === 'speaking' ||
+      playingTtsRef.current ||
+      Date.now() < echoCooldownUntilRef.current
+    ) {
       return;
     }
     const ws = wsRef.current;
@@ -171,36 +297,6 @@ export function useLiveVoiceCall({
   const micStreamRef = useRef(micStream);
   micStreamRef.current = micStream;
 
-  const stopPlayback = useCallback(() => {
-    if (playbackMeterRef.current) {
-      clearInterval(playbackMeterRef.current);
-      playbackMeterRef.current = null;
-    }
-    const player = activePlayerRef.current;
-    activePlayerRef.current = null;
-    if (player) {
-      try {
-        player.pause();
-        player.remove();
-      } catch {
-        // Ignore already-released native player.
-      }
-    }
-    const file = activeFileRef.current;
-    activeFileRef.current = null;
-    if (file) {
-      try {
-        file.delete();
-      } catch {
-        // Temp cache file already cleaned up.
-      }
-    }
-    ttsChunksRef.current = [];
-    if (phaseRef.current === 'speaking') {
-      audioLevelRef.current = 0;
-    }
-  }, []);
-
   const stopMic = useCallback(() => {
     if (!micStartedRef.current) return;
     micStartedRef.current = false;
@@ -228,55 +324,87 @@ export function useLiveVoiceCall({
     }
   }, []);
 
-  const playAccumulatedTts = useCallback(async () => {
-    const chunks = ttsChunksRef.current;
-    ttsChunksRef.current = [];
-    if (chunks.length === 0) {
-      if (phaseRef.current === 'speaking') setPhase('listening');
+  const drainPlaybackQueue = useCallback(() => {
+    if (activePlayerRef.current) return;
+
+    const nextPcm = playbackQueueRef.current.shift();
+    if (!nextPcm || nextPcm.byteLength < 4) {
+      if (playbackQueueRef.current.length > 0) {
+        drainPlaybackQueue();
+        return;
+      }
+      if (serverAudioDoneRef.current) {
+        playingTtsRef.current = false;
+        echoCooldownUntilRef.current = Date.now() + MOBILE_ECHO_COOLDOWN_MS;
+        audioLevelRef.current = 0;
+        if (phaseRef.current === 'speaking') {
+          setPhase('listening');
+        }
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          try {
+            wsRef.current.send(JSON.stringify({ type: 'playback_done' }));
+          } catch {}
+        }
+      }
       return;
     }
 
-    let totalBytes = 0;
-    for (const c of chunks) totalBytes += c.byteLength;
-    if (totalBytes < 4) {
-      if (phaseRef.current === 'speaking') setPhase('listening');
-      return;
+    playingTtsRef.current = true;
+    if (thinkingWatchdogRef.current) {
+      clearTimeout(thinkingWatchdogRef.current);
+      thinkingWatchdogRef.current = null;
     }
+    setPhase('speaking');
 
-    const combined = new Uint8Array(totalBytes);
-    let offset = 0;
-    for (const c of chunks) {
-      combined.set(c, offset);
-      offset += c.byteLength;
-    }
-
-    stopPlayback();
-
-    const envelope = buildPcm16AmplitudeEnvelope(combined, 24_000, 40);
-    const wavBytes = encodePcm16MonoWav(combined, 24_000);
-    const file = new File(Paths.cache, `kortix_voice_${Date.now()}.wav`);
+    const envelope = buildPcm16AmplitudeEnvelope(nextPcm, 24_000, 40);
+    const wavBytes = encodePcm16MonoWav(nextPcm, 24_000);
+    wavSeqRef.current += 1;
+    const file = new File(Paths.cache, `kortix_voice_${Date.now()}_${wavSeqRef.current}.wav`);
 
     try {
       file.write(wavBytes);
       activeFileRef.current = file;
-      await configureAudioRouting(speakerOnRef.current);
 
       const player = createAudioPlayer({ uri: file.uri });
       player.volume = 1.0;
       activePlayerRef.current = player;
-      setPhase('speaking');
+
+      let finishedClip = false;
+      const finishClip = (hadError = false) => {
+        if (finishedClip) return;
+        finishedClip = true;
+        try {
+          sub.remove();
+        } catch {}
+        if (activePlayerRef.current === player) {
+          clearCurrentPlayer();
+          if (hadError) {
+            setError({
+              code: 'AUDIO_PLAYBACK_FAILED',
+              message: localizeMobileVoiceError(
+                'AUDIO_PLAYBACK_FAILED',
+                'Could not play the voice reply on this device.',
+                effectiveAr(),
+              ),
+              retryable: true,
+            });
+          }
+          drainPlaybackQueue();
+        }
+      };
 
       const sub = player.addListener('playbackStatusUpdate', (status) => {
-        if (status.didJustFinish) {
-          sub.remove();
-          if (activePlayerRef.current === player) {
-            stopPlayback();
-            if (phaseRef.current === 'speaking') {
-              setPhase('listening');
-            }
-          }
+        const statusErr = (status as unknown as { error?: unknown }).error;
+        if (status.didJustFinish || statusErr) {
+          finishClip(Boolean(statusErr));
         }
       });
+
+      const expectedDurationMs = Math.round((nextPcm.byteLength / 2 / 24_000) * 1000);
+      playbackWatchdogRef.current = setTimeout(
+        () => finishClip(false),
+        Math.max(5_000, expectedDurationMs + 4_500),
+      );
 
       playbackMeterRef.current = setInterval(() => {
         if (activePlayerRef.current !== player) return;
@@ -286,10 +414,36 @@ export function useLiveVoiceCall({
 
       player.play();
     } catch {
-      stopPlayback();
-      if (phaseRef.current === 'speaking') setPhase('listening');
+      clearCurrentPlayer();
+      setError({
+        code: 'AUDIO_PLAYBACK_FAILED',
+        message: localizeMobileVoiceError(
+          'AUDIO_PLAYBACK_FAILED',
+          'Could not play the voice reply on this device.',
+          effectiveAr(),
+        ),
+        retryable: true,
+      });
+      drainPlaybackQueue();
     }
-  }, [configureAudioRouting, stopPlayback]);
+  }, [clearCurrentPlayer]);
+
+  const flushPendingSentenceToQueue = useCallback(
+    (isTurnEnd: boolean) => {
+      if (pendingSentencePcmRef.current.length > 0) {
+        const merged = concatUint8Arrays(pendingSentencePcmRef.current);
+        pendingSentencePcmRef.current = [];
+        if (merged.byteLength >= 4) {
+          playbackQueueRef.current.push(merged);
+        }
+      }
+      if (isTurnEnd) {
+        serverAudioDoneRef.current = true;
+      }
+      drainPlaybackQueue();
+    },
+    [drainPlaybackQueue],
+  );
 
   const notifyServerEnd = useCallback(
     async (callId: string) => {
@@ -354,6 +508,7 @@ export function useLiveVoiceCall({
 
     const teardown = (releaseServer: boolean) => {
       clearTimeout(reconnectTimer);
+      clearStageWatchdogs();
       stopMic();
       stopPlayback();
       audioLevelRef.current = 0;
@@ -375,9 +530,32 @@ export function useLiveVoiceCall({
       resetAudioMode();
     };
 
+    const armThinkingWatchdog = () => {
+      if (thinkingWatchdogRef.current) clearTimeout(thinkingWatchdogRef.current);
+      thinkingWatchdogRef.current = setTimeout(() => {
+        if (disposed || phaseRef.current !== 'thinking') return;
+        const ar = effectiveAr();
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          try {
+            wsRef.current.send(JSON.stringify({ type: 'barge_in' }));
+          } catch {}
+        }
+        setError({
+          code: 'AGENT_TURN_TIMEOUT',
+          message: localizeMobileVoiceError(
+            'AGENT_TURN_TIMEOUT',
+            'The assistant took too long to respond. Please try again.',
+            ar,
+          ),
+          retryable: true,
+        });
+        setPhase('listening');
+      }, MOBILE_THINKING_TIMEOUT_MS);
+    };
+
     const connect = async (isReconnect: boolean) => {
       if (disposed) return;
-      const ar = isArRef.current;
+      const ar = effectiveAr();
       if (!projectId || !sessionId) {
         setError({
           code: 'NO_SESSION',
@@ -514,6 +692,21 @@ export function useLiveVoiceCall({
       ws.binaryType = 'arraybuffer';
       wsRef.current = ws;
 
+      connectWatchdogRef.current = setTimeout(() => {
+        if (disposed || wsRef.current !== ws) return;
+        teardown(true);
+        setError({
+          code: 'VOICE_CONNECT_TIMEOUT',
+          message: localizeMobileVoiceError(
+            'VOICE_CONNECT_TIMEOUT',
+            'Timed out connecting to live voice. Please try again.',
+            effectiveAr(),
+          ),
+          retryable: true,
+        });
+        setPhase('error');
+      }, MOBILE_CONNECT_TIMEOUT_MS);
+
       ws.onopen = () => {
         if (disposed || wsRef.current !== ws) {
           ws.close(1000);
@@ -531,8 +724,18 @@ export function useLiveVoiceCall({
       ws.onmessage = async (event: MessageEvent) => {
         if (disposed || wsRef.current !== ws) return;
 
-        if (event.data instanceof ArrayBuffer) {
-          ttsChunksRef.current.push(new Uint8Array(event.data));
+        const bin = toBinaryUint8Array(event.data);
+        if (bin) {
+          if (bin.byteLength > 0) {
+            const copy = new Uint8Array(bin.byteLength);
+            copy.set(bin);
+            pendingSentencePcmRef.current.push(copy);
+            serverAudioDoneRef.current = false;
+            if (thinkingWatchdogRef.current) {
+              clearTimeout(thinkingWatchdogRef.current);
+              thinkingWatchdogRef.current = null;
+            }
+          }
           return;
         }
 
@@ -546,6 +749,10 @@ export function useLiveVoiceCall({
         switch (msg.type) {
           case 'ready': {
             reconnectTries = 0;
+            if (connectWatchdogRef.current) {
+              clearTimeout(connectWatchdogRef.current);
+              connectWatchdogRef.current = null;
+            }
             if (Array.isArray(msg.voices) && msg.voices.length > 0) {
               setVoices(msg.voices as MobileVoiceProfile[]);
             }
@@ -567,7 +774,11 @@ export function useLiveVoiceCall({
               teardown(true);
               setError({
                 code: 'MIC_START_FAILED',
-                message: 'Could not start the microphone stream on this device.',
+                message: localizeMobileVoiceError(
+                  'MIC_START_FAILED',
+                  'Could not start the microphone stream on this device.',
+                  effectiveAr(),
+                ),
                 retryable: true,
               });
               setPhase('error');
@@ -596,10 +807,41 @@ export function useLiveVoiceCall({
           }
           case 'state': {
             const st = msg.state;
-            if (st === 'listening' || st === 'thinking' || st === 'speaking' || st === 'error') {
-              // Avoid cutting off local WAV playback early when server finishes streaming bytes
-              if (st === 'listening' && activePlayerRef.current?.playing) return;
-              setPhase(st);
+            if (st === 'thinking') {
+              setError(null);
+              serverAudioDoneRef.current = false;
+              armThinkingWatchdog();
+              setPhase('thinking');
+              return;
+            }
+            if (st === 'speaking') {
+              if (thinkingWatchdogRef.current) {
+                clearTimeout(thinkingWatchdogRef.current);
+                thinkingWatchdogRef.current = null;
+              }
+              setPhase('speaking');
+              return;
+            }
+            if (st === 'listening') {
+              if (thinkingWatchdogRef.current) {
+                clearTimeout(thinkingWatchdogRef.current);
+                thinkingWatchdogRef.current = null;
+              }
+              // Never cut off local WAV queue playback early when server finishes streaming bytes.
+              if (
+                playingTtsRef.current ||
+                activePlayerRef.current ||
+                playbackQueueRef.current.length > 0 ||
+                pendingSentencePcmRef.current.length > 0
+              ) {
+                return;
+              }
+              setPhase('listening');
+              return;
+            }
+            if (st === 'error') {
+              clearStageWatchdogs();
+              setPhase('error');
             }
             return;
           }
@@ -611,8 +853,12 @@ export function useLiveVoiceCall({
             setTranscript((prev) => upsertMobileTranscript(prev, { role, turnId, text, isFinal }));
             return;
           }
+          case 'audio_sentence_end': {
+            flushPendingSentenceToQueue(false);
+            return;
+          }
           case 'audio_end': {
-            void playAccumulatedTts();
+            flushPendingSentenceToQueue(true);
             return;
           }
           case 'audio_clear': {
@@ -620,16 +866,34 @@ export function useLiveVoiceCall({
             return;
           }
           case 'permission_required': {
-            const notice = typeof msg.message === 'string' ? msg.message : 'Your approval is needed in the chat.';
+            if (thinkingWatchdogRef.current) {
+              clearTimeout(thinkingWatchdogRef.current);
+              thinkingWatchdogRef.current = null;
+            }
+            const notice =
+              typeof msg.message === 'string'
+                ? msg.message
+                : effectiveAr()
+                  ? 'مطلوب تأكيدك في الدردشة للمتابعة.'
+                  : 'Your approval is needed in the chat.';
             setPermissionNotice(notice);
             return;
           }
           case 'error': {
+            clearStageWatchdogs();
             const code = typeof msg.code === 'string' ? msg.code : 'VOICE_ERROR';
-            const message = typeof msg.message === 'string' ? msg.message : 'Voice call encountered an error.';
+            const rawMsg = typeof msg.message === 'string' ? msg.message : 'Voice call encountered an error.';
             const retryable = Boolean(msg.retryable);
-            setError({ code, message, retryable });
-            if (!retryable) setPhase('error');
+            setError({
+              code,
+              message: localizeMobileVoiceError(code, rawMsg, effectiveAr()),
+              retryable,
+            });
+            if (!retryable) {
+              setPhase('error');
+            } else if (phaseRef.current === 'thinking' || phaseRef.current === 'connecting') {
+              setPhase(wsRef.current?.readyState === WebSocket.OPEN ? 'listening' : 'error');
+            }
             return;
           }
           case 'closed': {
@@ -642,7 +906,10 @@ export function useLiveVoiceCall({
 
       ws.onclose = (ev: CloseEvent) => {
         if (disposed || wsRef.current !== ws) return;
-        const wasLive = phaseRef.current === 'listening' || phaseRef.current === 'thinking' || phaseRef.current === 'speaking';
+        const wasLive =
+          phaseRef.current === 'listening' ||
+          phaseRef.current === 'thinking' ||
+          phaseRef.current === 'speaking';
         teardown(false);
         if (ev.code === 1000 || ev.code === 4402 || ev.code === 4401) {
           if (phaseRef.current !== 'error' && phaseRef.current !== 'permission_denied') {
@@ -660,7 +927,7 @@ export function useLiveVoiceCall({
           (prev) =>
             prev ?? {
               code: 'CONNECTION_LOST',
-              message: isArRef.current ? 'انقطع الاتصال الصوتي.' : 'Voice connection lost.',
+              message: effectiveAr() ? 'انقطع الاتصال الصوتي.' : 'Voice connection lost.',
               retryable: true,
             },
         );
@@ -683,9 +950,10 @@ export function useLiveVoiceCall({
     sessionError,
     onRetrySession,
     attempt,
+    clearStageWatchdogs,
     configureAudioRouting,
+    flushPendingSentenceToQueue,
     notifyServerEnd,
-    playAccumulatedTts,
     stopMic,
     stopPlayback,
   ]);
@@ -708,6 +976,7 @@ export function useLiveVoiceCall({
 
   const interrupt = useCallback(() => {
     stopPlayback();
+    echoCooldownUntilRef.current = 0;
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'barge_in' }));
     }
@@ -723,6 +992,8 @@ export function useLiveVoiceCall({
   const setLanguage = useCallback((next: MobileVoiceLanguage) => {
     languageRef.current = next;
     setLanguageState(next);
+    // Clear any transient error when the user adjusts voice language cleanly.
+    setError((prev) => (prev?.retryable ? null : prev));
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'config', language: next }));
     }
@@ -758,6 +1029,7 @@ export function useLiveVoiceCall({
   }, [sessionId, onRetrySession]);
 
   const endCall = useCallback(() => {
+    clearStageWatchdogs();
     stopMic();
     stopPlayback();
     const ws = wsRef.current;
@@ -777,7 +1049,7 @@ export function useLiveVoiceCall({
     }
     resetAudioMode();
     setPhase('ended');
-  }, [notifyServerEnd, stopMic, stopPlayback]);
+  }, [clearStageWatchdogs, notifyServerEnd, stopMic, stopPlayback]);
 
   return {
     phase,

@@ -53,6 +53,7 @@ mock.module('react-native', () => ({
   View: Host('View'),
   Pressable: Host('Pressable'),
   ScrollView: Host('ScrollView'),
+  useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
 }));
 mock.module('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 16, bottom: 16, left: 0, right: 0 }),
@@ -163,7 +164,7 @@ test('renders agent name once (no duplicate bottom-left mykortix or duplicate Au
   expect(tree!.root.findAllByProps({ testID: 'live-voice-end' })).toHaveLength(1);
 });
 
-test('opens HUMAIN settings with non-clipping English text, all 4 Arabic dialects, voices, and delivery emotions', async () => {
+test('opens dismissible overlay settings with non-clipping English text, all 4 Arabic dialects, voices, and emotions', async () => {
   await act(async () => {
     tree = create(
       <LiveVoiceScreen visible projectId="p1" sessionId="s1" agentName="mykortix" onClose={() => {}} />,
@@ -172,6 +173,8 @@ test('opens HUMAIN settings with non-clipping English text, all 4 Arabic dialect
 
   const toggle = tree!.root.findByProps({ testID: 'live-voice-settings-toggle' });
   await act(async () => toggle.props.onPress());
+
+  expect(tree!.root.findAllByProps({ testID: 'live-voice-settings-overlay' })).toHaveLength(1);
 
   // Verify English chip uses leading-5 so the descender of 'g' is never clipped on Android
   const englishBtn = tree!.root.findByProps({ testID: 'live-voice-lang-en' });
@@ -191,4 +194,38 @@ test('opens HUMAIN settings with non-clipping English text, all 4 Arabic dialect
   const whisperBtn = tree!.root.findByProps({ testID: 'live-voice-emotion-whisper' });
   await act(async () => whisperBtn.props.onPress());
   expect(setEmotionCalls).toEqual(['whisper']);
+
+  // Tapping outside backdrop dismisses the settings overlay cleanly
+  const backdrop = tree!.root.findByProps({ testID: 'live-voice-settings-backdrop' });
+  await act(async () => backdrop.props.onPress());
+  expect(tree!.root.findAllByProps({ testID: 'live-voice-settings-overlay' })).toHaveLength(0);
+});
+
+test('switches voice screen & settings to Arabic/RTL when Arabic speech mode is chosen even on an English app locale', async () => {
+  currentLang = 'en';
+  voiceState.language = 'ar';
+  voiceState.error = { code: 'AGENT_TURN_TIMEOUT', message: 'استغرق المساعد وقتًا طويلًا للرد.', retryable: true };
+
+  await act(async () => {
+    tree = create(
+      <LiveVoiceScreen visible projectId="p1" sessionId="s1" agentName="mykortix" onClose={() => {}} />,
+    );
+  });
+
+  const statusText = tree!.root.findByProps({ testID: 'live-voice-status' });
+  expect(statusText.props.children).toBe('أستمع إليك');
+  expect(tree!.root.findAllByProps({ testID: 'live-voice-banner-slot' })).toHaveLength(1);
+  expect(tree!.root.findAllByProps({ testID: 'live-voice-error-banner' })).toHaveLength(1);
+
+  const controls = tree!.root.findByProps({ testID: 'live-voice-controls' });
+  expect(String(controls.props.className)).toContain('flex-row-reverse');
+
+  const toggle = tree!.root.findByProps({ testID: 'live-voice-settings-toggle' });
+  await act(async () => toggle.props.onPress());
+  const texts = allTexts(tree!.root);
+  expect(texts).toContain('إعدادات الصوت');
+  expect(texts).toContain('لغة التعرّف الصوتي');
+  expect(texts).toContain('اللهجة العربية');
+  expect(texts).toContain('أسلوب الإلقاء');
+  expect(texts).toContain('السعودية');
 });
