@@ -3,10 +3,22 @@
 ## Current State
 
 - **Branch**: `dev` (`MMUU6699/CompanyOS`)
-- **Mobile Version**: `1.6.56` (`versionCode 13`, synchronized across `app.json`, `Info.plist`, `Expo.plist`, `build.gradle`, `strings.xml`)
-- **Prior Baseline Retained**: Active-only `ComputerDock` lifecycle (`4227d234`) + redesigned adaptive `ComputerSheet` + verbatim MIT `Simpleyyt/ai-manus` Lottie indicator (`speed={2}`).
+- **Mobile Version**: `1.6.57` (`versionCode 14`, synchronized across `app.json`, `Info.plist`, `Expo.plist`, `build.gradle`, `strings.xml`)
+- **Prior Baseline Retained**: End-to-end HUMAIN Live Voice (`v1.6.56`) + active-only `ComputerDock` lifecycle (`4227d234`) + redesigned adaptive `ComputerSheet` + verbatim MIT `Simpleyyt/ai-manus` Lottie indicator (`speed={2}`).
 
-## Completed Scope (`v1.6.56` — includes all `v1.6.55`, `v1.6.54`, and `v1.6.53` backend/web/mobile foundation)
+## Completed Scope (`v1.6.57` — includes all `v1.6.56`..`v1.6.53` foundation)
+
+### 0c. `v1.6.57` App Deployment HTTPS/Non-Git Fixes, Live Voice Latency Reduction & Persistent `ParticlesOrb` During Tools (`4f505237`, `0860d4f7`, `2576d78f`)
+- **1. App Deployment TLS, Non-Git Persistence & Static Auto-Listing (`4f505237`)**:
+  - **Root causes**: On single-host shared PaaS (`*.up.railway.app`), `appPublicUrl()` emitted wildcard subdomains (`https://<routeKey>.apps.up.railway.app`) whose TLS certificate only covers `*.up.railway.app` (`ERR_CERT_COMMON_NAME_INVALID`). Deployed static sites without `display.listed` defaulted to hidden Background Apps ("no page to show"). Toggling `Show on Apps page` failed (`502/503`) because `commitAppFields()` unconditionally required a Git connection to commit `kortix.yaml`.
+  - **Fix**: Added single-host shared PaaS path routing (`https://<api-host>/apps/<routeKey>/`) across `hostnames.ts`, `access.ts`, `public-proxy-{edge,headers,access,handler,status}.ts`, `ws-proxy.ts`, `static-site.ts` (`<base href="/apps/<routeKey>/">` rewriting), and `kortix-app-url.ts`, with per-App scoped cookies (`kortix_app_access_<routeKey>`, `Path=/apps/<routeKey>; HttpOnly; Secure; SameSite=None; Partitioned`). Updated `app-manifest.ts` and `routes.ts` to persist App settings durably in Postgres when no Git connection exists while keeping `kortix.yaml` commit sync intact for Git-connected workspaces. Updated `isAppListed()` (`packages/shared/src/app-config.ts`) and `deployment-worker.ts` so deployed static sites with `index.html` appear on the Apps page unless explicitly `display.listed: false`. Clarified non-Git guidance in `git-view-helpers.ts` / `git-view.tsx`.
+- **2. Live Voice Audio Latency Behind Text (`0860d4f7`, `2576d78f`)**:
+  - **Root causes**: `session-voice-bridge.ts` buffered whole sentences (`>= 24 chars` until terminal punctuation) before enqueueing the first TTS segment (`~1,053 ms` wait on medium Arabic replies); `voice-ws.ts` sent `state: 'speaking'` before the first PCM byte arrived (creating `~1.88 s` of silent false `Speaking`); Android `useLiveVoiceCall.ts` waited for complete `audio_sentence_end` before writing WAV files and starting playback (`~2.93 s` audio behind text).
+  - **Fix**: Added aggressive early first-chunk flush (`FIRST_CHUNK_MIN_WORDS = 3`, `FIRST_CHUNK_MIN_CHARS = 10` on clause/word boundaries) + `audio_segment_start` frames (`session-voice-bridge.ts`, `voice-ws.ts`); moved `state: 'speaking'` emission strictly to first audible PCM byte; replaced Android sentence-buffered playback with progressive double-buffered WAV clips (4 ms linear fade-in/out + generation-guarded barge-in cancellation) in `useLiveVoiceCall.ts`; added sample-accurate segment markers in `call-audio.ts` + `use-live-voice-session.ts`; highlighted spoken vs queued text (`live-voice-spoken` / `live-voice-queued`) without delaying text rendering.
+  - **Measured BEFORE vs AFTER (`scratch/bench-voice-latency.ts`)**: Arabic medium: `firstChunkChars` `136 → 18`, `firstDeltaToTtsEnqueueMs` `1,053 ms → 1 ms`, `firstAudioByteBehindTextMs` `1,313 ms → 261 ms`, Mobile playback behind text `2,929 ms → 509 ms` (-82.6%), false `Speaking` silence `1,876 ms → 0 ms`. English conversational: Mobile playback `2,530 ms → 399 ms` (-84.2%), false `Speaking` silence `1,657 ms → 0 ms`.
+- **3. `ParticlesOrb` Disappearing During Web Search & Web Tools (`0860d4f7`, `2576d78f`)**:
+  - **Root causes**: Tool calls (`web_search`, `web_fetch`, etc.) had no explicit live voice tool lifecycle event, and state/layout updates could tear down or leave `ParticlesOrb` stuck in `Thinking` on tool error or `permission_required`.
+  - **Fix**: Added `tool_state` and `permission_required` voice bridge/WS events (`session-voice-bridge.ts`, `voice-ws.ts`), kept the Skia `<Canvas>` (`apps/mobile/components/session/voice/ParticlesOrb.tsx`) and Web `<canvas>` (`packages/ui/src/session/voice/particles-orb.tsx`) inside a permanent non-unmounting shell (`live-voice-orb-shell`) with localized tool status labels (`يبحث على الويب…`, `يتصفح الويب…`), truthful `Speaking` sync, and clean recovery from tool errors and permission prompts.
 
 ### 0b. `v1.6.56` End-to-End Live Voice Repair (API + Web + Android) (`7f79c28c`, `35a1c00a`, `f9f052c2`)
 - **Backend Root Causes Fixed (`7f79c28c`)**:
@@ -81,28 +93,27 @@
 
 ## Verification & Honest Limits
 
-- **Targeted Automated Tests (`v1.6.56`)**:
-  - `apps/api`: `humain-voice-client.test.ts`, `voice-ws.test.ts`, `session-voice.test.ts` (**20/20 pass, 124 expects**); `unit-workspace-binding-coverage.test.ts`, `unit-audit-boundary-wiring.test.ts` (**90/90 pass, 168 expects**).
-  - `packages/ui`: `live-voice-session.test.ts`, `voice-call-store.test.ts`, `send-stop-control.test.tsx` (**29/29 pass, 70 expects**).
-  - `apps/mobile`: `voice-options.test.ts`, `live-voice-screen.test.tsx`, `orb-math.test.ts` (**10/10 pass, 2230 expects**); `set-version.test.ts` (**11/11 pass, 39 expects**); `sheet-imports.test.ts`, `project-home-renders.test.tsx`, `icon-imports.test.ts` (**all pass**).
+- **Targeted Automated Tests (`v1.6.57`)**:
+  - `apps/api`: Apps suite (`hostnames.test.ts`, `app-manifest.test.ts`, `app-manifest-commits.test.ts`, `public-proxy.test.ts`, `static-site.test.ts`) **81/81 pass (377 expects)**; Voice suite (`humain-voice-client.test.ts`, `voice-ws.test.ts`) **18/18 pass (113 expects)**.
+  - `packages/ui`: Apps & Git (`app-shared.test.ts`, `git-view.test.ts`) **36/36 pass (119 expects)**; Voice (`live-voice-session.test.ts`) **6/6 pass (32 expects)**.
+  - `apps/mobile`: Voice & versioning (`orb-math.test.ts`, `live-voice-screen.test.tsx`, `voice-options.test.ts`, `set-version.test.ts`) **24/24 pass (2,293 expects)**; `sheet-imports.test.ts`, `icon-imports.test.ts` **8/8 pass (13 expects)**.
 - **Static Checks & Audits**:
-  - `kortix-api`, `@kortix/ui`, `./apps/web` (`Kortix-Computer-Frontend`), and `kortix` (`apps/mobile`) `typecheck`: **0 errors**.
-  - `kortix-brand/scripts/audit.sh` on all 14 touched UI files: **`✓ clean` (0 violations)**.
+  - `@kortix/shared`, `kortix-api`, `@kortix/ui`, `./apps/web`, and `kortix` (`apps/mobile`) `typecheck`: **0 errors**.
+  - `kortix-brand/scripts/audit.sh` on `apps/mobile/components/session/voice` and `packages/ui/src/session/voice`: **`✓ clean` (0 violations)**.
   - `scripts/check-env-encrypted.sh`: **`8 profile(s) fully encrypted`**.
-  - GitHub Actions on `f9f052c2`: `secrets-guard` (`47836606440`) and `secret-scan` (`47836606327`) both **success**.
-- **Web End-to-End Verification in Real Google Chrome (Playwright)**:
-  - Bundled real `LiveVoiceScreen`, `ParticlesOrb`, `CallAudio`, and `useLiveVoiceSession` against real `createHumainRealtimeAsrStream` strict `is_start` validation and audible 24 kHz PCM16 replies.
-  - Confirmed zero solid halo disc (`cornerAlpha: 0`, `litPixels: 3621`, `litRatio: 0.0623`), `isStartViolations: 0` across 352 live PCM frames during English→Arabic switch, two full Arabic turns (`أستمع إليك` → `يفكر…` → `يتحدث` with real AudioWorklet playback + `client:playback_done` → `أستمع إليك`), RTL settings drawer + Bidi-correct transcripts, non-overlapping error banner (`20 px` clearance above bottom controls), and `consoleErrors: []`.
-- **Live Production Verification (`kortix-api-production-20b48504.up.railway.app`)**:
-  - Railway deployment `cde2a6e1-e180-40bb-a8bc-06795f053f85` (`SUCCESS`, `2026-12-07T14:05:12Z`), clean startup logs (`[TUNNEL] Tunnel service started`, zero crashes), `HUMAIN_VOICE_API_KEY` configured server-side in `production`.
-  - `GET /v1/health`: `HTTP 200`, `commit: "f9f052c2dda7bb81c501f7ff88d7d66310264fbb"`, `started_at: "2026-12-07T14:05:10.773Z"`.
-  - `POST /v1/workspaces/.../voice/start` (unauthenticated): `HTTP/2 401` (`Missing Authorization header`).
-  - `WSS /v1/voice/ws` handshake probe: opened and closed cleanly with `4001` (`invalid voice ticket`).
-- **Android Release Artifact (`v1.6.56`, `versionCode 13`, `arm64-v8a`)**:
-  - `kortix-v1.6.56.apk`: `89,848,722` bytes (`85.69 MiB`), SHA-256 `678b4e61747e26b95990fe6fabfe34fbcda38da643c40734dbddd0332824fd92`, APK Signature Scheme v2 verified (`apksigner verify`), `versionName='1.6.56'`, `versionCode='13'`, `RECORD_AUDIO` present, zero leaked secrets in bundle.
-  - Published at `https://raw.githubusercontent.com/MMUU6699/kortix-android-releases/main/kortix-v1.6.56.apk` (`android-v1.6.56`).
+  - GitHub Actions on `2576d78f`: `secrets-guard` (`47895404166`) and `secret-scan` (`47895404574`) both **success**.
+- **Web End-to-End Verification in Real Google Chrome (Playwright, 6 Scenarios)**:
+  - Bundled real `LiveVoiceScreen`, `ParticlesOrb`, `CallAudio`, and `useLiveVoiceSession` against real `createHumainRealtimeAsrStream`.
+  - Passed all 6 scenarios (`audioFramesReceived: 383`, `isStartViolations: 0`, `playbackDoneCount: 5`, `interruptsReceived: 1`, `consoleErrors: []`): Arabic short reply (stays `يفكر…` until first PCM byte, zero false `Speaking`), Arabic long multi-segment reply (`live-voice-spoken` vs `live-voice-queued` split), English reply, multi-step `web_search` (`يبحث على الويب…`) + `web_fetch` (`يتصفح الويب…`) with `ParticlesOrb` canvas identity unchanged (`sameNode: true`, `removals: 0`, `cornerAlpha: 0`, `litPixels >= 3353` throughout), mid-speech barge-in (`barge_in`), and `permission_required` + `TTS_EMPTY_AUDIO` recovery (`overlapsControls: false`).
+- **Live Production Verification (`kortix-api-production-20b48504.up.railway.app`, Strict TLS, zero `-k`)**:
+  - Railway deployment `01685394-f424-4009-b65e-c167960a43e9` (`SUCCESS`), clean startup logs, `GET /v1/health`: `HTTP 200`, `commit: "2576d78f0cf6dfb230ad0bb26a039cd243f21b9a"`, `started_at: "2026-12-07T18:56:18.254Z"`.
+  - **Apps E2E on live deployed static App (non-Git workspace)**: `GET /v1/workspaces/<id>/apps` returns `https://kortix-api-production-20b48504.up.railway.app/apps/<routeKey>/`, `hosting_type: "static"`, `isAppListed: true`; anonymous `GET /apps/<routeKey>/` returns `401`; `POST .../access-session` (`200`) → `GET /apps/<routeKey>/?__kortix_access=...` returns `303` + `Set-Cookie: kortix_app_access_<routeKey>=...; Path=/apps/<routeKey>; HttpOnly; Secure; SameSite=None; Partitioned` → `GET /apps/<routeKey>/` returns `200 text/html` (`1,552` bytes, includes `<base href="/apps/<routeKey>/">`) → reload with cookie only returns `200 text/html` (`1,552` bytes); `PATCH /v1/workspaces/<id>/apps/<id>` (`display: { listed: true/false }`) returns `200` and persists across reload with zero Git credentials error.
+  - **Voice endpoints**: `POST /v1/workspaces/.../voice/start` (unauthenticated) returns `HTTP/2 401`; `WSS /v1/voice/ws` handshake closes cleanly with `4001 invalid voice ticket`.
+- **Android Release Artifact (`v1.6.57`, `versionCode 14`, `arm64-v8a`)**:
+  - `kortix-v1.6.57.apk`: `89,856,062` bytes (`85.69 MiB`), SHA-256 `dd045b5bd8df6ca3383f16ec81d1cbe5b680b7699c4508a02f5f95619ca8131b`, APK Signature Scheme v2 verified (`apksigner verify`), `versionName='1.6.57'`, `versionCode='14'`, `RECORD_AUDIO` present, zero leaked secrets in bundle.
+  - Published at `https://raw.githubusercontent.com/MMUU6699/kortix-android-releases/main/kortix-v1.6.57.apk` (`android-v1.6.57`).
 - **Unverified / Blocked Items (Honest Report)**:
-  - **Physical Android device microphone/speaker test**: This cloud VM has no `/dev/kvm`, Android emulator, or attached `adb` device; live hardware audio routing requires installing `kortix-v1.6.56.apk` on a physical Android device.
-  - **Netlify production web deployment (`https://kortix-computer-app.netlify.app`)**: No Netlify plugin or CLI token is connected to this VM and no Netlify GitHub commit status appeared on `f9f052c2`; `apps/web` + `packages/ui` fixes (`35a1c00a`) are pushed to `origin/dev`, typechecked, and verified in local Google Chrome, and require Netlify auto-deploy or manual Netlify deploy from `dev` to go live on `kortix-computer-app.netlify.app`.
-  - **Key rotation reminder**: Any `HUMAIN_VOICE_API_KEY` previously pasted in chat must be rotated in the HUMAIN dashboard and updated solely inside Railway `production` variables.
+  - **Physical Android device microphone/speaker test**: This cloud VM has no `/dev/kvm`, Android emulator, or attached `adb` device; live hardware Skia frame pacing and acoustic playback require installing `kortix-v1.6.57.apk` on a physical Android device.
+  - **Netlify production web deployment (`https://kortix-computer-app.netlify.app`)**: No Netlify plugin or CLI token is connected to this VM; `apps/web` + `packages/ui` fixes (`4f505237`, `0860d4f7`) are pushed to `origin/dev`, typechecked, and verified in local Google Chrome, and require Netlify auto-deploy or manual Netlify deploy from `dev` to go live on `kortix-computer-app.netlify.app`.
+  - **Key rotation reminder**: Any `HUMAIN_VOICE_API_KEY` previously pasted in chat must remain rotated solely inside Railway `production` variables.
 
