@@ -439,3 +439,141 @@ export function upsertMobileTranscript(
   }
   return [...entries.slice(-39), { id: key, role: incoming.role, text: cleaned, isFinal: incoming.isFinal }];
 }
+
+/**
+ * Applies a short linear fade-in/fade-out (default 4 ms) to PCM16 mono bytes
+ * so progressive streaming WAV clip boundaries never click or pop.
+ */
+export function applyPcm16EdgeFade(
+  pcm16: Uint8Array,
+  sampleRate = 24_000,
+  fadeMs = 4,
+): Uint8Array {
+  const evenBytes = pcm16.byteLength - (pcm16.byteLength % 2);
+  const out = new Uint8Array(evenBytes);
+  out.set(pcm16.subarray(0, evenBytes));
+  const totalSamples = evenBytes / 2;
+  if (totalSamples < 8) return out;
+
+  const fadeSamples = Math.min(
+    Math.floor(totalSamples / 4),
+    Math.max(1, Math.floor((sampleRate * fadeMs) / 1000)),
+  );
+  const view = new DataView(out.buffer);
+  for (let i = 0; i < fadeSamples; i += 1) {
+    const gain = (i + 1) / (fadeSamples + 1);
+    const head = Math.round(view.getInt16(i * 2, true) * gain);
+    view.setInt16(i * 2, head, true);
+
+    const tailIdx = totalSamples - 1 - i;
+    const tail = Math.round(view.getInt16(tailIdx * 2, true) * gain);
+    view.setInt16(tailIdx * 2, tail, true);
+  }
+  return out;
+}
+
+/**
+ * Slices a single even-aligned PCM16 chunk of `targetBytes` from the front of
+ * `pending` (mutating `pending` in place and leaving any remainder intact), or
+ * returns `null` when fewer than `targetBytes` are currently buffered.
+ */
+export function takeProgressivePcmChunk(
+  pending: Uint8Array[],
+  targetBytes: number,
+): Uint8Array | null {
+  const alignedTarget = Math.max(2, targetBytes - (targetBytes % 2));
+  let total = 0;
+  for (const chunk of pending) total += chunk.byteLength;
+  if (total < alignedTarget) return null;
+
+  const out = new Uint8Array(alignedTarget);
+  let written = 0;
+  while (written < alignedTarget && pending.length > 0) {
+    const head = pending[0]!;
+    const need = alignedTarget - written;
+    if (head.byteLength <= need) {
+      out.set(head, written);
+      written += head.byteLength;
+      pending.shift();
+    } else {
+      out.set(head.subarray(0, need), written);
+      pending[0] = head.subarray(need);
+      written += need;
+    }
+  }
+  return out;
+}
+
+export interface MobileAudioSegment {
+  index: number;
+  text: string;
+}
+
+export interface MobileSpokenProgress {
+  turnId: string;
+  activeSegmentIndex: number;
+  segments: MobileAudioSegment[];
+  audioDone: boolean;
+}
+
+/**
+ * Splits a live assistant reply into the already-speaking prefix (`spoken`)
+ * and the arrived-and-queued remainder (`queued`) without ever delaying text.
+ */
+export function splitMobileSpokenTranscript(
+  fullText: string,
+  segments: readonly MobileAudioSegment[],
+  activeSegmentIndex: number,
+  audioDone = false,
+): { spoken: string; queued: string } {
+  if (!fullText) return { spoken: '', queued: '' };
+  if (audioDone) return { spoken: fullText, queued: '' };
+  if (activeSegmentIndex < 0) return { spoken: '', queued: fullText };
+
+  const reached = segments
+    .filter((s) => s.index <= activeSegmentIndex)
+    .sort((a, b) => a.index - b.index);
+  if (reached.length === 0) return { spoken: '', queued: fullText };
+
+  let cursor = 0;
+  let matchedChars = 0;
+  for (const seg of reached) {
+    const cleanSeg = seg.text.trim();
+    if (!cleanSeg) continue;
+    const direct = fullText.indexOf(cleanSeg, cursor);
+    if (direct !== -1) {
+      cursor = direct + cleanSeg.length;
+    } else {
+      const lead = cleanSeg.slice(0, Math.min(cleanSeg.length, 18)).trim();
+      const near = lead.length >= 4 ? fullText.indexOf(lead, cursor) : -1;
+      if (near !== -1) {
+        cursor = Math.min(fullText.length, near + cleanSeg.length);
+      } else {
+        matchedChars += cleanSeg.length + 1;
+        cursor = Math.min(fullText.length, Math.max(cursor, matchedChars));
+      }
+    }
+  }
+  while (cursor < fullText.length && /[\s.!؟?,،؛:]/.test(fullText[cursor]!)) {
+    cursor += 1;
+  }
+  return {
+    spoken: fullText.slice(0, cursor),
+    queued: fullText.slice(cursor),
+  };
+}
+
+/** Localized human-readable label while a web search or other agent tool runs. */
+export function formatMobileVoiceToolStatus(toolName: string | null | undefined, isAr: boolean): string {
+  const n = (toolName ?? '').toLowerCase();
+  if (/(search|tavily|exa|google|bing|duckduckgo|perplexity|web_search)/.test(n)) {
+    return isAr ? 'يبحث على الويب…' : 'Searching the web…';
+  }
+  if (/(fetch|browse|browser|open_url|scrape|crawl|http)/.test(n)) {
+    return isAr ? 'يتصفح الويب…' : 'Browsing the web…';
+  }
+  if (/(bash|shell|terminal|exec|command|code|file|read|write|edit)/.test(n)) {
+    return isAr ? 'ينفذ مهمة…' : 'Running a task…';
+  }
+  return isAr ? 'يستخدم أداة…' : 'Working…';
+}

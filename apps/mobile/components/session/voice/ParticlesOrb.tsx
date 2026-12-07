@@ -113,32 +113,37 @@ export function ParticlesOrb({
     return () => sub.remove();
   }, []);
 
-  const paletteKind: 'default' | 'error' | 'disabled' =
-    state === 'error' ? 'error' : state === 'disabled' ? 'disabled' : 'default';
+  const safeSize = Math.max(120, Math.round(Number.isFinite(size) ? size : 228));
 
-  // Pre-allocate 60 Skia paints (6 gradient tones x 10 alpha buckets) matching
-  // upstream `amunozdev/voiceorbs` — ZERO background disc or flat halo circle.
-  // Always pass 6-digit `#rrggbb` + `setAlphaf(alpha)` so Android/iOS Skia
-  // never depends on 8-digit hex byte order.
-  const paints = useMemo(() => {
-    const [fromHex, toHex] = buildGradientEndpoints(paletteKind, isDark);
-    const list = new Array(MOBILE_TONE_BUCKETS * MOBILE_ALPHA_BUCKETS);
-    for (let t = 0; t < MOBILE_TONE_BUCKETS; t += 1) {
-      const hex = mixHexColors(fromHex, toHex, t / Math.max(1, MOBILE_TONE_BUCKETS - 1));
-      for (let a = 0; a < MOBILE_ALPHA_BUCKETS; a += 1) {
-        const paint = Skia.Paint();
-        const alpha = ((a + 1) / MOBILE_ALPHA_BUCKETS) * (isDark ? 0.92 : 0.82);
-        paint.setColor(Skia.Color(hex));
-        paint.setAlphaf(alpha);
-        paint.setAntiAlias(true);
-        if (isDark) {
-          paint.setBlendMode(BlendMode.Plus);
+  // Pre-allocate ALL 3 palettes (default, error, disabled) once per color scheme
+  // so transitioning across listening/thinking/speaking/error NEVER reallocates
+  // Skia paints, restarts RAF, or flickers on Android.
+  const palettes = useMemo(() => {
+    const buildPalette = (kind: 'default' | 'error' | 'disabled') => {
+      const [fromHex, toHex] = buildGradientEndpoints(kind, isDark);
+      const list = new Array(MOBILE_TONE_BUCKETS * MOBILE_ALPHA_BUCKETS);
+      for (let t = 0; t < MOBILE_TONE_BUCKETS; t += 1) {
+        const hex = mixHexColors(fromHex, toHex, t / Math.max(1, MOBILE_TONE_BUCKETS - 1));
+        for (let a = 0; a < MOBILE_ALPHA_BUCKETS; a += 1) {
+          const paint = Skia.Paint();
+          const alpha = ((a + 1) / MOBILE_ALPHA_BUCKETS) * (isDark ? 0.92 : 0.82);
+          paint.setColor(Skia.Color(hex));
+          paint.setAlphaf(alpha);
+          paint.setAntiAlias(true);
+          if (isDark) {
+            paint.setBlendMode(BlendMode.Plus);
+          }
+          list[t * MOBILE_ALPHA_BUCKETS + a] = paint;
         }
-        list[t * MOBILE_ALPHA_BUCKETS + a] = paint;
       }
-    }
-    return list;
-  }, [paletteKind, isDark]);
+      return list;
+    };
+    return {
+      default: buildPalette('default'),
+      error: buildPalette('error'),
+      disabled: buildPalette('disabled'),
+    };
+  }, [isDark]);
 
   const buffersRef = useRef(createProjectedOrbBuffers(MOBILE_PARTICLE_COUNT));
   const animParamsRef = useRef<MobileOrbParams>({ ...MOBILE_ORB_STATES[state] });
@@ -148,10 +153,13 @@ export function ParticlesOrb({
     return (audioLevel: number): SkPicture => {
       const clock = clockRef.current;
       const buffers = buffersRef.current;
+      const curState = stateRef.current;
+      const palette =
+        curState === 'error' ? palettes.error : curState === 'disabled' ? palettes.disabled : palettes.default;
       projectMobileOrbFrame({
         particles: SHARED_PARTICLES,
         stateParams: animParamsRef.current,
-        size,
+        size: safeSize,
         time: clock.time,
         rotY: clock.rotY,
         rotX: clock.rotX,
@@ -165,13 +173,13 @@ export function ParticlesOrb({
           const rs = buffers.r;
           const buckets = buffers.bucket;
           for (let i = 0; i < MOBILE_PARTICLE_COUNT; i += 1) {
-            canvas.drawCircle(xs[i]!, ys[i]!, rs[i]!, paints[buckets[i]!]!);
+            canvas.drawCircle(xs[i]!, ys[i]!, rs[i]!, palette[buckets[i]!]!);
           }
         },
-        { width: size, height: size },
+        { width: safeSize, height: safeSize },
       );
     };
-  }, [size, paints]);
+  }, [safeSize, palettes]);
 
   const [picture, setPicture] = useState<SkPicture>(() => renderPicture(0));
 
@@ -225,34 +233,34 @@ export function ParticlesOrb({
     };
   }, [active, appActive, reduceMotion, levelRef, renderPicture]);
 
-  const content = (
-    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <Canvas style={{ width: size, height: size }}>
-        <Picture picture={picture} />
-      </Canvas>
-    </View>
-  );
-
-  if (onPress) {
-    return (
-      <Pressable
-        testID="live-voice-orb"
-        accessibilityRole="button"
-        accessibilityLabel={accessibilityLabel ?? `Voice orb ${state}`}
-        onPress={onPress}
-      >
-        {content}
-      </Pressable>
-    );
-  }
-
+  // Always keep ONE permanent Pressable + native Skia Canvas mounted across
+  // every phase change (listening / thinking / tool calls / speaking / error).
+  // Swapping Pressable <-> View when `onPress` toggled previously unmounted the
+  // Android Skia SurfaceView inside <Modal>, making the orb disappear mid-call.
   return (
-    <View
+    <Pressable
       testID="live-voice-orb"
+      disabled={!onPress}
+      onPress={onPress}
       accessible
+      accessibilityRole={onPress ? 'button' : 'image'}
       accessibilityLabel={accessibilityLabel ?? `Voice orb ${state}`}
+      style={{
+        width: safeSize,
+        height: safeSize,
+        flexShrink: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
     >
-      {content}
-    </View>
+      <View
+        collapsable={false}
+        style={{ width: safeSize, height: safeSize, alignItems: 'center', justifyContent: 'center' }}
+      >
+        <Canvas collapsable={false} style={{ width: safeSize, height: safeSize }}>
+          <Picture picture={picture} />
+        </Canvas>
+      </View>
+    </Pressable>
   );
 }

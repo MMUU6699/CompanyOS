@@ -25,6 +25,7 @@ import {
   XIcon,
 } from '@/lib/icons';
 import { THEME } from '@/lib/utils/theme';
+import { formatMobileVoiceToolStatus, splitMobileSpokenTranscript } from './orb-math';
 import { ParticlesOrb } from './ParticlesOrb';
 import {
   useLiveVoiceCall,
@@ -160,7 +161,10 @@ export function LiveVoiceScreen({
   };
 
   const displayName = agentName?.trim() || 'Kortix';
-  const statusLabel = getPhaseCopy(voice.phase, voice.muted, uiAr);
+  const statusLabel =
+    voice.phase === 'thinking' && voice.activeTool?.active
+      ? formatMobileVoiceToolStatus(voice.activeTool.toolName, uiAr)
+      : getPhaseCopy(voice.phase, voice.muted, uiAr);
 
   const settingsPillLabel = activeVoice
     ? formatVoiceDisplayName(activeVoice, uiAr)
@@ -236,17 +240,23 @@ export function LiveVoiceScreen({
           </Pressable>
         </View>
 
-        {/* Center spacious hero: Skia ParticlesOrb + truthful status + bounded live transcript */}
+        {/* Center spacious hero: persistent Skia ParticlesOrb + truthful status + bounded live transcript */}
         <View className="min-h-0 flex-1 items-center justify-center gap-4">
-          <View className="items-center justify-center">
-            <ParticlesOrb
-              state={voice.orbState}
-              levelRef={voice.audioLevelRef}
-              active={visible}
-              size={orbSize}
-              onPress={voice.phase === 'speaking' ? voice.interrupt : undefined}
-              accessibilityLabel={statusLabel}
-            />
+          <View className="shrink-0 items-center justify-center">
+            <View
+              testID="live-voice-orb-shell"
+              collapsable={false}
+              style={{ width: orbSize, height: orbSize, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}
+            >
+              <ParticlesOrb
+                state={voice.orbState}
+                levelRef={voice.audioLevelRef}
+                active={visible}
+                size={orbSize}
+                onPress={voice.phase === 'speaking' ? voice.interrupt : undefined}
+                accessibilityLabel={statusLabel}
+              />
+            </View>
             <Text
               testID="live-voice-status"
               variant="muted"
@@ -263,23 +273,57 @@ export function LiveVoiceScreen({
               contentContainerStyle={{ gap: 6, paddingHorizontal: 8 }}
               showsVerticalScrollIndicator={false}
             >
-              {voice.transcript.slice(-4).map((entry) => (
-                <Text
-                  key={entry.id}
-                  variant="small"
-                  style={{ writingDirection: uiAr ? 'rtl' : 'auto' }}
-                  className={`text-center leading-5 ${
-                    entry.role === 'user' ? 'text-muted-foreground' : 'text-foreground'
-                  } ${!entry.isFinal ? 'opacity-70' : ''}`}
-                >
-                  {entry.role === 'user'
-                    ? uiAr
-                      ? 'أنت: '
-                      : 'You: '
-                    : `\u2068${displayName}\u2069: `}
-                  {`\u2068${entry.text}\u2069`}
-                </Text>
-              ))}
+              {voice.transcript.slice(-4).map((entry) => {
+                const activeSpokenMatch =
+                  entry.role === 'assistant' &&
+                  voice.spokenProgress &&
+                  entry.id === `assistant:${voice.spokenProgress.turnId}` &&
+                  !voice.spokenProgress.audioDone;
+                const split = activeSpokenMatch
+                  ? splitMobileSpokenTranscript(
+                      entry.text,
+                      voice.spokenProgress!.segments,
+                      voice.spokenProgress!.activeSegmentIndex,
+                      false,
+                    )
+                  : null;
+                return (
+                  <Text
+                    key={entry.id}
+                    variant="small"
+                    style={{ writingDirection: uiAr ? 'rtl' : 'auto' }}
+                    className={`text-center leading-5 ${
+                      entry.role === 'user' ? 'text-muted-foreground' : 'text-foreground'
+                    } ${!entry.isFinal && !split ? 'opacity-70' : ''}`}
+                  >
+                    {entry.role === 'user'
+                      ? uiAr
+                        ? 'أنت: '
+                        : 'You: '
+                      : `\u2068${displayName}\u2069: `}
+                    {split ? (
+                      <>
+                        {split.spoken ? (
+                          <Text testID="live-voice-spoken" variant="small" className="leading-5 text-foreground">
+                            {`\u2068${split.spoken}\u2069`}
+                          </Text>
+                        ) : null}
+                        {split.queued ? (
+                          <Text
+                            testID="live-voice-queued"
+                            variant="small"
+                            className="leading-5 text-muted-foreground opacity-70"
+                          >
+                            {`\u2068${split.queued}\u2069`}
+                          </Text>
+                        ) : null}
+                      </>
+                    ) : (
+                      `\u2068${entry.text}\u2069`
+                    )}
+                  </Text>
+                );
+              })}
             </ScrollView>
           ) : null}
         </View>

@@ -229,3 +229,54 @@ test('switches voice screen & settings to Arabic/RTL when Arabic speech mode is 
   expect(texts).toContain('أسلوب الإلقاء');
   expect(texts).toContain('السعودية');
 });
+
+test('keeps ParticlesOrb mounted across web_search tool call and speaking transitions while distinguishing spoken vs queued text', async () => {
+  currentLang = 'en';
+  voiceState.language = 'ar';
+  voiceState.phase = 'thinking';
+  voiceState.orbState = 'thinking';
+  voiceState.activeTool = { active: true, toolName: 'web_search', status: 'running' };
+  voiceState.transcript = [
+    { id: 'user:t1', role: 'user', text: 'ما حالة الطقس؟', isFinal: true },
+  ];
+
+  await act(async () => {
+    tree = create(
+      <LiveVoiceScreen visible projectId="p1" sessionId="s1" agentName="mykortix" onClose={() => {}} />,
+    );
+  });
+
+  const orbBefore = tree!.root.findByType('ParticlesOrb' as any);
+  expect(tree!.root.findByProps({ testID: 'live-voice-status' }).props.children).toBe('يبحث على الويب…');
+  expect(tree!.root.findAllByProps({ testID: 'live-voice-orb-shell' })).toHaveLength(1);
+
+  // Transition to speaking with spoken segment 0 and queued segment 1 — orb stays mounted!
+  voiceState.phase = 'speaking';
+  voiceState.orbState = 'speaking';
+  voiceState.activeTool = null;
+  voiceState.transcript = [
+    { id: 'user:t1', role: 'user', text: 'ما حالة الطقس؟', isFinal: true },
+    { id: 'assistant:t1', role: 'assistant', text: 'الطقس مشمس، ودرجة الحرارة معتدلة.', isFinal: true },
+  ];
+  voiceState.spokenProgress = {
+    turnId: 't1',
+    activeSegmentIndex: 0,
+    segments: [
+      { index: 0, text: 'الطقس مشمس،' },
+      { index: 1, text: 'ودرجة الحرارة معتدلة.' },
+    ],
+    audioDone: false,
+  };
+
+  await act(async () => {
+    tree!.update(
+      <LiveVoiceScreen visible projectId="p1" sessionId="s1" agentName="mykortix" onClose={() => {}} />,
+    );
+  });
+
+  const orbAfter = tree!.root.findByType('ParticlesOrb' as any);
+  expect(orbAfter).toBe(orbBefore);
+  expect(tree!.root.findByProps({ testID: 'live-voice-status' }).props.children).toBe('يتحدث');
+  expect(tree!.root.findByProps({ testID: 'live-voice-spoken' }).props.children).toContain('الطقس مشمس،');
+  expect(tree!.root.findByProps({ testID: 'live-voice-queued' }).props.children).toContain('ودرجة الحرارة معتدلة.');
+});

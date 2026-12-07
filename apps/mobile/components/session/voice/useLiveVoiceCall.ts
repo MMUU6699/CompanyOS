@@ -31,12 +31,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking } from 'react-native';
 import { resetAudioMode } from '@/lib/sounds';
 import {
+  applyPcm16EdgeFade,
   buildPcm16AmplitudeEnvelope,
   computePcm16Rms,
   encodePcm16MonoWav,
   resamplePcm16ToMono16k,
+  takeProgressivePcmChunk,
   upsertMobileTranscript,
   type MobileOrbState,
+  type MobileSpokenProgress,
   type MobileTranscriptEntry,
 } from './orb-math';
 
@@ -65,6 +68,26 @@ export interface MobileVoiceError {
   retryable: boolean;
 }
 
+export interface MobileVoiceToolActivity {
+  active: boolean;
+  toolName: string | null;
+  status: string;
+}
+
+interface QueuedAudioClip {
+  pcm: Uint8Array;
+  segmentIndex: number;
+}
+
+interface PreparedAudioClip {
+  generation: number;
+  segmentIndex: number;
+  player: AudioPlayer;
+  file: File;
+  envelope: Float32Array;
+  expectedDurationMs: number;
+}
+
 export function mapMobilePhaseToOrbState(phase: MobileVoicePhase, muted: boolean): MobileOrbState {
   if (phase === 'error' || phase === 'permission_denied') return 'error';
   if (phase === 'connecting' || phase === 'reconnecting') return 'connecting';
@@ -85,7 +108,14 @@ function resolveMobileApiUrls(): { httpBase: string; wsOrigin: string } {
 
 const MOBILE_CONNECT_TIMEOUT_MS = 15_000;
 const MOBILE_THINKING_TIMEOUT_MS = 55_000;
+const MOBILE_THINKING_HARD_CAP_MS = 125_000;
 const MOBILE_ECHO_COOLDOWN_MS = 350;
+// 24 kHz mono PCM16 = 48,000 bytes/sec. Start playback after ~300 ms buffered
+// instead of waiting 1.8 s for an entire sentence to finish synthesizing.
+const INITIAL_PLAYBACK_BYTES = 14_400;
+// Subsequent streaming clips while already speaking (~800 ms) keep transitions
+// smooth and native player churn minimal.
+const STREAM_CHUNK_BYTES = 38_400;
 
 export function localizeMobileVoiceError(code: string, fallback: string, isAr: boolean): string {
   if (!isAr) return fallback;
@@ -136,6 +166,21 @@ function toBinaryUint8Array(data: unknown): Uint8Array | null {
   return null;
 }
 
+function releasePreparedClip(prepared: PreparedAudioClip | null): void {
+  if (!prepared) return;
+  try {
+    prepared.player.pause();
+    prepared.player.remove();
+  } catch {
+    // Ignore already-released native player.
+  }
+  try {
+    prepared.file.delete();
+  } catch {
+    // Temp cache file already cleaned up.
+  }
+}
+
 export function useLiveVoiceCall({
   active,
   projectId,
@@ -163,6 +208,8 @@ export function useLiveVoiceCall({
   const [emotion, setEmotionState] = useState<MobileVoiceEmotion>('neutral');
   const [voices, setVoices] = useState<MobileVoiceProfile[]>([]);
   const [transcript, setTranscript] = useState<MobileTranscriptEntry[]>([]);
+  const [activeTool, setActiveTool] = useState<MobileVoiceToolActivity | null>(null);
+  const [spokenProgress, setSpokenProgress] = useState<MobileSpokenProgress | null>(null);
   const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
   const [error, setError] = useState<MobileVoiceError | null>(null);
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
@@ -176,6 +223,8 @@ export function useLiveVoiceCall({
   const emotionRef = useRef<MobileVoiceEmotion>('neutral');
   const isArRef = useRef(isAr);
   isArRef.current = isAr;
+  const onRetrySessionRef = useRef(onRetrySession);
+  onRetrySessionRef.current = onRetrySession;
   const effectiveAr = () => isArRef.current || languageRef.current === 'ar';
   const phaseRef = useRef<MobileVoicePhase>('connecting');
   phaseRef.current = phase;
@@ -183,9 +232,13 @@ export function useLiveVoiceCall({
   const callIdRef = useRef<string | null>(null);
   const appActiveRef = useRef(AppState.currentState === 'active');
 
-  // FIFO sentence playback queue for streamed 24 kHz PCM16 Nebula TTS chunks
+  // Progressive double-buffered FIFO playback queue for streamed 24 kHz PCM16 Nebula TTS chunks
   const pendingSentencePcmRef = useRef<Uint8Array[]>([]);
-  const playbackQueueRef = useRef<Uint8Array[]>([]);
+  const playbackQueueRef = useRef<QueuedAudioClip[]>([]);
+  const nextPreparedRef = useRef<PreparedAudioClip | null>(null);
+  const playbackGenerationRef = useRef(0);
+  const currentIncomingSegmentRef = useRef(0);
+  const activeTurnIdRef = useRef<string | null>(null);
   const playingTtsRef = useRef(false);
   const serverAudioDoneRef = useRef(true);
   const echoCooldownUntilRef = useRef(0);
@@ -197,18 +250,27 @@ export function useLiveVoiceCall({
   const playbackWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const thinkingWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const thinkingHardWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const micStartedRef = useRef(false);
+
+  const clearThinkingWatchdogs = useCallback(() => {
+    if (thinkingWatchdogRef.current) {
+      clearTimeout(thinkingWatchdogRef.current);
+      thinkingWatchdogRef.current = null;
+    }
+    if (thinkingHardWatchdogRef.current) {
+      clearTimeout(thinkingHardWatchdogRef.current);
+      thinkingHardWatchdogRef.current = null;
+    }
+  }, []);
 
   const clearStageWatchdogs = useCallback(() => {
     if (connectWatchdogRef.current) {
       clearTimeout(connectWatchdogRef.current);
       connectWatchdogRef.current = null;
     }
-    if (thinkingWatchdogRef.current) {
-      clearTimeout(thinkingWatchdogRef.current);
-      thinkingWatchdogRef.current = null;
-    }
-  }, []);
+    clearThinkingWatchdogs();
+  }, [clearThinkingWatchdogs]);
 
   const clearCurrentPlayer = useCallback(() => {
     if (playbackMeterRef.current) {
@@ -241,14 +303,15 @@ export function useLiveVoiceCall({
   }, []);
 
   const stopPlayback = useCallback(() => {
+    playbackGenerationRef.current += 1;
     clearCurrentPlayer();
+    releasePreparedClip(nextPreparedRef.current);
+    nextPreparedRef.current = null;
     pendingSentencePcmRef.current = [];
     playbackQueueRef.current = [];
     playingTtsRef.current = false;
     serverAudioDoneRef.current = true;
-    if (phaseRef.current === 'speaking') {
-      audioLevelRef.current = 0;
-    }
+    audioLevelRef.current = 0;
   }, [clearCurrentPlayer]);
 
   const onMicBuffer = useCallback((buffer: AudioStreamBuffer) => {
@@ -324,19 +387,77 @@ export function useLiveVoiceCall({
     }
   }, []);
 
-  const drainPlaybackQueue = useCallback(() => {
-    if (activePlayerRef.current) return;
+  const prepareClipPlayer = useCallback((clip: QueuedAudioClip, generation: number): PreparedAudioClip | null => {
+    if (clip.pcm.byteLength < 4 || generation !== playbackGenerationRef.current) return null;
+    const smoothed = applyPcm16EdgeFade(clip.pcm, 24_000, 4);
+    const envelope = buildPcm16AmplitudeEnvelope(smoothed, 24_000, 40);
+    const wavBytes = encodePcm16MonoWav(smoothed, 24_000);
+    wavSeqRef.current += 1;
+    const file = new File(Paths.cache, `kortix_voice_${Date.now()}_${wavSeqRef.current}.wav`);
+    try {
+      file.write(wavBytes);
+      const player = createAudioPlayer({ uri: file.uri });
+      player.volume = 1.0;
+      const expectedDurationMs = Math.round((smoothed.byteLength / 2 / 24_000) * 1000);
+      return {
+        generation,
+        segmentIndex: clip.segmentIndex,
+        player,
+        file,
+        envelope,
+        expectedDurationMs,
+      };
+    } catch {
+      try {
+        file.delete();
+      } catch {}
+      return null;
+    }
+  }, []);
 
-    const nextPcm = playbackQueueRef.current.shift();
-    if (!nextPcm || nextPcm.byteLength < 4) {
-      if (playbackQueueRef.current.length > 0) {
-        drainPlaybackQueue();
-        return;
+  const prestageNextClip = useCallback(() => {
+    if (nextPreparedRef.current || playbackQueueRef.current.length === 0) return;
+    const gen = playbackGenerationRef.current;
+    const nextClip = playbackQueueRef.current.shift();
+    if (!nextClip) return;
+    const prepared = prepareClipPlayer(nextClip, gen);
+    if (prepared && gen === playbackGenerationRef.current) {
+      nextPreparedRef.current = prepared;
+    } else if (prepared) {
+      releasePreparedClip(prepared);
+    }
+  }, [prepareClipPlayer]);
+
+  const drainPlaybackQueue = useCallback(() => {
+    if (activePlayerRef.current) {
+      prestageNextClip();
+      return;
+    }
+
+    const gen = playbackGenerationRef.current;
+    let prepared: PreparedAudioClip | null = null;
+    if (nextPreparedRef.current) {
+      const staged = nextPreparedRef.current;
+      nextPreparedRef.current = null;
+      if (staged.generation === gen) {
+        prepared = staged;
+      } else {
+        releasePreparedClip(staged);
       }
+    }
+
+    while (!prepared && playbackQueueRef.current.length > 0) {
+      const nextClip = playbackQueueRef.current.shift()!;
+      if (nextClip.pcm.byteLength < 4) continue;
+      prepared = prepareClipPlayer(nextClip, gen);
+    }
+
+    if (!prepared) {
       if (serverAudioDoneRef.current) {
         playingTtsRef.current = false;
         echoCooldownUntilRef.current = Date.now() + MOBILE_ECHO_COOLDOWN_MS;
         audioLevelRef.current = 0;
+        setSpokenProgress((prev) => (prev ? { ...prev, audioDone: true } : prev));
         if (phaseRef.current === 'speaking') {
           setPhase('listening');
         }
@@ -345,88 +466,112 @@ export function useLiveVoiceCall({
             wsRef.current.send(JSON.stringify({ type: 'playback_done' }));
           } catch {}
         }
+      } else if (playingTtsRef.current) {
+        // Finished speaking a preface while a web search or next TTS chunk is still pending:
+        // smoothly return to `thinking` instead of remaining falsely stuck in `speaking`.
+        playingTtsRef.current = false;
+        audioLevelRef.current = 0;
+        if (phaseRef.current === 'speaking') {
+          setPhase('thinking');
+        }
       }
       return;
     }
 
     playingTtsRef.current = true;
-    if (thinkingWatchdogRef.current) {
-      clearTimeout(thinkingWatchdogRef.current);
-      thinkingWatchdogRef.current = null;
-    }
+    clearThinkingWatchdogs();
     setPhase('speaking');
+    const segIdx = prepared.segmentIndex;
+    setSpokenProgress((prev) => {
+      if (!prev) return prev;
+      return prev.activeSegmentIndex >= segIdx ? prev : { ...prev, activeSegmentIndex: segIdx };
+    });
 
-    const envelope = buildPcm16AmplitudeEnvelope(nextPcm, 24_000, 40);
-    const wavBytes = encodePcm16MonoWav(nextPcm, 24_000);
-    wavSeqRef.current += 1;
-    const file = new File(Paths.cache, `kortix_voice_${Date.now()}_${wavSeqRef.current}.wav`);
+    const { player, file, envelope, expectedDurationMs } = prepared;
+    activeFileRef.current = file;
+    activePlayerRef.current = player;
+
+    let finishedClip = false;
+    const finishClip = (hadError = false) => {
+      if (finishedClip) return;
+      finishedClip = true;
+      try {
+        sub.remove();
+      } catch {}
+      if (gen !== playbackGenerationRef.current) return;
+      if (activePlayerRef.current === player) {
+        clearCurrentPlayer();
+        if (hadError) {
+          setError({
+            code: 'AUDIO_PLAYBACK_FAILED',
+            message: localizeMobileVoiceError(
+              'AUDIO_PLAYBACK_FAILED',
+              'Could not play the voice reply on this device.',
+              effectiveAr(),
+            ),
+            retryable: true,
+          });
+        }
+        drainPlaybackQueue();
+      }
+    };
+
+    const sub = player.addListener('playbackStatusUpdate', (status) => {
+      const statusErr = (status as unknown as { error?: unknown }).error;
+      if (status.didJustFinish || statusErr) {
+        finishClip(Boolean(statusErr));
+      }
+    });
+
+    playbackWatchdogRef.current = setTimeout(
+      () => finishClip(false),
+      Math.max(4_500, expectedDurationMs + 3_500),
+    );
+
+    playbackMeterRef.current = setInterval(() => {
+      if (activePlayerRef.current !== player) return;
+      const idx = Math.floor((player.currentTime * 1000) / 40);
+      audioLevelRef.current = idx >= 0 && idx < envelope.length ? envelope[idx]! : 0;
+    }, 40);
 
     try {
-      file.write(wavBytes);
-      activeFileRef.current = file;
-
-      const player = createAudioPlayer({ uri: file.uri });
-      player.volume = 1.0;
-      activePlayerRef.current = player;
-
-      let finishedClip = false;
-      const finishClip = (hadError = false) => {
-        if (finishedClip) return;
-        finishedClip = true;
-        try {
-          sub.remove();
-        } catch {}
-        if (activePlayerRef.current === player) {
-          clearCurrentPlayer();
-          if (hadError) {
-            setError({
-              code: 'AUDIO_PLAYBACK_FAILED',
-              message: localizeMobileVoiceError(
-                'AUDIO_PLAYBACK_FAILED',
-                'Could not play the voice reply on this device.',
-                effectiveAr(),
-              ),
-              retryable: true,
-            });
-          }
-          drainPlaybackQueue();
-        }
-      };
-
-      const sub = player.addListener('playbackStatusUpdate', (status) => {
-        const statusErr = (status as unknown as { error?: unknown }).error;
-        if (status.didJustFinish || statusErr) {
-          finishClip(Boolean(statusErr));
-        }
-      });
-
-      const expectedDurationMs = Math.round((nextPcm.byteLength / 2 / 24_000) * 1000);
-      playbackWatchdogRef.current = setTimeout(
-        () => finishClip(false),
-        Math.max(5_000, expectedDurationMs + 4_500),
-      );
-
-      playbackMeterRef.current = setInterval(() => {
-        if (activePlayerRef.current !== player) return;
-        const idx = Math.floor((player.currentTime * 1000) / 40);
-        audioLevelRef.current = idx >= 0 && idx < envelope.length ? envelope[idx]! : 0;
-      }, 40);
-
       player.play();
+      // Pre-stage the next queued clip immediately while this clip plays.
+      prestageNextClip();
     } catch {
-      clearCurrentPlayer();
-      setError({
-        code: 'AUDIO_PLAYBACK_FAILED',
-        message: localizeMobileVoiceError(
-          'AUDIO_PLAYBACK_FAILED',
-          'Could not play the voice reply on this device.',
-          effectiveAr(),
-        ),
-        retryable: true,
-      });
-      drainPlaybackQueue();
+      finishClip(true);
     }
-  }, [clearCurrentPlayer]);
+  }, [clearCurrentPlayer, clearThinkingWatchdogs, prepareClipPlayer, prestageNextClip]);
+
+  const enqueueIncomingPcm = useCallback(
+    (pcm: Uint8Array) => {
+      if (pcm.byteLength === 0) return;
+      const copy = new Uint8Array(pcm.byteLength);
+      copy.set(pcm);
+      pendingSentencePcmRef.current.push(copy);
+      serverAudioDoneRef.current = false;
+
+      // Flush progressively once the low-latency pre-buffer fills — no waiting
+      // for `audio_sentence_end`!
+      while (true) {
+        const threshold =
+          playingTtsRef.current || activePlayerRef.current || playbackQueueRef.current.length > 0
+            ? STREAM_CHUNK_BYTES
+            : INITIAL_PLAYBACK_BYTES;
+        const slice = takeProgressivePcmChunk(pendingSentencePcmRef.current, threshold);
+        if (!slice) break;
+        playbackQueueRef.current.push({
+          pcm: slice,
+          segmentIndex: currentIncomingSegmentRef.current,
+        });
+      }
+
+      if (playbackQueueRef.current.length > 0) {
+        drainPlaybackQueue();
+      }
+    },
+    [drainPlaybackQueue],
+  );
 
   const flushPendingSentenceToQueue = useCallback(
     (isTurnEnd: boolean) => {
@@ -434,7 +579,10 @@ export function useLiveVoiceCall({
         const merged = concatUint8Arrays(pendingSentencePcmRef.current);
         pendingSentencePcmRef.current = [];
         if (merged.byteLength >= 4) {
-          playbackQueueRef.current.push(merged);
+          playbackQueueRef.current.push({
+            pcm: merged,
+            segmentIndex: currentIncomingSegmentRef.current,
+          });
         }
       }
       if (isTurnEnd) {
@@ -530,27 +678,35 @@ export function useLiveVoiceCall({
       resetAudioMode();
     };
 
-    const armThinkingWatchdog = () => {
+    const handleThinkingTimeout = () => {
+      if (disposed || phaseRef.current !== 'thinking') return;
+      clearThinkingWatchdogs();
+      setActiveTool(null);
+      const ar = effectiveAr();
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        try {
+          wsRef.current.send(JSON.stringify({ type: 'barge_in' }));
+        } catch {}
+      }
+      setError({
+        code: 'AGENT_TURN_TIMEOUT',
+        message: localizeMobileVoiceError(
+          'AGENT_TURN_TIMEOUT',
+          'The assistant took too long to respond. Please try again.',
+          ar,
+        ),
+        retryable: true,
+      });
+      setPhase('listening');
+    };
+
+    const armThinkingWatchdog = (resetHardCap = true) => {
       if (thinkingWatchdogRef.current) clearTimeout(thinkingWatchdogRef.current);
-      thinkingWatchdogRef.current = setTimeout(() => {
-        if (disposed || phaseRef.current !== 'thinking') return;
-        const ar = effectiveAr();
-        if (wsRef.current?.readyState === WebSocket.OPEN) {
-          try {
-            wsRef.current.send(JSON.stringify({ type: 'barge_in' }));
-          } catch {}
-        }
-        setError({
-          code: 'AGENT_TURN_TIMEOUT',
-          message: localizeMobileVoiceError(
-            'AGENT_TURN_TIMEOUT',
-            'The assistant took too long to respond. Please try again.',
-            ar,
-          ),
-          retryable: true,
-        });
-        setPhase('listening');
-      }, MOBILE_THINKING_TIMEOUT_MS);
+      thinkingWatchdogRef.current = setTimeout(handleThinkingTimeout, MOBILE_THINKING_TIMEOUT_MS);
+      if (resetHardCap || !thinkingHardWatchdogRef.current) {
+        if (thinkingHardWatchdogRef.current) clearTimeout(thinkingHardWatchdogRef.current);
+        thinkingHardWatchdogRef.current = setTimeout(handleThinkingTimeout, MOBILE_THINKING_HARD_CAP_MS);
+      }
     };
 
     const connect = async (isReconnect: boolean) => {
@@ -560,7 +716,7 @@ export function useLiveVoiceCall({
         setError({
           code: 'NO_SESSION',
           message: ar ? 'تعذر بدء الجلسة الصوتية. حاول مرة أخرى.' : 'Could not bind a session for live voice.',
-          retryable: Boolean(onRetrySession),
+          retryable: Boolean(onRetrySessionRef.current),
         });
         setPhase('error');
         return;
@@ -568,6 +724,7 @@ export function useLiveVoiceCall({
 
       setError(null);
       setPermissionNotice(null);
+      setActiveTool(null);
       setPhase(isReconnect ? 'reconnecting' : 'connecting');
 
       // 1) Request OS microphone permission BEFORE opening server resources.
@@ -727,14 +884,8 @@ export function useLiveVoiceCall({
         const bin = toBinaryUint8Array(event.data);
         if (bin) {
           if (bin.byteLength > 0) {
-            const copy = new Uint8Array(bin.byteLength);
-            copy.set(bin);
-            pendingSentencePcmRef.current.push(copy);
-            serverAudioDoneRef.current = false;
-            if (thinkingWatchdogRef.current) {
-              clearTimeout(thinkingWatchdogRef.current);
-              thinkingWatchdogRef.current = null;
-            }
+            clearThinkingWatchdogs();
+            enqueueIncomingPcm(bin);
           }
           return;
         }
@@ -805,42 +956,81 @@ export function useLiveVoiceCall({
             }
             return;
           }
+          case 'tool_state': {
+            const active = Boolean(msg.active);
+            const toolName = typeof msg.tool_name === 'string' && msg.tool_name ? msg.tool_name : null;
+            const status = typeof msg.status === 'string' ? msg.status : active ? 'running' : 'completed';
+            if (active) {
+              setActiveTool({ active: true, toolName, status });
+              if (!playingTtsRef.current && !activePlayerRef.current) {
+                armThinkingWatchdog(false);
+                if (phaseRef.current !== 'thinking') setPhase('thinking');
+              }
+            } else {
+              setActiveTool(null);
+            }
+            return;
+          }
+          case 'audio_segment_start': {
+            const turnId = typeof msg.turn_id === 'string' ? msg.turn_id : activeTurnIdRef.current ?? '';
+            const idx = typeof msg.sentence_index === 'number' ? msg.sentence_index : 0;
+            const text = typeof msg.text === 'string' ? msg.text : '';
+            if (turnId) activeTurnIdRef.current = turnId;
+            currentIncomingSegmentRef.current = idx;
+            setSpokenProgress((prev) => {
+              const base =
+                prev && prev.turnId === turnId
+                  ? prev
+                  : { turnId, activeSegmentIndex: -1, segments: [], audioDone: false };
+              if (base.segments.some((s) => s.index === idx)) return base;
+              return { ...base, segments: [...base.segments, { index: idx, text }] };
+            });
+            return;
+          }
           case 'state': {
             const st = msg.state;
             if (st === 'thinking') {
+              const turnId = typeof msg.turn_id === 'string' ? msg.turn_id : `${Date.now()}`;
+              activeTurnIdRef.current = turnId;
+              currentIncomingSegmentRef.current = 0;
               setError(null);
+              setActiveTool(null);
+              setSpokenProgress({ turnId, activeSegmentIndex: -1, segments: [], audioDone: false });
               serverAudioDoneRef.current = false;
-              armThinkingWatchdog();
+              armThinkingWatchdog(true);
               setPhase('thinking');
               return;
             }
             if (st === 'speaking') {
-              if (thinkingWatchdogRef.current) {
-                clearTimeout(thinkingWatchdogRef.current);
-                thinkingWatchdogRef.current = null;
+              // Speaking is tied strictly to real local AudioPlayer playback.
+              // Do not flip prematurely while waiting for initial audio bytes.
+              if (playingTtsRef.current && activePlayerRef.current && phaseRef.current !== 'speaking') {
+                clearThinkingWatchdogs();
+                setPhase('speaking');
               }
-              setPhase('speaking');
               return;
             }
             if (st === 'listening') {
-              if (thinkingWatchdogRef.current) {
-                clearTimeout(thinkingWatchdogRef.current);
-                thinkingWatchdogRef.current = null;
-              }
+              clearThinkingWatchdogs();
+              setActiveTool(null);
+              serverAudioDoneRef.current = true;
               // Never cut off local WAV queue playback early when server finishes streaming bytes.
               if (
                 playingTtsRef.current ||
                 activePlayerRef.current ||
+                nextPreparedRef.current ||
                 playbackQueueRef.current.length > 0 ||
                 pendingSentencePcmRef.current.length > 0
               ) {
                 return;
               }
+              setSpokenProgress((prev) => (prev ? { ...prev, audioDone: true } : prev));
               setPhase('listening');
               return;
             }
             if (st === 'error') {
               clearStageWatchdogs();
+              setActiveTool(null);
               setPhase('error');
             }
             return;
@@ -850,6 +1040,16 @@ export function useLiveVoiceCall({
             const text = typeof msg.text === 'string' ? msg.text : '';
             const turnId = typeof msg.turn_id === 'string' ? msg.turn_id : `${Date.now()}`;
             const isFinal = Boolean(msg.is_final);
+            if (role === 'assistant') {
+              activeTurnIdRef.current = turnId;
+              if (phaseRef.current === 'thinking') {
+                armThinkingWatchdog(false);
+              }
+              setSpokenProgress((prev) => {
+                if (prev && prev.turnId === turnId) return prev;
+                return { turnId, activeSegmentIndex: -1, segments: [], audioDone: false };
+              });
+            }
             setTranscript((prev) => upsertMobileTranscript(prev, { role, turnId, text, isFinal }));
             return;
           }
@@ -863,13 +1063,14 @@ export function useLiveVoiceCall({
           }
           case 'audio_clear': {
             stopPlayback();
+            setActiveTool(null);
+            setSpokenProgress((prev) => (prev ? { ...prev, audioDone: true } : prev));
             return;
           }
           case 'permission_required': {
-            if (thinkingWatchdogRef.current) {
-              clearTimeout(thinkingWatchdogRef.current);
-              thinkingWatchdogRef.current = null;
-            }
+            clearThinkingWatchdogs();
+            setActiveTool(null);
+            serverAudioDoneRef.current = true;
             const notice =
               typeof msg.message === 'string'
                 ? msg.message
@@ -877,10 +1078,15 @@ export function useLiveVoiceCall({
                   ? 'مطلوب تأكيدك في الدردشة للمتابعة.'
                   : 'Your approval is needed in the chat.';
             setPermissionNotice(notice);
+            if (phaseRef.current === 'thinking') {
+              setPhase('listening');
+            }
             return;
           }
           case 'error': {
             clearStageWatchdogs();
+            setActiveTool(null);
+            serverAudioDoneRef.current = true;
             const code = typeof msg.code === 'string' ? msg.code : 'VOICE_ERROR';
             const rawMsg = typeof msg.message === 'string' ? msg.message : 'Voice call encountered an error.';
             const retryable = Boolean(msg.retryable);
@@ -898,6 +1104,7 @@ export function useLiveVoiceCall({
           }
           case 'closed': {
             teardown(false);
+            setActiveTool(null);
             setPhase('ended');
             return;
           }
@@ -911,6 +1118,7 @@ export function useLiveVoiceCall({
           phaseRef.current === 'thinking' ||
           phaseRef.current === 'speaking';
         teardown(false);
+        setActiveTool(null);
         if (ev.code === 1000 || ev.code === 4402 || ev.code === 4401) {
           if (phaseRef.current !== 'error' && phaseRef.current !== 'permission_denied') {
             setPhase('ended');
@@ -948,10 +1156,11 @@ export function useLiveVoiceCall({
     agentName,
     preparingSession,
     sessionError,
-    onRetrySession,
     attempt,
     clearStageWatchdogs,
+    clearThinkingWatchdogs,
     configureAudioRouting,
+    enqueueIncomingPcm,
     flushPendingSentenceToQueue,
     notifyServerEnd,
     stopMic,
@@ -975,13 +1184,16 @@ export function useLiveVoiceCall({
   }, [configureAudioRouting]);
 
   const interrupt = useCallback(() => {
+    clearThinkingWatchdogs();
     stopPlayback();
+    setActiveTool(null);
+    setSpokenProgress((prev) => (prev ? { ...prev, audioDone: true } : prev));
     echoCooldownUntilRef.current = 0;
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'barge_in' }));
     }
     setPhase('listening');
-  }, [stopPlayback]);
+  }, [clearThinkingWatchdogs, stopPlayback]);
 
   const commitTurn = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -1021,17 +1233,18 @@ export function useLiveVoiceCall({
 
   const retry = useCallback(() => {
     setError(null);
-    if (!sessionId && onRetrySession) {
-      onRetrySession();
+    if (!sessionId && onRetrySessionRef.current) {
+      onRetrySessionRef.current();
       return;
     }
     setAttempt((n) => n + 1);
-  }, [sessionId, onRetrySession]);
+  }, [sessionId]);
 
   const endCall = useCallback(() => {
     clearStageWatchdogs();
     stopMic();
     stopPlayback();
+    setActiveTool(null);
     const ws = wsRef.current;
     wsRef.current = null;
     if (ws) {
@@ -1067,6 +1280,8 @@ export function useLiveVoiceCall({
     setEmotion,
     voices,
     transcript,
+    activeTool,
+    spokenProgress,
     permissionNotice,
     error,
     connectedAt,

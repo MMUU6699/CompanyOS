@@ -3,14 +3,18 @@ import {
   MOBILE_ORB_STATES,
   MOBILE_PARTICLE_COUNT,
   MOBILE_TONE_BUCKETS,
+  applyPcm16EdgeFade,
   blendMobileOrbParams,
   buildPcm16AmplitudeEnvelope,
   computePcm16Rms,
   createMobileFibonacciParticles,
   createProjectedOrbBuffers,
   encodePcm16MonoWav,
+  formatMobileVoiceToolStatus,
   projectMobileOrbFrame,
   resamplePcm16ToMono16k,
+  splitMobileSpokenTranscript,
+  takeProgressivePcmChunk,
   upsertMobileTranscript,
 } from './orb-math';
 
@@ -125,5 +129,50 @@ describe('Mobile PCM16 DSP: resampler, RMS, WAV header & envelope', () => {
     list = upsertMobileTranscript(list, { role: 'assistant', turnId: 'turn_1', text: 'أهلاً بك، كيف أساعدك؟', isFinal: true });
     expect(list).toHaveLength(2);
     expect(list[1]).toEqual({ id: 'assistant:turn_1', role: 'assistant', text: 'أهلاً بك، كيف أساعدك؟', isFinal: true });
+  });
+
+  test('slices progressive PCM16 chunks in exact FIFO order without losing or duplicating bytes and smooths edges', () => {
+    const a = new Uint8Array(6_000).fill(1);
+    const b = new Uint8Array(10_000).fill(2);
+    const pending: Uint8Array[] = [a];
+    expect(takeProgressivePcmChunk(pending, 14_400)).toBeNull();
+
+    pending.push(b);
+    const first = takeProgressivePcmChunk(pending, 14_400);
+    expect(first).not.toBeNull();
+    expect(first!.byteLength).toBe(14_400);
+    expect(first![0]).toBe(1);
+    expect(first![5999]).toBe(1);
+    expect(first![6000]).toBe(2);
+    // Exact remainder (16,000 - 14,400 = 1,600 bytes) stays queued
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.byteLength).toBe(1_600);
+
+    // Edge fade tapers head & tail while keeping middle intact
+    const tone = new Uint8Array(2_000);
+    const view = new DataView(tone.buffer);
+    for (let i = 0; i < 1_000; i += 1) view.setInt16(i * 2, 10_000, true);
+    const faded = applyPcm16EdgeFade(tone, 24_000, 4);
+    const fView = new DataView(faded.buffer);
+    expect(fView.getInt16(0, true)).toBeLessThan(1_000);
+    expect(fView.getInt16(500 * 2, true)).toBe(10_000);
+    expect(fView.getInt16(999 * 2, true)).toBeLessThan(1_000);
+  });
+
+  test('splits mobile spoken vs queued transcript and formats web search tool statuses', () => {
+    const full = 'أهلاً بك، وجدت النتيجة المطلوبة الآن.';
+    const segs = [
+      { index: 0, text: 'أهلاً بك،' },
+      { index: 1, text: 'وجدت النتيجة المطلوبة الآن.' },
+    ];
+    expect(splitMobileSpokenTranscript(full, segs, -1, false)).toEqual({ spoken: '', queued: full });
+    const at0 = splitMobileSpokenTranscript(full, segs, 0, false);
+    expect(at0.spoken.trim()).toBe('أهلاً بك،');
+    expect(at0.queued.trim()).toBe('وجدت النتيجة المطلوبة الآن.');
+    expect(splitMobileSpokenTranscript(full, segs, 0, true)).toEqual({ spoken: full, queued: '' });
+
+    expect(formatMobileVoiceToolStatus('web_search', true)).toBe('يبحث على الويب…');
+    expect(formatMobileVoiceToolStatus('web_search', false)).toBe('Searching the web…');
+    expect(formatMobileVoiceToolStatus('open_url', false)).toBe('Browsing the web…');
   });
 });
