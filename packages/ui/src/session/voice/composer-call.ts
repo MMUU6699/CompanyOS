@@ -59,7 +59,8 @@ export function useSessionComposerCall({
   const { canRun, isLoading: billingLoading, accountId } = useProjectCanRun(enabled ? projectId : undefined);
   const openUpgradeDialog = useUpgradeDialogStore((s) => s.openUpgradeDialog);
   return useMemo(() => {
-    if (!enabled || !projectId || !sessionId || !agent || !topLevel) return undefined;
+    if (!enabled || !projectId || !sessionId || !topLevel) return undefined;
+    const resolvedAgent = agent?.trim() || '';
     return {
       inCall,
       onCall: () => {
@@ -68,7 +69,7 @@ export function useSessionComposerCall({
           openUpgradeDialog({ reason: 'subscription_required', accountId });
           return;
         }
-        useVoiceCallStore.getState().place({ projectId, sessionId, agent });
+        useVoiceCallStore.getState().place({ projectId, sessionId, agent: resolvedAgent });
       },
     };
   }, [enabled, projectId, sessionId, agent, topLevel, inCall, billingLoading, canRun, openUpgradeDialog, accountId]);

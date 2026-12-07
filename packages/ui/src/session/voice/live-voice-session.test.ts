@@ -5,6 +5,7 @@ import {
   createFibonacciParticles,
 } from './particles-orb';
 import {
+  localizeWebVoiceError,
   mapPhaseToOrbState,
   upsertLiveTranscript,
 } from './use-live-voice-session';
@@ -22,16 +23,24 @@ describe('Web Live Voice ParticlesOrb & session transcript reducer', () => {
     expect(mapPhaseToOrbState('ended', false)).toBe('disabled');
   });
 
-  test('creates 720 deterministic Fibonacci sphere particles and blends state params', () => {
+  test('creates 720 deterministic Fibonacci sphere particles across 6 gradient tones and blends state params', () => {
     const a = createFibonacciParticles(720);
     const b = createFibonacciParticles(720);
     expect(a).toHaveLength(720);
     expect(a[10]!.bx).toBe(b[10]!.bx);
+    const tones = new Set(a.map((p) => p.toneIdx));
+    expect(tones.size).toBe(6);
 
     const cur = { ...PARTICLES_ORB_STATES.connecting };
     blendOrbParams(cur, PARTICLES_ORB_STATES.listening, 1);
     expect(cur.ringBlend).toBe(0);
     expect(cur.ripple).toBe(PARTICLES_ORB_STATES.listening.ripple);
+  });
+
+  test('localizes Web voice timeout and audio errors cleanly in Arabic and English', () => {
+    expect(localizeWebVoiceError('AGENT_TURN_TIMEOUT', 'Timed out.', true)).toContain('استغرق المساعد');
+    expect(localizeWebVoiceError('TTS_FAILED', 'TTS failed.', true)).toContain('تعذر توليد الصوت');
+    expect(localizeWebVoiceError('AGENT_TURN_TIMEOUT', 'Timed out.', false)).toBe('Timed out.');
   });
 
   test('deduplicates partial and final transcript updates across Arabic & English turns', () => {

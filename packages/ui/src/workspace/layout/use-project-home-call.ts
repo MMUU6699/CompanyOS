@@ -27,7 +27,13 @@ export type ProjectHomeCallOptions = ComposerOptions & { agent: string; sandbox_
  */
 export function useProjectHomeCall(
   projectId: string,
-  { beforeSend }: { beforeSend?: () => Promise<void> } = {},
+  {
+    beforeSend,
+    space,
+  }: {
+    beforeSend?: () => Promise<void>;
+    space?: { spaceId: string; onOpen?: (sessionId: string) => void };
+  } = {},
 ): { onCall: (options: ProjectHomeCallOptions) => void; inCall: boolean } | undefined {
   const enabled = useVoiceCallsEnabled(projectId);
   const startSession = useNewProjectSession(projectId);
@@ -45,23 +51,28 @@ export function useProjectHomeCall(
           } catch {
             return;
           }
+          const createInput = {
+            ...buildNewSessionCreateInput(options),
+            ...(space ? { space_id: space.spaceId } : {}),
+          };
           startSession({
-            create: buildNewSessionCreateInput(options),
+            create: createInput,
             scope: options.scope,
             onNavigate: (sessionId) => {
               // The picks the composer showed, for the session's own composer: a message typed during the call runs
               // on them, as a first send's would (`useProjectHomeSend`).
               writeStartStash(sessionId, {
                 prompt: '',
-                agent: options.agent,
+                agent: options.agent || null,
                 model: options.model ?? null,
                 variant: options.variant ?? null,
               });
-              useVoiceCallStore.getState().place({ projectId, sessionId, agent: options.agent });
+              space?.onOpen?.(sessionId);
+              useVoiceCallStore.getState().place({ projectId, sessionId, agent: options.agent || '' });
             },
           });
         })();
       },
     };
-  }, [enabled, inCall, creating, beforeSend, startSession, projectId]);
+  }, [enabled, inCall, creating, beforeSend, space, startSession, projectId]);
 }

@@ -13,6 +13,7 @@ import type { DraftScope } from '../composer/draft/composer-draft';
 import { projectQueueRows } from '../composer/queue-projection';
 import { QueuedPromptList } from '../composer/queued-prompt-list';
 import { useInstantSessionSend } from '../composer/use-instant-session-send';
+import { useSessionComposerCall } from '../voice/composer-call';
 import { participantLabel } from '../participants/session-participants';
 import { SessionBusyIndicator } from '../status/session-busy-indicator';
 import { MESSAGE_TEXT_CLASS, MessageRow } from '../turn/message-row';
@@ -144,6 +145,12 @@ export function ThreadBootRows({
   // The session page's draft key: a draft typed here is there once the chat mounts.
   const draftScope = useMemo<DraftScope>(() => ({ kind: 'session', sessionId }), [sessionId]);
   const text = effectiveSubmission?.text ?? projectSession?.first_prompt ?? null;
+  const sessionCall = useSessionComposerCall({
+    projectId,
+    sessionId,
+    agent: projectSession?.agent_name ?? rows?.agentSlug ?? null,
+    topLevel: !projectSession?.parent_session_id,
+  });
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -174,6 +181,7 @@ export function ThreadBootRows({
           underbarPlacement="inline"
           // The panel's rows run `px-5`, as `SessionChat`'s composer in the panel.
           parentClassName="max-w-none px-5 pb-4"
+          call={sessionCall}
         />
       )}
     </div>

@@ -381,8 +381,8 @@ export function ComposerChatInput({
       submitLabel={submitLabel}
       onArrowUpAtStart={onArrowUpAtStart}
       call={
-        call && selectedAgentName
-          ? { inCall: call.inCall, onCall: () => call.onCall({ ...options(), agent: selectedAgentName }) }
+        call
+          ? { inCall: call.inCall, onCall: () => call.onCall({ ...options(), agent: selectedAgentName ?? '' }) }
           : undefined
       }
     />

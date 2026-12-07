@@ -339,7 +339,7 @@ function ProjectHomeView({
   // it is the onboarding, and its kickoff is a typed message.
   const homeCall = useProjectHomeCall(projectId, { beforeSend });
   const call = useMemo<ComposerChatCall | undefined>(() => {
-    if (!homeCall || onSend || firstChat) return undefined;
+    if (!homeCall || onSend) return undefined;
     return {
       inCall: homeCall.inCall,
       onCall: (options) =>
@@ -352,7 +352,7 @@ function ProjectHomeView({
               : {}),
         }),
     };
-  }, [homeCall, onSend, firstChat, metaSelected, selectedSlug]);
+  }, [homeCall, onSend, metaSelected, selectedSlug]);
 
   const isMobile = useIsMobile();
   const pendingPrefill = useComposerPrefillStore((s) => s.prefillByProject[projectId]);

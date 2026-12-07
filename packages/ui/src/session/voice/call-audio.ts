@@ -20,8 +20,13 @@ const WORKLET = `
       return true }
   }
   class Spk extends AudioWorkletProcessor {
-    constructor() { super(); this.q = []; this.o = 0; this.p = false; this.h = new Int16Array(sampleRate * 0.6); this.n = 0
-      this.port.onmessage = (e) => e.data === 'clear' ? (this.q = [], this.o = 0, this.p = false, this.n = 0) : e.data === 'pause' ? (this.p = true) : e.data === 'resume' ? (this.rewind(), this.p = false) : this.q.push(new Int16Array(e.data)) }
+    constructor() { super(); this.q = []; this.o = 0; this.p = false; this.h = new Int16Array(sampleRate * 0.6); this.n = 0; this.active = false
+      this.port.onmessage = (e) => {
+        if (e.data === 'clear') { this.q = []; this.o = 0; this.p = false; this.n = 0; if (this.active) { this.active = false; this.port.postMessage('drained') } }
+        else if (e.data === 'pause') { this.p = true }
+        else if (e.data === 'resume') { this.rewind(); this.p = false }
+        else { this.q.push(new Int16Array(e.data)); if (!this.active) { this.active = true; this.port.postMessage('playing') } }
+      } }
     rewind() { const H = this.h.length, n = Math.min(this.n, H), at = (k) => this.h[(this.n - k) % H]
       let back = 0; for (let k = 1, quiet = 0; k <= n; k++) { quiet = Math.abs(at(k)) < 300 ? quiet + 1 : 0; if (quiet >= sampleRate * 0.16) { back = k - quiet; break } }
       if (!back) return; const r = new Int16Array(back); for (let k = 0; k < back; k++) r[k] = at(back - k)
@@ -29,6 +34,7 @@ const WORKLET = `
     process(_, [out]) { const o = out[0]
       for (let k = 0; k < o.length; k++) { const h = !this.p && this.q[0]; if (!h) { o[k] = 0; continue }
         const s = h[this.o++]; o[k] = s / 0x8000; this.h[this.n++ % this.h.length] = s; if (this.o >= h.length) { this.q.shift(); this.o = 0 } }
+      if (this.active && !this.p && this.q.length === 0) { this.active = false; this.port.postMessage('drained') }
       return true }
   }
   registerProcessor('mic', Mic); registerProcessor('spk', Spk)`;
@@ -52,6 +58,8 @@ export interface CallAudioStart {
   muted: () => boolean;
   /** One 20 ms microphone frame, 16-bit mono PCM at `inRate`. */
   onFrame: (pcm: ArrayBuffer) => void;
+  /** Fires whenever the speaker AudioWorklet transitions between playing queued PCM and drained. */
+  onPlaybackStateChange?: (playing: boolean) => void;
 }
 
 /** One call's speaker and microphone. `stop` releases both, at any point of `start`. */
@@ -69,12 +77,28 @@ export class CallAudio {
   private readonly samples = new Float32Array(512);
   private readonly micSamples = new Float32Array(512);
 
+  /** Resumes the output AudioContext if the browser suspended it under autoplay policy. */
+  resume(): void {
+    if (this.output && this.output.state === 'suspended') {
+      void this.output.resume().catch(() => {});
+    }
+    if (this.input && this.input.state === 'suspended') {
+      void this.input.resume().catch(() => {});
+    }
+  }
+
   /** The speaker first, then the microphone. Resolves false when there is no microphone to use. */
   async start(opts: CallAudioStart): Promise<boolean> {
     const output = (this.output = new AudioContext({ sampleRate: opts.outRate }));
     await output.audioWorklet.addModule(workletModule());
     if (this.stopped) return false;
     const speaker = new AudioWorkletNode(output, 'spk');
+    if (opts.onPlaybackStateChange) {
+      speaker.port.onmessage = (event: MessageEvent<unknown>) => {
+        if (event.data === 'playing') opts.onPlaybackStateChange?.(true);
+        else if (event.data === 'drained') opts.onPlaybackStateChange?.(false);
+      };
+    }
     const gain = output.createGain();
     const analyser = output.createAnalyser();
     analyser.fftSize = 512;
@@ -124,11 +148,13 @@ export class CallAudio {
     // Muted, the track sends silence: the relay keeps receiving frames.
     mic.port.onmessage = (event: MessageEvent<ArrayBuffer>) => opts.onFrame(event.data);
     this.mute(opts.muted());
+    if (input.state === 'suspended') input.resume().catch(() => {});
     return true;
   }
 
   /** One frame of the voice, 16-bit mono PCM at `outRate`. */
   play(pcm: ArrayBuffer): void {
+    this.resume();
     if (this.speaker) this.speaker.port.postMessage(pcm, [pcm]);
     else if (!this.stopped && this.pending.length < PENDING_MAX) this.pending.push(pcm);
   }

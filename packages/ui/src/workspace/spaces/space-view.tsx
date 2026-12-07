@@ -48,6 +48,7 @@ import type { DraftScope } from '../../session/composer/draft/composer-draft';
 import { AfterFirstPromptContext } from '../../session/thread/after-first-prompt';
 import { SessionThread } from '../../session/thread/session-thread';
 import { type TranscriptAuthor, TranscriptRowsContext } from '../../session/thread/transcript-rows';
+import { useProjectHomeCall } from '../layout/use-project-home-call';
 import { useProjectHomeSend } from '../layout/use-project-home-send';
 import { ChannelSetup } from './channel-setup';
 import { ChannelsIntro, GeneralChatHead } from './channels-onboarding';
@@ -869,6 +870,15 @@ function SpaceComposer({
     () => (channelAgents.length > 0 ? { label: `#${channelName}`, restLabel: t('allAgents'), names: channelAgents } : null),
     [channelAgents, channelName, t],
   );
+  const spaceCallConfig = useMemo(
+    () => ({
+      spaceId: space.space_id,
+      onOpen: oneChat ? (sessionId: string) => autoOpenThread(sessionId, onAutoOpenThread) : onOpenThread,
+    }),
+    [space.space_id, oneChat, onAutoOpenThread, onOpenThread],
+  );
+  const spaceCall = useProjectHomeCall(projectId, { beforeSend, space: spaceCallConfig });
+
   return (
     <div data-space-composer="" className="shrink-0 pt-1 pb-4">
       <FeaturedAgentsContext.Provider value={featured}>
@@ -899,6 +909,7 @@ function SpaceComposer({
           slashMenuPlacement="above"
           // The timeline's width and side margins, not the centred session column.
           parentClassName="max-w-none px-5"
+          call={spaceCall}
         />
       </FeaturedAgentsContext.Provider>
     </div>

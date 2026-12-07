@@ -107,6 +107,44 @@ function resolveApiUrls(): { httpBase: string; wsOrigin: string } {
   return { httpBase, wsOrigin: `${wsProto}//${parsed.host}` };
 }
 
+const WEB_CONNECT_TIMEOUT_MS = 15_000;
+const WEB_THINKING_TIMEOUT_MS = 55_000;
+
+export function localizeWebVoiceError(code: string, fallback: string, isAr: boolean): string {
+  if (!isAr) return fallback;
+  switch (code) {
+    case 'AGENT_TURN_TIMEOUT':
+      return 'استغرق المساعد وقتًا طويلًا للرد. حاول مرة أخرى.';
+    case 'EMPTY_AGENT_REPLY':
+      return 'أنهى المساعد دوره دون رد صوتي. حاول التحدث مجددًا.';
+    case 'TTS_FAILED':
+    case 'TTS_DEADLINE_EXCEEDED':
+    case 'TTS_EMPTY_AUDIO':
+      return 'تعذر توليد الصوت لهذا الرد. حاول مرة أخرى.';
+    case 'VOICE_CONNECT_TIMEOUT':
+      return 'انتهت مهلة الاتصال بخادم الصوت. تحقق من الشبكة وحاول مجددًا.';
+    case 'VOICE_PROVIDER_DISCONNECTED':
+    case 'HUMAIN_CONNECT_FAILED':
+      return 'انقطع الاتصال بخدمة الصوت. حاول إعادة الاتصال.';
+    case 'MIC_PERMISSION_DENIED':
+      return 'مطلوب إذن الميكروفون للمحادثة الصوتية المباشرة. اسمح بالوصول من إعدادات المتصفح ثم حاول مجددًا.';
+    case 'CREDITS_EXHAUSTED':
+      return 'الرصيد غير كافٍ. أضف رصيدًا للمتابعة.';
+    case 'RATE_LIMIT_EXCEEDED':
+      return 'عدد المحاولات مرتفع. انتظر لحظة ثم حاول مجددًا.';
+    default:
+      return fallback;
+  }
+}
+
+function isDocumentArabic(): boolean {
+  if (typeof document === 'undefined') return false;
+  return (
+    document.documentElement.dir === 'rtl' ||
+    document.documentElement.lang.toLowerCase().startsWith('ar')
+  );
+}
+
 export function useLiveVoiceSession({
   projectId,
   sessionId,
@@ -139,10 +177,26 @@ export function useLiveVoiceSession({
   const emotionRef = useRef<LiveVoiceEmotion>('neutral');
   const phaseRef = useRef<LiveVoicePhase>('connecting');
   phaseRef.current = phase;
+  const effectiveAr = () => isDocumentArabic() || languageRef.current === 'ar';
 
   const wsRef = useRef<WebSocket | null>(null);
   const audioRef = useRef<CallAudio | null>(null);
   const callIdRef = useRef<string | null>(null);
+  const speakerPlayingRef = useRef(false);
+  const serverAudioDoneRef = useRef(true);
+  const connectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const thinkingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearStageTimers = useCallback(() => {
+    if (connectTimerRef.current) {
+      clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = null;
+    }
+    if (thinkingTimerRef.current) {
+      clearTimeout(thinkingTimerRef.current);
+      thinkingTimerRef.current = null;
+    }
+  }, []);
 
   const sendEndBeacon = useCallback(async (callId: string) => {
     try {
@@ -171,6 +225,9 @@ export function useLiveVoiceSession({
     const teardownTransport = (releaseServer: boolean) => {
       cancelAnimationFrame(rafId);
       clearTimeout(reconnectTimer);
+      clearStageTimers();
+      speakerPlayingRef.current = false;
+      serverAudioDoneRef.current = true;
       audioLevelRef.current = 0;
       const audio = audioRef.current;
       audioRef.current = null;
@@ -206,8 +263,31 @@ export function useLiveVoiceSession({
       rafId = requestAnimationFrame(tick);
     };
 
+    const armThinkingWatchdog = () => {
+      if (thinkingTimerRef.current) clearTimeout(thinkingTimerRef.current);
+      thinkingTimerRef.current = setTimeout(() => {
+        if (disposed || phaseRef.current !== 'thinking') return;
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          try {
+            wsRef.current.send(JSON.stringify({ type: 'barge_in' }));
+          } catch {}
+        }
+        setError({
+          code: 'AGENT_TURN_TIMEOUT',
+          message: localizeWebVoiceError(
+            'AGENT_TURN_TIMEOUT',
+            'The assistant took too long to respond. Please try again.',
+            effectiveAr(),
+          ),
+          retryable: true,
+        });
+        setPhase('listening');
+      }, WEB_THINKING_TIMEOUT_MS);
+    };
+
     const connect = async (isReconnect: boolean) => {
       if (disposed) return;
+      const ar = effectiveAr();
       setError(null);
       setPermissionNotice(null);
       setPhase(isReconnect ? 'reconnecting' : 'connecting');
@@ -215,7 +295,11 @@ export function useLiveVoiceSession({
       const token = await getAuthToken().catch(() => null);
       if (disposed) return;
       if (!token) {
-        setError({ code: 'AUTH_REQUIRED', message: 'Sign in again to start a live voice call.', retryable: false });
+        setError({
+          code: 'AUTH_REQUIRED',
+          message: ar ? 'يرجى تسجيل الدخول مجددًا لبدء المكالمة الصوتية.' : 'Sign in again to start a live voice call.',
+          retryable: false,
+        });
         setPhase('error');
         return;
       }
@@ -243,7 +327,7 @@ export function useLiveVoiceSession({
               'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-              agent: agent ?? undefined,
+              agent: agent || undefined,
               language: languageRef.current,
               voice_id: voiceIdRef.current ?? undefined,
               emotion: emotionRef.current,
@@ -257,14 +341,22 @@ export function useLiveVoiceSession({
           const code = typeof body.code === 'string' ? body.code : `HTTP_${res.status}`;
           const message =
             res.status === 404
-              ? 'The connected Kortix API server has not deployed the live voice endpoint yet.'
+              ? ar
+                ? 'خادم Kortix المتصل لم ينشر مسار الصوت المباشر بعد.'
+                : 'The connected Kortix API server has not deployed the live voice endpoint yet.'
               : res.status === 503
-                ? 'Live voice is not configured on this server yet.'
+                ? ar
+                  ? 'خدمة الصوت المباشر غير مهيأة على الخادم بعد.'
+                  : 'Live voice is not configured on this server yet.'
                 : res.status === 402
-                  ? 'Credits are exhausted. Add credits to continue live voice.'
+                  ? ar
+                    ? 'الرصيد غير كافٍ. أضف رصيدًا لمتابعة المحادثة الصوتية.'
+                    : 'Credits are exhausted. Add credits to continue live voice.'
                   : typeof body.error === 'string'
-                    ? body.error
-                    : 'Could not start the voice call.';
+                    ? localizeWebVoiceError(code, body.error, ar)
+                    : ar
+                      ? 'تعذر بدء المكالمة الصوتية.'
+                      : 'Could not start the voice call.';
           setError({ code, message, retryable: res.status >= 500 || res.status === 429 || res.status === 404 });
           setPhase('error');
           return;
@@ -274,7 +366,7 @@ export function useLiveVoiceSession({
         if (disposed || abort.signal.aborted) return;
         setError({
           code: 'NETWORK_ERROR',
-          message: err instanceof Error ? err.message : 'Network error starting live voice.',
+          message: err instanceof Error ? err.message : ar ? 'تعذر الاتصال بخادم الصوت.' : 'Network error starting live voice.',
           retryable: true,
         });
         setPhase('error');
@@ -304,6 +396,21 @@ export function useLiveVoiceSession({
       ws.binaryType = 'arraybuffer';
       wsRef.current = ws;
 
+      connectTimerRef.current = setTimeout(() => {
+        if (disposed || wsRef.current !== ws) return;
+        teardownTransport(true);
+        setError({
+          code: 'VOICE_CONNECT_TIMEOUT',
+          message: localizeWebVoiceError(
+            'VOICE_CONNECT_TIMEOUT',
+            'Timed out connecting to live voice. Please try again.',
+            effectiveAr(),
+          ),
+          retryable: true,
+        });
+        setPhase('error');
+      }, WEB_CONNECT_TIMEOUT_MS);
+
       ws.onopen = () => {
         if (disposed || wsRef.current !== ws) {
           ws.close(1000);
@@ -322,7 +429,17 @@ export function useLiveVoiceSession({
       ws.onmessage = async (event: MessageEvent) => {
         if (disposed || wsRef.current !== ws) return;
         if (event.data instanceof ArrayBuffer) {
-          audioRef.current?.play(event.data);
+          if (event.data.byteLength > 0) {
+            serverAudioDoneRef.current = false;
+            if (thinkingTimerRef.current) {
+              clearTimeout(thinkingTimerRef.current);
+              thinkingTimerRef.current = null;
+            }
+            if (phaseRef.current !== 'speaking') {
+              setPhase('speaking');
+            }
+            audioRef.current?.play(event.data);
+          }
           return;
         }
         let msg: Record<string, unknown>;
@@ -335,6 +452,10 @@ export function useLiveVoiceSession({
         switch (msg.type) {
           case 'ready': {
             reconnectTries = 0;
+            if (connectTimerRef.current) {
+              clearTimeout(connectTimerRef.current);
+              connectTimerRef.current = null;
+            }
             if (Array.isArray(msg.voices) && msg.voices.length > 0) {
               setVoices(msg.voices as LiveVoiceProfile[]);
             }
@@ -360,8 +481,25 @@ export function useLiveVoiceSession({
                 ducked: false,
                 muted: () => mutedRef.current,
                 onFrame: (pcm) => {
-                  if (ws.readyState === WebSocket.OPEN && !mutedRef.current) {
+                  if (
+                    ws.readyState === WebSocket.OPEN &&
+                    !mutedRef.current &&
+                    phaseRef.current !== 'thinking'
+                  ) {
                     ws.send(pcm);
+                  }
+                },
+                onPlaybackStateChange: (playing) => {
+                  speakerPlayingRef.current = playing;
+                  if (playing) {
+                    if (phaseRef.current !== 'speaking') setPhase('speaking');
+                  } else if (serverAudioDoneRef.current && phaseRef.current === 'speaking') {
+                    setPhase('listening');
+                    if (ws.readyState === WebSocket.OPEN) {
+                      try {
+                        ws.send(JSON.stringify({ type: 'playback_done' }));
+                      } catch {}
+                    }
                   }
                 },
               })
@@ -375,7 +513,11 @@ export function useLiveVoiceSession({
               setPhase('permission_denied');
               setError({
                 code: 'MIC_PERMISSION_DENIED',
-                message: 'Microphone permission is required for live voice. Allow access in your browser settings and try again.',
+                message: localizeWebVoiceError(
+                  'MIC_PERMISSION_DENIED',
+                  'Microphone permission is required for live voice. Allow access in your browser settings and try again.',
+                  effectiveAr(),
+                ),
                 retryable: true,
               });
               return;
@@ -406,8 +548,34 @@ export function useLiveVoiceSession({
           }
           case 'state': {
             const st = msg.state;
-            if (st === 'listening' || st === 'thinking' || st === 'speaking' || st === 'error') {
-              setPhase(st);
+            if (st === 'thinking') {
+              setError(null);
+              serverAudioDoneRef.current = false;
+              armThinkingWatchdog();
+              setPhase('thinking');
+              return;
+            }
+            if (st === 'speaking') {
+              if (thinkingTimerRef.current) {
+                clearTimeout(thinkingTimerRef.current);
+                thinkingTimerRef.current = null;
+              }
+              setPhase('speaking');
+              return;
+            }
+            if (st === 'listening') {
+              if (thinkingTimerRef.current) {
+                clearTimeout(thinkingTimerRef.current);
+                thinkingTimerRef.current = null;
+              }
+              // Keep `speaking` active until the browser speaker AudioWorklet actually drains.
+              if (speakerPlayingRef.current) return;
+              setPhase('listening');
+              return;
+            }
+            if (st === 'error') {
+              clearStageTimers();
+              setPhase('error');
             }
             return;
           }
@@ -419,22 +587,47 @@ export function useLiveVoiceSession({
             setTranscript((prev) => upsertLiveTranscript(prev, { role, turnId, text, isFinal }));
             return;
           }
+          case 'audio_end': {
+            serverAudioDoneRef.current = true;
+            if (!speakerPlayingRef.current && phaseRef.current === 'speaking') {
+              setPhase('listening');
+            }
+            return;
+          }
           case 'audio_clear': {
+            speakerPlayingRef.current = false;
+            serverAudioDoneRef.current = true;
             audioRef.current?.post('clear');
             return;
           }
           case 'permission_required': {
-            const notice = typeof msg.message === 'string' ? msg.message : 'Your approval is needed in the chat.';
+            if (thinkingTimerRef.current) {
+              clearTimeout(thinkingTimerRef.current);
+              thinkingTimerRef.current = null;
+            }
+            const notice =
+              typeof msg.message === 'string'
+                ? msg.message
+                : effectiveAr()
+                  ? 'مطلوب تأكيدك في الدردشة للمتابعة.'
+                  : 'Your approval is needed in the chat.';
             setPermissionNotice(notice);
             return;
           }
           case 'error': {
+            clearStageTimers();
             const code = typeof msg.code === 'string' ? msg.code : 'VOICE_ERROR';
-            const message = typeof msg.message === 'string' ? msg.message : 'Voice call encountered an error.';
+            const rawMsg = typeof msg.message === 'string' ? msg.message : 'Voice call encountered an error.';
             const retryable = Boolean(msg.retryable);
-            setError({ code, message, retryable });
+            setError({
+              code,
+              message: localizeWebVoiceError(code, rawMsg, effectiveAr()),
+              retryable,
+            });
             if (!retryable) {
               setPhase('error');
+            } else if (phaseRef.current === 'thinking' || phaseRef.current === 'connecting') {
+              setPhase(wsRef.current?.readyState === WebSocket.OPEN ? 'listening' : 'error');
             }
             return;
           }
@@ -462,7 +655,14 @@ export function useLiveVoiceSession({
           reconnectTimer = setTimeout(() => void connect(true), reconnectTries * 1200);
           return;
         }
-        setError((prev) => prev ?? { code: 'CONNECTION_LOST', message: 'Voice connection lost.', retryable: true });
+        setError(
+          (prev) =>
+            prev ?? {
+              code: 'CONNECTION_LOST',
+              message: effectiveAr() ? 'انقطع الاتصال الصوتي.' : 'Voice connection lost.',
+              retryable: true,
+            },
+        );
         setPhase('error');
       };
     };
@@ -473,18 +673,28 @@ export function useLiveVoiceSession({
       teardownTransport(true);
     };
 
+    const onOffline = () => {
+      if (disposed) return;
+      if (phaseRef.current === 'listening' || phaseRef.current === 'thinking' || phaseRef.current === 'speaking') {
+        setPhase('reconnecting');
+      }
+    };
+
     window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('offline', onOffline);
     void connect(false);
 
     return () => {
       disposed = true;
       abort.abort();
       window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('offline', onOffline);
       teardownTransport(true);
     };
-  }, [active, projectId, sessionId, agent, attempt, sendEndBeacon]);
+  }, [active, projectId, sessionId, agent, attempt, clearStageTimers, sendEndBeacon]);
 
   const toggleMute = useCallback(() => {
+    audioRef.current?.resume();
     const next = !mutedRef.current;
     mutedRef.current = next;
     setMuted(next);
@@ -492,6 +702,7 @@ export function useLiveVoiceSession({
   }, []);
 
   const toggleSpeaker = useCallback(() => {
+    audioRef.current?.resume();
     const next = !speakerOnRef.current;
     speakerOnRef.current = next;
     setSpeakerOn(next);
@@ -499,21 +710,28 @@ export function useLiveVoiceSession({
   }, []);
 
   const interrupt = useCallback(() => {
+    audioRef.current?.resume();
+    speakerPlayingRef.current = false;
+    serverAudioDoneRef.current = true;
     audioRef.current?.post('clear');
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'barge_in' }));
     }
+    setPhase('listening');
   }, []);
 
   const setLanguage = useCallback((next: LiveVoiceLanguage) => {
+    audioRef.current?.resume();
     languageRef.current = next;
     setLanguageState(next);
+    setError((prev) => (prev?.retryable ? null : prev));
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'config', language: next }));
     }
   }, []);
 
   const setVoiceId = useCallback((next: string) => {
+    audioRef.current?.resume();
     voiceIdRef.current = next;
     setVoiceIdState(next);
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -522,6 +740,7 @@ export function useLiveVoiceSession({
   }, []);
 
   const setEmotion = useCallback((next: LiveVoiceEmotion) => {
+    audioRef.current?.resume();
     emotionRef.current = next;
     setEmotionState(next);
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -530,11 +749,13 @@ export function useLiveVoiceSession({
   }, []);
 
   const retry = useCallback(() => {
+    audioRef.current?.resume();
     setError(null);
     setAttempt((n) => n + 1);
   }, []);
 
   const endCall = useCallback(() => {
+    clearStageTimers();
     const activeCallId = callIdRef.current;
     callIdRef.current = null;
     audioRef.current?.stop();
@@ -552,7 +773,7 @@ export function useLiveVoiceSession({
       void sendEndBeacon(activeCallId);
     }
     setPhase('ended');
-  }, [sendEndBeacon]);
+  }, [clearStageTimers, sendEndBeacon]);
 
   return {
     phase,

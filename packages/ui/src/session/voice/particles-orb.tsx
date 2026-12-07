@@ -141,14 +141,15 @@ export interface ParticleSeed {
   size: number;
   phase: number;
   speed: number;
-  toneIdx: 0 | 1 | 2;
+  toneIdx: number;
   ringAngle: number;
   ringR: number;
   ringZ: number;
 }
 
 const NUM_PARTICLES = 720;
-const ALPHA_BUCKETS = 20;
+const TONE_BUCKETS = 6;
+const ALPHA_BUCKETS = 10;
 
 /** Deterministic seeded PRNG so SSR/tests and particle fields are reproducible. */
 function mulberry32(seed: number): () => number {
@@ -170,6 +171,8 @@ export function createFibonacciParticles(count = NUM_PARTICLES): ParticleSeed[] 
     const y = 1 - (i / Math.max(1, count - 1)) * 2;
     const r = Math.sqrt(Math.max(0, 1 - y * y));
     const phi = goldenAngle * i;
+    const colorT = Math.max(0, Math.min(1, (y + 1) * 0.5 + (rand() - 0.5) * 0.14));
+    const toneIdx = Math.min(TONE_BUCKETS - 1, Math.floor(colorT * TONE_BUCKETS));
     out[i] = {
       bx: Math.cos(phi) * r,
       by: y,
@@ -177,7 +180,7 @@ export function createFibonacciParticles(count = NUM_PARTICLES): ParticleSeed[] 
       size: 1.05 + rand() * 1.45,
       phase: rand() * Math.PI * 2,
       speed: 0.72 + rand() * 0.56,
-      toneIdx: (i % 3) as 0 | 1 | 2,
+      toneIdx,
       ringAngle: (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.14,
       ringR: 1.12 + (rand() - 0.5) * 0.34,
       ringZ: (rand() - 0.5) * 0.22,
@@ -188,17 +191,52 @@ export function createFibonacciParticles(count = NUM_PARTICLES): ParticleSeed[] 
 
 const SHARED_PARTICLES = createFibonacciParticles(NUM_PARTICLES);
 
-const DARK_PALETTES: Record<'default' | 'error' | 'disabled', readonly [string, string, string]> = {
-  default: ['59,130,246', '96,165,250', '191,219,254'],
-  error: ['220,38,38', '239,68,68', '252,165,165'],
-  disabled: ['100,116,139', '148,163,184', '203,213,225'],
+type RgbTuple = readonly [number, number, number];
+
+// Upstream amunozdev/voiceorbs luminous purple-to-indigo particle gradient endpoints
+// (canvas 2D particles only — zero background disc behind the sphere).
+const ORB_DARK_ENDPOINTS: Record<'default' | 'error' | 'disabled', readonly [RgbTuple, RgbTuple]> = {
+  default: [
+    [240, 171, 252],
+    [129, 140, 248],
+  ],
+  error: [
+    [248, 113, 113],
+    [251, 146, 60],
+  ],
+  disabled: [
+    [148, 163, 184],
+    [100, 116, 139],
+  ],
 };
 
-const LIGHT_PALETTES: Record<'default' | 'error' | 'disabled', readonly [string, string, string]> = {
-  default: ['29,78,216', '37,99,235', '96,165,250'],
-  error: ['185,28,28', '220,38,38', '248,113,113'],
-  disabled: ['100,116,139', '148,163,184', '203,213,225'],
+const ORB_LIGHT_ENDPOINTS: Record<'default' | 'error' | 'disabled', readonly [RgbTuple, RgbTuple]> = {
+  default: [
+    [168, 85, 247],
+    [79, 70, 229],
+  ],
+  error: [
+    [220, 38, 38],
+    [234, 88, 12],
+  ],
+  disabled: [
+    [100, 116, 139],
+    [71, 85, 105],
+  ],
 };
+
+function buildGradientPalette(endpoints: readonly [RgbTuple, RgbTuple]): string[] {
+  const [a, b] = endpoints;
+  const tones: string[] = [];
+  for (let i = 0; i < TONE_BUCKETS; i += 1) {
+    const t = i / Math.max(1, TONE_BUCKETS - 1);
+    const r = Math.round(a[0] + (b[0] - a[0]) * t);
+    const g = Math.round(a[1] + (b[1] - a[1]) * t);
+    const bl = Math.round(a[2] + (b[2] - a[2]) * t);
+    tones.push(`${r},${g},${bl}`);
+  }
+  return tones;
+}
 
 export function blendOrbParams(
   cur: ParticlesOrbStateParams,
@@ -232,7 +270,7 @@ export interface ParticlesOrbProps {
 export function ParticlesOrb({
   state,
   levelRef,
-  size = 260,
+  size = 240,
   dark = true,
   className,
   onClick,
@@ -265,10 +303,16 @@ export function ParticlesOrb({
     let lastTs = performance.now();
     let hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
-    // Pre-allocated bucket arrays (3 tones x 20 alpha steps = 60 draw batches)
-    const bucketsX: number[][] = Array.from({ length: 3 * ALPHA_BUCKETS }, () => []);
-    const bucketsY: number[][] = Array.from({ length: 3 * ALPHA_BUCKETS }, () => []);
-    const bucketsR: number[][] = Array.from({ length: 3 * ALPHA_BUCKETS }, () => []);
+    const palettes = {
+      default: buildGradientPalette((dark ? ORB_DARK_ENDPOINTS : ORB_LIGHT_ENDPOINTS).default),
+      error: buildGradientPalette((dark ? ORB_DARK_ENDPOINTS : ORB_LIGHT_ENDPOINTS).error),
+      disabled: buildGradientPalette((dark ? ORB_DARK_ENDPOINTS : ORB_LIGHT_ENDPOINTS).disabled),
+    };
+
+    // Pre-allocated bucket arrays (6 gradient tones x 10 alpha steps = 60 draw batches)
+    const bucketsX: number[][] = Array.from({ length: TONE_BUCKETS * ALPHA_BUCKETS }, () => []);
+    const bucketsY: number[][] = Array.from({ length: TONE_BUCKETS * ALPHA_BUCKETS }, () => []);
+    const bucketsR: number[][] = Array.from({ length: TONE_BUCKETS * ALPHA_BUCKETS }, () => []);
 
     const drawFrame = (dt: number) => {
       const targetState = stateRef.current;
@@ -285,23 +329,13 @@ export function ParticlesOrb({
 
       const cx = (size * dpr) / 2;
       const cy = (size * dpr) / 2;
-      const baseRadius = size * dpr * 0.27;
+      const baseRadius = size * dpr * 0.285;
       const fov = 3.2;
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      // Subtle atmospheric inner halo
       const paletteKey = targetState === 'error' ? 'error' : targetState === 'disabled' ? 'disabled' : 'default';
-      const palette = (dark ? DARK_PALETTES : LIGHT_PALETTES)[paletteKey];
-      const haloGrad = ctx.createRadialGradient(cx, cy, baseRadius * 0.1, cx, cy, baseRadius * (1.55 + lvl * 0.22));
-      haloGrad.addColorStop(0, `rgba(${palette[1]},${(dark ? 0.22 : 0.12) * params.opacity})`);
-      haloGrad.addColorStop(0.6, `rgba(${palette[0]},${(dark ? 0.08 : 0.04) * params.opacity})`);
-      haloGrad.addColorStop(1, `rgba(${palette[0]},0)`);
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.fillStyle = haloGrad;
-      ctx.beginPath();
-      ctx.arc(cx, cy, baseRadius * 1.75, 0, Math.PI * 2);
-      ctx.fill();
+      const palette = palettes[paletteKey];
 
       for (let b = 0; b < bucketsX.length; b += 1) {
         bucketsX[b]!.length = 0;
@@ -369,9 +403,12 @@ export function ParticlesOrb({
         const depthScale = fov / (fov + z2 + 0.4);
         const screenX = cx + (x1 + shakeX) * baseRadius * depthScale;
         const screenY = cy + (y2 + shakeY) * baseRadius * depthScale;
-        const dotR = Math.max(0.65, p.size * dpr * depthScale * (0.72 + lvl * 0.25));
+        const dotR = Math.max(0.75, p.size * dpr * depthScale * (0.76 + lvl * 0.28));
 
-        const depthAlpha = Math.max(0.12, Math.min(1, (0.55 - z2 * 0.38) * params.opacity));
+        // Upstream voiceorbs depth-squared brightness: luminous front particles on
+        // pure dark canvas without any flat or radial background disc.
+        const depth = Math.max(0, Math.min(1, (1.35 - z2) / 2.65));
+        const depthAlpha = Math.max(0.1, Math.min(1, (0.12 + depth * depth * 0.82) * params.opacity));
         const alphaIdx = Math.max(0, Math.min(ALPHA_BUCKETS - 1, Math.floor(depthAlpha * (ALPHA_BUCKETS - 1))));
         const bucketIdx = p.toneIdx * ALPHA_BUCKETS + alphaIdx;
         bucketsX[bucketIdx]!.push(screenX);
@@ -380,7 +417,7 @@ export function ParticlesOrb({
       }
 
       ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over';
-      for (let tone = 0; tone < 3; tone += 1) {
+      for (let tone = 0; tone < TONE_BUCKETS; tone += 1) {
         const rgb = palette[tone]!;
         for (let a = 0; a < ALPHA_BUCKETS; a += 1) {
           const idx = tone * ALPHA_BUCKETS + a;
@@ -388,8 +425,8 @@ export function ParticlesOrb({
           if (xs.length === 0) continue;
           const ys = bucketsY[idx]!;
           const rs = bucketsR[idx]!;
-          const alpha = ((a + 1) / ALPHA_BUCKETS) * (dark ? 0.86 : 0.78);
-          ctx.fillStyle = `rgba(${rgb},${alpha.toFixed(3)})`;
+          const alpha = ((a + 1) / ALPHA_BUCKETS) * (dark ? 0.92 : 0.82);
+          ctx.fillStyle = `rgba(${rgb},${alpha.toFixed(3)})`; // audit:allow canvas 2D particle batch alpha
           ctx.beginPath();
           for (let k = 0; k < xs.length; k += 1) {
             const x = xs[k]!;
@@ -401,6 +438,7 @@ export function ParticlesOrb({
           ctx.fill();
         }
       }
+      ctx.globalCompositeOperation = 'source-over';
     };
 
     if (reducedMotion) {
