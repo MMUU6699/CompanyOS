@@ -234,7 +234,7 @@ export function registerSessionVoiceRoutes(): void {
 
       const body = await readJsonObject(c).catch(() => ({} as Record<string, unknown>));
       const requestedAgent = typeof body.agent === 'string' && body.agent.trim() ? body.agent.trim() : null;
-      await resolveAndAuthorizeAgent(
+      const authorizedAgent = await resolveAndAuthorizeAgent(
         c,
         loaded,
         projectId,
@@ -315,7 +315,7 @@ export function registerSessionVoiceRoutes(): void {
         sessionId,
         accountId: String(loaded.row.accountId),
         userId: String(loaded.userId),
-        agentName: requestedAgent ?? visible.row.agentName ?? null,
+        agentName: authorizedAgent.agentName ?? requestedAgent ?? visible.row.agentName ?? null,
         language,
         voiceId,
         emotion,

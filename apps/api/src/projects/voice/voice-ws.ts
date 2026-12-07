@@ -62,6 +62,10 @@ export interface VoiceWsData {
   activeTurnAbort?: AbortController;
   ttsQueue: string[];
   ttsRunning: boolean;
+  ttsPromise: Promise<void> | null;
+  ttsBytesSent: number;
+  ttsSentenceIndex: number;
+  ttsErrored: boolean;
   turnInFlight: boolean;
   currentTurnId: string | null;
   pendingUserText: string;
@@ -82,6 +86,10 @@ export function prepareVoiceWsUpgrade(
       type: 'session-voice',
       ttsQueue: [],
       ttsRunning: false,
+      ttsPromise: null,
+      ttsBytesSent: 0,
+      ttsSentenceIndex: 0,
+      ttsErrored: false,
       turnInFlight: false,
       currentTurnId: null,
       pendingUserText: '',
@@ -115,6 +123,9 @@ function cleanupWs(ws: VoiceWsSocket, reason = 'ws_closed'): void {
     ws.data.authTimer = undefined;
   }
   ws.data.ttsQueue.length = 0;
+  ws.data.ttsRunning = false;
+  ws.data.ttsPromise = null;
+  ws.data.turnInFlight = false;
   ws.data.activeTurnAbort?.abort();
   ws.data.activeTurnAbort = undefined;
   ws.data.asr?.dispose();
@@ -129,13 +140,30 @@ function cleanupWs(ws: VoiceWsSocket, reason = 'ws_closed'): void {
   }
 }
 
-function interruptAgentSpeech(ws: VoiceWsSocket): void {
+function interruptAgentSpeech(ws: VoiceWsSocket, resetAsr = true): void {
   ws.data.ttsQueue.length = 0;
   ws.data.activeTurnAbort?.abort();
   ws.data.activeTurnAbort = undefined;
   ws.data.ttsRunning = false;
+  ws.data.ttsPromise = null;
+  ws.data.turnInFlight = false;
+  ws.data.pendingUserText = '';
+  if (resetAsr) {
+    ws.data.asr?.resetStream();
+  }
   sendJson(ws, { type: 'audio_clear' });
   sendJson(ws, { type: 'state', state: 'listening' });
+}
+
+function ensureTtsPump(ws: VoiceWsSocket, turnId: string, signal: AbortSignal): Promise<void> {
+  if (ws.data.ttsPromise) return ws.data.ttsPromise;
+  const promise = pumpTtsQueue(ws, turnId, signal).finally(() => {
+    if (ws.data.ttsPromise === promise) {
+      ws.data.ttsPromise = null;
+    }
+  });
+  ws.data.ttsPromise = promise;
+  return promise;
 }
 
 async function pumpTtsQueue(ws: VoiceWsSocket, turnId: string, signal: AbortSignal): Promise<void> {
@@ -151,6 +179,9 @@ async function pumpTtsQueue(ws: VoiceWsSocket, turnId: string, signal: AbortSign
       const sentence = ws.data.ttsQueue.shift()!;
       const cleaned = sanitizeTextForSpeech(sentence);
       if (!cleaned) continue;
+      let sentenceBytes = 0;
+      const idx = ws.data.ttsSentenceIndex;
+      ws.data.ttsSentenceIndex += 1;
       await synthesizeHumainTtsStream({
         socket,
         text: cleaned,
@@ -159,6 +190,8 @@ async function pumpTtsQueue(ws: VoiceWsSocket, turnId: string, signal: AbortSign
         signal,
         onAudioChunk: (pcm16_24k) => {
           if (!signal.aborted && !ws.data.closed) {
+            sentenceBytes += pcm16_24k.byteLength;
+            ws.data.ttsBytesSent += pcm16_24k.byteLength;
             try {
               ws.send(pcm16_24k);
             } catch {
@@ -167,13 +200,25 @@ async function pumpTtsQueue(ws: VoiceWsSocket, turnId: string, signal: AbortSign
           }
         },
       });
-    }
-    if (!signal.aborted && !ws.data.closed) {
-      sendJson(ws, { type: 'audio_end', turn_id: turnId });
+      if (sentenceBytes > 0 && !signal.aborted && !ws.data.closed) {
+        sendJson(ws, {
+          type: 'audio_sentence_end',
+          turn_id: turnId,
+          sentence_index: idx,
+          bytes: sentenceBytes,
+        });
+      }
     }
   } catch (err) {
+    ws.data.ttsErrored = true;
     if (!signal.aborted && !ws.data.closed) {
       const info = err instanceof HumainVoiceError ? err : null;
+      logger.warn('[voice-ws] TTS synthesis error', {
+        callId: call.callId,
+        sessionId: call.sessionId,
+        turnId,
+        code: info?.code ?? 'TTS_FAILED',
+      });
       sendJson(ws, {
         type: 'error',
         code: info?.code ?? 'TTS_FAILED',
@@ -184,9 +229,6 @@ async function pumpTtsQueue(ws: VoiceWsSocket, turnId: string, signal: AbortSign
     }
   } finally {
     ws.data.ttsRunning = false;
-    if (!ws.data.closed && !ws.data.turnInFlight) {
-      sendJson(ws, { type: 'state', state: 'listening' });
-    }
   }
 }
 
@@ -198,6 +240,13 @@ async function handleFinalizedUtterance(ws: VoiceWsSocket, transcript: string): 
   // Interrupt any still-playing agent audio if a fresh user turn completes.
   ws.data.activeTurnAbort?.abort();
   ws.data.ttsQueue.length = 0;
+  ws.data.ttsBytesSent = 0;
+  ws.data.ttsSentenceIndex = 0;
+  ws.data.ttsErrored = false;
+
+  // Close the completed utterance's ASR stream cleanly so a fresh UUID is ready
+  // when listening resumes and background noise cannot leak into this turn.
+  ws.data.asr?.resetStream();
 
   const turnId = randomUUID();
   ws.data.currentTurnId = turnId;
@@ -213,6 +262,8 @@ async function handleFinalizedUtterance(ws: VoiceWsSocket, transcript: string): 
     is_final: true,
   });
   sendJson(ws, { type: 'state', state: 'thinking' });
+
+  let queuedAnySentence = false;
 
   try {
     const result = await runSessionVoiceTurn({
@@ -233,8 +284,9 @@ async function handleFinalizedUtterance(ws: VoiceWsSocket, transcript: string): 
       },
       onAssistantSentence: (sentence) => {
         if (abort.signal.aborted || ws.data.closed) return;
+        queuedAnySentence = true;
         ws.data.ttsQueue.push(sentence);
-        void pumpTtsQueue(ws, turnId, abort.signal);
+        void ensureTtsPump(ws, turnId, abort.signal);
       },
       onPermissionRequired: (message) => {
         if (abort.signal.aborted || ws.data.closed) return;
@@ -246,29 +298,78 @@ async function handleFinalizedUtterance(ws: VoiceWsSocket, transcript: string): 
       },
     });
 
-    if (!abort.signal.aborted && !ws.data.closed && result.assistantText) {
-      sendJson(ws, {
-        type: 'transcript',
-        role: 'assistant',
-        turn_id: turnId,
-        text: result.assistantText,
-        is_final: true,
-      });
+    if (!abort.signal.aborted && !ws.data.closed) {
+      if (result.assistantText) {
+        sendJson(ws, {
+          type: 'transcript',
+          role: 'assistant',
+          turn_id: turnId,
+          text: result.assistantText,
+          is_final: true,
+        });
+        if (!queuedAnySentence) {
+          queuedAnySentence = true;
+          ws.data.ttsQueue.push(result.assistantText);
+          void ensureTtsPump(ws, turnId, abort.signal);
+        }
+      }
+
+      // Wait for all queued sentences for this turn to finish synthesizing
+      // before sending the single terminal `audio_end` + `listening` transition.
+      while (!abort.signal.aborted && !ws.data.closed) {
+        if (ws.data.ttsPromise) {
+          await ws.data.ttsPromise;
+        } else if (ws.data.ttsQueue.length > 0) {
+          await ensureTtsPump(ws, turnId, abort.signal);
+        } else {
+          break;
+        }
+      }
+
+      if (!abort.signal.aborted && !ws.data.closed) {
+        if (ws.data.ttsBytesSent > 0) {
+          sendJson(ws, {
+            type: 'audio_end',
+            turn_id: turnId,
+            bytes: ws.data.ttsBytesSent,
+          });
+        } else if (
+          !result.awaitingApproval &&
+          !ws.data.ttsErrored &&
+          sanitizeTextForSpeech(result.assistantText).length > 0
+        ) {
+          sendJson(ws, {
+            type: 'error',
+            code: 'TTS_EMPTY_AUDIO',
+            message: 'Speech audio could not be generated for this reply.',
+            retryable: true,
+          });
+        }
+      }
     }
   } catch (err) {
     if (!abort.signal.aborted && !ws.data.closed) {
-      const e = err as Error & { status?: number; code?: string };
+      const e = err as Error & { status?: number; code?: string; retryable?: boolean };
+      logger.warn('[voice-ws] session turn failed', {
+        callId: call.callId,
+        sessionId: call.sessionId,
+        turnId,
+        code: e.code ?? 'SESSION_TURN_FAILED',
+      });
       sendJson(ws, {
         type: 'error',
         code: e.code ?? (e.status === 402 ? 'CREDITS_EXHAUSTED' : 'SESSION_TURN_FAILED'),
         message: e.message || 'Could not complete agent turn.',
-        retryable: e.status !== 402,
+        retryable: typeof e.retryable === 'boolean' ? e.retryable : e.status !== 402,
       });
     }
   } finally {
-    ws.data.turnInFlight = false;
-    if (!ws.data.closed && !ws.data.ttsRunning) {
-      sendJson(ws, { type: 'state', state: 'listening' });
+    if (ws.data.activeTurnAbort === abort) {
+      ws.data.activeTurnAbort = undefined;
+      ws.data.turnInFlight = false;
+      if (!ws.data.closed && !abort.signal.aborted) {
+        sendJson(ws, { type: 'state', state: 'listening' });
+      }
     }
   }
 }
@@ -336,9 +437,14 @@ async function authenticateVoiceWs(ws: VoiceWsSocket, frame: Record<string, unkn
       const text = ev.transcription.trim();
       if (!text) return;
 
-      // Barge-in: if user starts speaking clearly while agent audio plays, interrupt playback.
-      if (ws.data.ttsRunning && text.length >= 2) {
-        interruptAgentSpeech(ws);
+      // Ignore stray ASR noise while waiting for the agent to finish thinking.
+      if (ws.data.turnInFlight && !ws.data.ttsRunning) {
+        return;
+      }
+
+      // Barge-in: if user speaks clearly while agent audio streams, interrupt playback.
+      if (ws.data.ttsRunning && text.length >= 3) {
+        interruptAgentSpeech(ws, false);
       }
 
       ws.data.pendingUserText = text;
@@ -360,6 +466,12 @@ async function authenticateVoiceWs(ws: VoiceWsSocket, frame: Record<string, unkn
     },
     onError: (errInfo) => {
       if (ws.data.closed) return;
+      logger.warn('[voice-ws] upstream ASR error', {
+        callId: call.callId,
+        sessionId: call.sessionId,
+        code: errInfo.code,
+        retryable: errInfo.retryable,
+      });
       sendJson(ws, {
         type: 'error',
         code: errInfo.code,
@@ -372,6 +484,14 @@ async function authenticateVoiceWs(ws: VoiceWsSocket, frame: Record<string, unkn
         safeClose(ws, errInfo.code === 'CREDITS_EXHAUSTED' ? 4402 : 4401, errInfo.code);
       }
     },
+  });
+
+  logger.info('[voice-ws] live call ready', {
+    callId: call.callId,
+    sessionId: call.sessionId,
+    agent: call.agentName,
+    language: call.language,
+    voiceId: call.voiceId ?? null,
   });
 
   sendJson(ws, {
@@ -410,6 +530,11 @@ export const voiceWsHandlers = {
         return;
       }
       touchVoiceCall(ws.data.call.callId);
+      // Do not forward background room noise to HUMAIN ASR while the agent is
+      // actively thinking before speech starts.
+      if (ws.data.turnInFlight && !ws.data.ttsRunning) {
+        return;
+      }
       const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
       ws.data.asr.sendAudio(bytes);
       return;
@@ -453,11 +578,19 @@ export const voiceWsHandlers = {
         ws.data.asr?.finishUtterance();
         return;
       case 'barge_in':
-        interruptAgentSpeech(ws);
+        interruptAgentSpeech(ws, true);
+        return;
+      case 'playback_done':
+        if (!ws.data.turnInFlight && !ws.data.ttsRunning) {
+          ws.data.asr?.resetStream();
+        }
         return;
       case 'config': {
         const lang = frame.language;
         if (lang === 'codeswitch' || lang === 'ar' || lang === 'en' || lang === 'auto') {
+          if (lang !== ws.data.call.language) {
+            ws.data.pendingUserText = '';
+          }
           ws.data.call.language = lang as VoiceLanguage;
           ws.data.asr?.setLanguage(lang as VoiceLanguage);
         }

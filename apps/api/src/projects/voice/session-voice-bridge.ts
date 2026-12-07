@@ -9,8 +9,11 @@
  */
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { sessionLogMessages } from '@kortix/db';
+import { and, asc, eq, gt, isNull, max } from 'drizzle-orm';
 import { checkBillingAdmission } from '../../billing/services/billing-gate';
 import { logger } from '../../lib/logger';
+import { db } from '../../shared/db';
 import type { loadVisibleSession } from '../lib/access';
 import { openSessionEventStream } from '../lib/session-event-stream';
 import {
@@ -25,7 +28,7 @@ import type { HumainVoiceProfile, VoiceEmotion, VoiceLanguage } from './humain-v
 export const VOICE_MAX_CALL_DURATION_MS = 30 * 60_000; // 30 minutes
 export const VOICE_IDLE_TIMEOUT_MS = 3 * 60_000; // 3 minutes without speech/activity
 export const VOICE_WS_TICKET_TTL_MS = 60_000; // 60 s single-use ticket
-export const VOICE_TURN_TIMEOUT_MS = 90_000; // 90 s bounded deadline per agent turn
+export const VOICE_TURN_TIMEOUT_MS = 45_000; // 45 s bounded deadline per agent turn
 export const VOICE_MAX_TURN_AUDIO_BYTES = 8 * 1024 * 1024; // 8 MiB per HTTP clip
 export const VOICE_START_RATE_LIMIT_PER_MIN = 12;
 
@@ -244,6 +247,7 @@ export interface RunVoiceSessionTurnParams {
   turnId: string;
   userText: string;
   signal?: AbortSignal;
+  timeoutMs?: number;
   onAssistantDelta?: (fullText: string, delta: string) => void;
   onAssistantSentence?: (sentence: string) => void;
   onPermissionRequired?: (message: string) => void;
@@ -254,25 +258,544 @@ export interface RunVoiceSessionTurnResult {
   assistantText: string;
   awaitingApproval: boolean;
   approvalMessage?: string;
+  source?: 'sse' | 'journal_fallback';
+}
+
+export class VoiceTurnError extends Error {
+  readonly code: string;
+  readonly status: number;
+  readonly retryable: boolean;
+
+  constructor(code: string, message: string, status = 502, retryable = true) {
+    super(message);
+    this.name = 'VoiceTurnError';
+    this.code = code;
+    this.status = status;
+    this.retryable = retryable;
+  }
+}
+
+/**
+ * Unwraps the `{ channel, type, seq, epoch, payload }` / `{ properties }` SSE
+ * envelope written by `openSessionEventStream` so callers inspect the actual
+ * event body regardless of whether a frame came from the runtime or control bus.
+ */
+export function unwrapSessionStreamEnvelope(raw: Record<string, unknown>): Record<string, unknown> {
+  if (raw.payload && typeof raw.payload === 'object' && !Array.isArray(raw.payload)) {
+    return raw.payload as Record<string, unknown>;
+  }
+  if (raw.properties && typeof raw.properties === 'object' && !Array.isArray(raw.properties)) {
+    return raw.properties as Record<string, unknown>;
+  }
+  return raw;
+}
+
+function parseTimestampMs(raw: unknown, fallback: number): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return fallback;
 }
 
 /**
  * Extracts finalized/streaming prose text from a v2 `log.message` blocks array
- * (explicitly excluding `reasoning` and `tool_call` blocks so internal thought
- * traces or raw tool JSON are never spoken out loud).
+ * (explicitly excluding `reasoning`, `tool_call`, and `synthetic` blocks so
+ * internal thought traces, harness reminders, or raw tool JSON are never spoken).
  */
-export function extractAssistantTextFromBlocks(blocks: unknown): { text: string; textBlockIds: Set<string> } {
+export function extractAssistantTextFromBlocks(blocks: unknown): {
+  text: string;
+  textBlockIds: Set<string>;
+  excludedBlockIds: Set<string>;
+} {
   const textBlockIds = new Set<string>();
-  if (!Array.isArray(blocks)) return { text: '', textBlockIds };
+  const excludedBlockIds = new Set<string>();
+  if (!Array.isArray(blocks)) return { text: '', textBlockIds, excludedBlockIds };
   const parts: string[] = [];
   for (const raw of blocks) {
     if (!raw || typeof raw !== 'object') continue;
     const block = raw as Record<string, unknown>;
-    if (block.type !== 'text') continue;
-    if (typeof block.id === 'string' && block.id) textBlockIds.add(block.id);
+    const id = typeof block.id === 'string' ? block.id : '';
+    if (block.type !== 'text' || block.synthetic === true) {
+      if (id) excludedBlockIds.add(id);
+      continue;
+    }
+    if (id) textBlockIds.add(id);
     if (typeof block.text === 'string' && block.text) parts.push(block.text);
   }
-  return { text: parts.join('\n').trim(), textBlockIds };
+  return { text: parts.join('\n').trim(), textBlockIds, excludedBlockIds };
+}
+
+async function readSessionMaxSeq(sessionId: string): Promise<number | null> {
+  try {
+    const [row] = await db
+      .select({ maxSeq: max(sessionLogMessages.seq) })
+      .from(sessionLogMessages)
+      .where(and(eq(sessionLogMessages.sessionId, sessionId), isNull(sessionLogMessages.deletedAt)));
+    return typeof row?.maxSeq === 'number' ? row.maxSeq : 0;
+  } catch {
+    return null;
+  }
+}
+
+async function readAssistantTurnTextFromJournal(
+  sessionId: string,
+  preTurnMaxSeq: number | null,
+  turnStartedAtMs: number,
+): Promise<string> {
+  try {
+    const conditions = [
+      eq(sessionLogMessages.sessionId, sessionId),
+      eq(sessionLogMessages.role, 'assistant'),
+      eq(sessionLogMessages.kind, 'turn'),
+      isNull(sessionLogMessages.deletedAt),
+    ];
+    if (preTurnMaxSeq !== null) {
+      conditions.push(gt(sessionLogMessages.seq, preTurnMaxSeq));
+    }
+    const rows = await db
+      .select({
+        seq: sessionLogMessages.seq,
+        createdAt: sessionLogMessages.createdAt,
+        record: sessionLogMessages.record,
+      })
+      .from(sessionLogMessages)
+      .where(and(...conditions))
+      .orderBy(asc(sessionLogMessages.seq));
+
+    const parts: string[] = [];
+    for (const row of rows) {
+      if (preTurnMaxSeq === null && row.createdAt instanceof Date) {
+        if (row.createdAt.getTime() < turnStartedAtMs - 5_000) continue;
+      }
+      const record = (row.record ?? {}) as Record<string, unknown>;
+      const { text } = extractAssistantTextFromBlocks(record.blocks);
+      if (text) parts.push(text);
+    }
+    return parts.join('\n').trim();
+  } catch {
+    return '';
+  }
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export interface ConsumeSessionVoiceStreamParams {
+  stream: ReadableStream<Uint8Array>;
+  turnId: string;
+  nowMs: number;
+  wireMessageId: string;
+  preTurnMaxSeq?: number | null;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  onAssistantDelta?: (fullText: string, delta: string) => void;
+  onAssistantSentence?: (sentence: string) => void;
+  onPermissionRequired?: (message: string) => void;
+  readJournalFallback?: () => Promise<string>;
+}
+
+/**
+ * Consumes a v2 `openSessionEventStream` SSE stream for a single live voice
+ * turn, unwrapping `runtime`/`control` envelopes, accumulating multi-step
+ * assistant text blocks, enforcing an explicit bounded timeout, and falling
+ * back to persisted journal rows when a turn settles before streaming deltas
+ * arrive.
+ */
+export async function consumeSessionVoiceStream(
+  params: ConsumeSessionVoiceStreamParams,
+): Promise<RunVoiceSessionTurnResult> {
+  const reader = params.stream.getReader();
+  const decoder = new TextDecoder();
+  const timeoutMs = params.timeoutMs ?? VOICE_TURN_TIMEOUT_MS;
+  const preTurnMaxSeq = params.preTurnMaxSeq ?? null;
+
+  let sseBuffer = '';
+  let liveAfterSeq: number | null = null;
+  const messageOrder: string[] = [];
+  const messageBlockMaps = new Map<string, Map<string, string>>();
+  const messageAllowedBlocks = new Map<string, Set<string>>();
+  const messageExcludedBlocks = new Map<string, Set<string>>();
+  let activeAssistantMsgId: string | null = null;
+  let spokenLength = 0;
+  let lastFullText = '';
+  let awaitingApproval = false;
+  let approvalMessage: string | undefined;
+  let assistantError: string | null = null;
+  let sawAssistantActivity = false;
+  let sawTurnWorking = false;
+  let turnSettled = false;
+  let timedOut = false;
+  let finished = false;
+
+  const deadlineTimer = setTimeout(() => {
+    timedOut = true;
+    finished = true;
+    void reader.cancel('turn_timeout').catch(() => {});
+  }, timeoutMs);
+
+  const onAbort = () => {
+    finished = true;
+    void reader.cancel('aborted').catch(() => {});
+  };
+  params.signal?.addEventListener('abort', onAbort, { once: true });
+
+  const computeCombinedText = (): string => {
+    const parts: string[] = [];
+    for (const id of messageOrder) {
+      const blocks = messageBlockMaps.get(id);
+      if (!blocks) continue;
+      const msgText = [...blocks.values()].join('\n').trim();
+      if (msgText) parts.push(msgText);
+    }
+    return parts.join('\n').trim();
+  };
+
+  const emitProgress = (fullText: string, deltaText: string) => {
+    if (!fullText) return;
+    lastFullText = fullText;
+    params.onAssistantDelta?.(fullText, deltaText);
+    // Stream completed sentences incrementally to TTS while the agent talks.
+    let progressed = true;
+    while (progressed) {
+      progressed = false;
+      const unspoken = fullText.slice(spokenLength);
+      const boundary = unspoken.search(/[.!?؟\n](?:\s|$)/);
+      if (boundary !== -1) {
+        const sentence = unspoken.slice(0, boundary + 1).trim();
+        spokenLength += boundary + 1;
+        if (sentence) params.onAssistantSentence?.(sentence);
+        progressed = true;
+      }
+    }
+  };
+
+  const ensureMessageBucket = (msgId: string): Map<string, string> => {
+    let map = messageBlockMaps.get(msgId);
+    if (!map) {
+      map = new Map<string, string>();
+      messageBlockMaps.set(msgId, map);
+      messageOrder.push(msgId);
+    }
+    return map;
+  };
+
+  const handleFrame = (eventName: string, dataRaw: string) => {
+    let envelope: Record<string, unknown>;
+    try {
+      envelope = JSON.parse(dataRaw) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    const type = typeof envelope.type === 'string' && envelope.type ? envelope.type : eventName;
+    const body = unwrapSessionStreamEnvelope(envelope);
+    const frameSeq = typeof envelope.seq === 'number' ? envelope.seq : null;
+
+    if (type === 'kortix.hello') {
+      const headSeq =
+        typeof envelope.head_seq === 'number'
+          ? envelope.head_seq
+          : typeof body.head_seq === 'number'
+            ? body.head_seq
+            : null;
+      if (headSeq !== null) liveAfterSeq = headSeq;
+      return;
+    }
+
+    const isHistoricalReplay =
+      envelope.channel === 'runtime' &&
+      frameSeq !== null &&
+      liveAfterSeq !== null &&
+      frameSeq <= liveAfterSeq;
+
+    if (type === 'question.asked' || type === 'permission.asked') {
+      if (isHistoricalReplay) return;
+      awaitingApproval = true;
+      const firstQuestion =
+        Array.isArray(body.questions) &&
+        body.questions[0] &&
+        typeof body.questions[0] === 'object' &&
+        typeof (body.questions[0] as Record<string, unknown>).question === 'string'
+          ? String((body.questions[0] as Record<string, unknown>).question)
+          : null;
+      const prompt =
+        (typeof body.question === 'string' && body.question) ||
+        firstQuestion ||
+        (typeof body.title === 'string' && body.title) ||
+        (typeof body.permission === 'string' ? `Permission needed: ${body.permission}` : null) ||
+        'Your confirmation is needed in the chat.';
+      approvalMessage = prompt;
+      params.onPermissionRequired?.(prompt);
+      finished = true;
+      return;
+    }
+
+    if (type === 'log.message') {
+      if (isHistoricalReplay) return;
+      const msg = (body.message && typeof body.message === 'object'
+        ? body.message
+        : null) as Record<string, unknown> | null;
+      if (!msg || msg.role !== 'assistant') return;
+      if (typeof msg.kind === 'string' && msg.kind !== 'turn') return;
+
+      const msgId =
+        (typeof msg.message_id === 'string' && msg.message_id) ||
+        (typeof msg.id === 'string' && msg.id) ||
+        `assistant_${params.turnId}`;
+      const msgSeq = typeof msg.seq === 'number' ? msg.seq : null;
+      const createdAtMs = parseTimestampMs(msg.created_at, params.nowMs);
+      const isTracked = messageBlockMaps.has(msgId);
+      const matchesWireReply = msg.reply_to === params.wireMessageId;
+
+      // Ignore historical messages from before this voice turn was submitted.
+      if (!isTracked && !matchesWireReply) {
+        if (preTurnMaxSeq !== null && msgSeq !== null && msgSeq <= preTurnMaxSeq) return;
+        if (createdAtMs < params.nowMs - 5_000 && !sawTurnWorking) return;
+      }
+
+      activeAssistantMsgId = msgId;
+      sawAssistantActivity = true;
+
+      const { textBlockIds, excludedBlockIds } = extractAssistantTextFromBlocks(msg.blocks);
+      messageAllowedBlocks.set(msgId, textBlockIds);
+      messageExcludedBlocks.set(msgId, excludedBlockIds);
+
+      const blockMap = ensureMessageBucket(msgId);
+      if (Array.isArray(msg.blocks)) {
+        // Replace block map contents with the authoritative message revision.
+        blockMap.clear();
+        for (const raw of msg.blocks) {
+          if (!raw || typeof raw !== 'object') continue;
+          const b = raw as Record<string, unknown>;
+          if (b.type === 'text' && b.synthetic !== true && typeof b.id === 'string') {
+            blockMap.set(b.id, typeof b.text === 'string' ? b.text : '');
+          }
+        }
+      }
+
+      const combined = computeCombinedText();
+      if (combined && combined !== lastFullText) {
+        const delta = combined.startsWith(lastFullText) ? combined.slice(lastFullText.length) : combined;
+        emitProgress(combined, delta);
+      }
+
+      const status = typeof msg.status === 'string' ? msg.status : '';
+      const finishReason = typeof msg.finish === 'string' ? msg.finish : null;
+      if (status === 'error') {
+        const errObj = msg.error && typeof msg.error === 'object' ? (msg.error as Record<string, unknown>) : null;
+        assistantError =
+          (errObj && typeof errObj.message === 'string' && errObj.message.trim()) ||
+          'The assistant encountered an error while responding.';
+        turnSettled = true;
+        finished = true;
+        return;
+      }
+      if (status === 'aborted' || status === 'interrupted') {
+        turnSettled = true;
+        finished = true;
+        return;
+      }
+      if (status === 'complete' || status === 'completed') {
+        // Multi-step tool calls emit an intermediate completed assistant step
+        // with `finish: 'tool_calls'`; keep listening for the final prose step.
+        if (finishReason === 'tool_calls') {
+          activeAssistantMsgId = null;
+          return;
+        }
+        if (finishReason === 'stop' || finishReason === 'length' || combined.length > 0) {
+          turnSettled = true;
+          finished = true;
+        }
+      }
+      return;
+    }
+
+    if (type === 'log.block.delta') {
+      if (isHistoricalReplay) return;
+      const msgId = typeof body.message_id === 'string' ? body.message_id : activeAssistantMsgId ?? '';
+      const blockId = typeof body.block_id === 'string' ? body.block_id : '';
+      const delta = typeof body.delta === 'string' ? body.delta : '';
+      if (!blockId || !delta || !msgId) return;
+
+      const excluded = messageExcludedBlocks.get(msgId);
+      if (excluded?.has(blockId)) return;
+      const allowed = messageAllowedBlocks.get(msgId);
+      if (allowed && allowed.size > 0 && !allowed.has(blockId)) return;
+
+      // Only accept deltas for an active assistant message or a new message after
+      // turn activity began (never user/historical message deltas).
+      if (!messageBlockMaps.has(msgId) && activeAssistantMsgId && msgId !== activeAssistantMsgId && !sawTurnWorking) {
+        return;
+      }
+
+      activeAssistantMsgId = msgId;
+      sawAssistantActivity = true;
+      const blockMap = ensureMessageBucket(msgId);
+      blockMap.set(blockId, (blockMap.get(blockId) ?? '') + delta);
+      const combined = computeCombinedText();
+      emitProgress(combined, delta);
+      return;
+    }
+
+    if (type === 'log.status') {
+      if (isHistoricalReplay) return;
+      const st = typeof body.status === 'string' ? body.status : '';
+      if (st === 'busy' || st === 'retry') {
+        sawTurnWorking = true;
+      } else if (st === 'idle' && (sawAssistantActivity || sawTurnWorking)) {
+        turnSettled = true;
+        finished = true;
+      }
+      return;
+    }
+
+    if (type === 'kortix.turn') {
+      if (isHistoricalReplay) return;
+      if (sawAssistantActivity || sawTurnWorking) {
+        turnSettled = true;
+        finished = true;
+      }
+      return;
+    }
+
+    if (type === 'kortix.control.turn') {
+      const working =
+        body.working === true ||
+        body.state === 'working' ||
+        (body.working !== false && Array.isArray(body.turns) && body.turns.length > 0);
+      if (working) {
+        sawTurnWorking = true;
+      } else if (body.working === false && (sawAssistantActivity || sawTurnWorking)) {
+        turnSettled = true;
+        finished = true;
+      }
+    }
+  };
+
+  let streamEnded = false;
+  try {
+    while (!finished && !params.signal?.aborted) {
+      const { value, done } = await reader.read();
+      if (done) {
+        streamEnded = true;
+        break;
+      }
+      if (!value) continue;
+      sseBuffer += decoder.decode(value, { stream: true });
+
+      let sepIdx: number;
+      while ((sepIdx = sseBuffer.indexOf('\n\n')) !== -1) {
+        const rawBlock = sseBuffer.slice(0, sepIdx);
+        sseBuffer = sseBuffer.slice(sepIdx + 2);
+        let eventName = 'message';
+        const dataLines: string[] = [];
+        for (const line of rawBlock.split('\n')) {
+          if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trimStart());
+          }
+        }
+        if (dataLines.length > 0) {
+          handleFrame(eventName, dataLines.join('\n'));
+          if (finished) break;
+        }
+      }
+    }
+  } finally {
+    clearTimeout(deadlineTimer);
+    params.signal?.removeEventListener('abort', onAbort);
+    try {
+      await reader.cancel('voice_turn_done');
+    } catch {
+      // Ignore already-cancelled stream.
+    }
+  }
+
+  let source: 'sse' | 'journal_fallback' = 'sse';
+
+  // Safety net: if the turn settled (or the SSE stream ended) without surfacing
+  // assistant text over the runtime bus (e.g., ultra-fast reply journaled right
+  // before runtime attachment), recover the persisted reply from Postgres.
+  if (
+    !params.signal?.aborted &&
+    !awaitingApproval &&
+    !lastFullText.trim() &&
+    params.readJournalFallback &&
+    (turnSettled || streamEnded || timedOut)
+  ) {
+    const retryDelays = timedOut ? [0] : [0, 350, 750];
+    for (const delay of retryDelays) {
+      if (params.signal?.aborted) break;
+      if (delay > 0) await sleepAbortable(delay, params.signal);
+      const recovered = (await params.readJournalFallback()).trim();
+      if (recovered) {
+        source = 'journal_fallback';
+        timedOut = false;
+        emitProgress(recovered, recovered);
+        break;
+      }
+    }
+  }
+
+  // Flush any trailing unspoken sentence fragment.
+  const trailing = lastFullText.slice(spokenLength).trim();
+  if (trailing && !params.signal?.aborted) {
+    spokenLength = lastFullText.length;
+    params.onAssistantSentence?.(trailing);
+  }
+
+  if (params.signal?.aborted) {
+    return {
+      turnId: params.turnId,
+      assistantText: lastFullText.trim(),
+      awaitingApproval,
+      approvalMessage,
+      source,
+    };
+  }
+
+  if (!lastFullText.trim() && !awaitingApproval) {
+    if (assistantError) {
+      throw new VoiceTurnError('AGENT_TURN_ERROR', assistantError, 502, true);
+    }
+    if (timedOut) {
+      throw new VoiceTurnError(
+        'AGENT_TURN_TIMEOUT',
+        'The assistant took too long to respond. Please try again.',
+        504,
+        true,
+      );
+    }
+    throw new VoiceTurnError(
+      'EMPTY_AGENT_REPLY',
+      'The assistant completed the turn without a spoken reply.',
+      502,
+      true,
+    );
+  }
+
+  return {
+    turnId: params.turnId,
+    assistantText: lastFullText.trim(),
+    awaitingApproval,
+    approvalMessage,
+    source,
+  };
 }
 
 /**
@@ -289,16 +812,14 @@ export async function runSessionVoiceTurn(
 
   const billing = await checkBillingAdmission(call.accountId);
   if (!billing.ok) {
-    const err = new Error(billing.message) as Error & { status?: number; code?: string };
-    err.status = 402;
-    err.code = billing.reason || 'CREDITS_EXHAUSTED';
-    throw err;
+    throw new VoiceTurnError(billing.reason || 'CREDITS_EXHAUSTED', billing.message, 402, false);
   }
 
   const nowMs = Date.now();
   const clientMessageId = `voice_${call.callId.slice(0, 8)}_${turnId}`;
   const wireMessageId = mintWireMessageId({ nowMs }).id;
   const idempotencyKey = `voice:${call.callId}:${turnId}`;
+  const preTurnMaxSeq = await readSessionMaxSeq(call.sessionId);
 
   // Attach to the live v2 session event stream BEFORE enqueuing the prompt so
   // fast assistant deltas cannot race ahead of our subscription.
@@ -315,9 +836,6 @@ export async function runSessionVoiceTurn(
     stopViewer: { canManageLifecycle: true, callerUserId: call.userId },
     presenceRenewal: null,
   });
-
-  const reader = eventStream.getReader();
-  const decoder = new TextDecoder();
 
   let sendStateHeld = false;
   try {
@@ -366,182 +884,36 @@ export async function runSessionVoiceTurn(
     });
   });
 
-  // Track assistant output for this turn only.
-  let sseBuffer = '';
-  let activeAssistantMsgId: string | null = null;
-  let activeTextBlocks = new Map<string, string>();
-  let allowedTextBlockIds = new Set<string>();
-  let spokenLength = 0;
-  let lastFullText = '';
-  let awaitingApproval = false;
-  let approvalMessage: string | undefined;
-  let sawAssistantActivity = false;
-  let finished = false;
+  let firstDeltaMs: number | null = null;
+  const result = await consumeSessionVoiceStream({
+    stream: eventStream,
+    turnId,
+    nowMs,
+    wireMessageId,
+    preTurnMaxSeq,
+    timeoutMs: params.timeoutMs,
+    signal: params.signal,
+    onAssistantDelta: (fullText, delta) => {
+      if (firstDeltaMs === null) firstDeltaMs = Date.now() - nowMs;
+      params.onAssistantDelta?.(fullText, delta);
+    },
+    onAssistantSentence: params.onAssistantSentence,
+    onPermissionRequired: params.onPermissionRequired,
+    readJournalFallback: () => readAssistantTurnTextFromJournal(call.sessionId, preTurnMaxSeq, nowMs),
+  });
 
-  const deadlineTimer = setTimeout(() => {
-    finished = true;
-    void reader.cancel('turn_timeout').catch(() => {});
-  }, VOICE_TURN_TIMEOUT_MS);
-
-  const onAbort = () => {
-    finished = true;
-    void reader.cancel('aborted').catch(() => {});
-  };
-  params.signal?.addEventListener('abort', onAbort, { once: true });
-
-  const emitProgress = (fullText: string, deltaText: string) => {
-    if (!fullText) return;
-    lastFullText = fullText;
-    params.onAssistantDelta?.(fullText, deltaText);
-    // Stream completed sentences incrementally to TTS while agent is still talking.
-    const unspoken = fullText.slice(spokenLength);
-    const boundary = unspoken.search(/[.!?؟\n](?:\s|$)/);
-    if (boundary !== -1) {
-      const sentence = unspoken.slice(0, boundary + 1).trim();
-      spokenLength += boundary + 1;
-      if (sentence) params.onAssistantSentence?.(sentence);
-    }
-  };
-
-  const handleFrame = (eventName: string, dataRaw: string) => {
-    let payload: Record<string, unknown>;
-    try {
-      payload = JSON.parse(dataRaw) as Record<string, unknown>;
-    } catch {
-      return;
-    }
-
-    if (eventName === 'question.asked' || eventName === 'permission.asked') {
-      awaitingApproval = true;
-      const prompt =
-        typeof payload.question === 'string'
-          ? payload.question
-          : typeof payload.title === 'string'
-            ? payload.title
-            : typeof payload.permission === 'string'
-              ? `Permission needed: ${payload.permission}`
-              : 'Your confirmation is needed in the chat.';
-      approvalMessage = prompt;
-      params.onPermissionRequired?.(prompt);
-      finished = true;
-      return;
-    }
-
-    if (eventName === 'log.message') {
-      const msg = (payload.message && typeof payload.message === 'object'
-        ? payload.message
-        : null) as Record<string, unknown> | null;
-      if (!msg || msg.role !== 'assistant') return;
-      const msgId = typeof msg.id === 'string' ? msg.id : '';
-      const createdAt = typeof msg.created_at === 'number' ? msg.created_at : nowMs;
-      // Ignore historical messages from before this voice turn was submitted.
-      if (createdAt < nowMs - 2_000 && !activeAssistantMsgId) return;
-
-      activeAssistantMsgId = msgId || activeAssistantMsgId;
-      sawAssistantActivity = true;
-      const { text, textBlockIds } = extractAssistantTextFromBlocks(msg.blocks);
-      allowedTextBlockIds = textBlockIds;
-      if (Array.isArray(msg.blocks)) {
-        const nextMap = new Map<string, string>();
-        for (const raw of msg.blocks) {
-          if (!raw || typeof raw !== 'object') continue;
-          const b = raw as Record<string, unknown>;
-          if (b.type === 'text' && typeof b.id === 'string') {
-            nextMap.set(b.id, typeof b.text === 'string' ? b.text : '');
-          }
-        }
-        activeTextBlocks = nextMap;
-      }
-      if (text && text !== lastFullText) {
-        const delta = text.startsWith(lastFullText) ? text.slice(lastFullText.length) : text;
-        emitProgress(text, delta);
-      }
-
-      const status = typeof msg.status === 'string' ? msg.status : '';
-      if (status === 'completed' || status === 'error' || status === 'aborted') {
-        finished = true;
-      }
-      return;
-    }
-
-    if (eventName === 'log.block.delta') {
-      const msgId = typeof payload.message_id === 'string' ? payload.message_id : '';
-      const blockId = typeof payload.block_id === 'string' ? payload.block_id : '';
-      const delta = typeof payload.delta === 'string' ? payload.delta : '';
-      if (!blockId || !delta) return;
-      if (activeAssistantMsgId && msgId && msgId !== activeAssistantMsgId) return;
-      if (allowedTextBlockIds.size > 0 && !allowedTextBlockIds.has(blockId)) return;
-      sawAssistantActivity = true;
-      const prev = activeTextBlocks.get(blockId) ?? '';
-      activeTextBlocks.set(blockId, prev + delta);
-      const combined = [...activeTextBlocks.values()].join('\n').trim();
-      emitProgress(combined, delta);
-      return;
-    }
-
-    if (eventName === 'log.status') {
-      const st = typeof payload.status === 'string' ? payload.status : '';
-      if (st === 'idle' && sawAssistantActivity) {
-        finished = true;
-      }
-      return;
-    }
-
-    if (eventName === 'kortix.control.turn') {
-      const working = payload.state === 'working' || payload.working === true;
-      if (!working && sawAssistantActivity && lastFullText.trim().length > 0) {
-        finished = true;
-      }
-    }
-  };
-
-  try {
-    while (!finished && !params.signal?.aborted) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      sseBuffer += decoder.decode(value, { stream: true });
-
-      let sepIdx: number;
-      while ((sepIdx = sseBuffer.indexOf('\n\n')) !== -1) {
-        const rawBlock = sseBuffer.slice(0, sepIdx);
-        sseBuffer = sseBuffer.slice(sepIdx + 2);
-        let eventName = 'message';
-        const dataLines: string[] = [];
-        for (const line of rawBlock.split('\n')) {
-          if (line.startsWith('event:')) {
-            eventName = line.slice(6).trim();
-          } else if (line.startsWith('data:')) {
-            dataLines.push(line.slice(5).trimStart());
-          }
-        }
-        if (dataLines.length > 0) {
-          handleFrame(eventName, dataLines.join('\n'));
-          if (finished) break;
-        }
-      }
-    }
-  } finally {
-    clearTimeout(deadlineTimer);
-    params.signal?.removeEventListener('abort', onAbort);
-    try {
-      await reader.cancel('voice_turn_done');
-    } catch {
-      // Ignore already-cancelled stream.
-    }
-  }
-
-  // Flush any trailing unspoken sentence fragment.
-  const trailing = lastFullText.slice(spokenLength).trim();
-  if (trailing && !params.signal?.aborted) {
-    params.onAssistantSentence?.(trailing);
-  }
+  logger.info('[voice-bridge] turn completed', {
+    callId: call.callId,
+    sessionId: call.sessionId,
+    turnId,
+    agent: call.agentName,
+    source: result.source,
+    firstDeltaMs,
+    totalMs: Date.now() - nowMs,
+    replyChars: result.assistantText.length,
+    awaitingApproval: result.awaitingApproval,
+  });
 
   touchVoiceCall(call.callId);
-  return {
-    turnId,
-    assistantText: lastFullText.trim(),
-    awaitingApproval,
-    approvalMessage,
-  };
+  return result;
 }

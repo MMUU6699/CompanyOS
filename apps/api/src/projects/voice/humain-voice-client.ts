@@ -777,16 +777,32 @@ export async function synthesizeHumainSpeechWav(params: {
 
 export interface HumainRealtimeAsrHandle {
   readonly streamId: string;
+  readonly language: VoiceLanguage;
   sendAudio(pcm16_16k: Uint8Array): void;
   finishUtterance(): void;
+  resetStream(): void;
   setLanguage(language: VoiceLanguage): void;
   dispose(): void;
 }
 
+const MAX_TRACKED_STREAM_IDS = 64;
+
+function rememberStreamId(set: Set<string>, id: string): void {
+  set.add(id);
+  if (set.size > MAX_TRACKED_STREAM_IDS) {
+    const oldest = set.values().next().value;
+    if (oldest) set.delete(oldest);
+  }
+}
+
 /**
- * Manages one active HUMAIN Realtime ASR utterance stream over a shared
- * Socket.IO connection, automatically rotating stream UUIDs across utterances
- * and recovering cleanly from `ASR_STREAM_EXPIRED`.
+ * Manages active HUMAIN Realtime ASR utterance streams over a shared Socket.IO
+ * connection with strict binary framing invariants:
+ * - First `audio_stream` packet of every new UUID always carries `is_start=1`.
+ * - Closing or switching language always flushes `is_final=1` with the OLD
+ *   stream's UUID + language byte before rotating to a fresh UUID.
+ * - Any UUID that encounters an upstream error is permanently retired and
+ *   never retried or reused.
  */
 export function createHumainRealtimeAsrStream(params: {
   socket: SocketIoWsClient;
@@ -796,15 +812,60 @@ export function createHumainRealtimeAsrStream(params: {
 }): HumainRealtimeAsrHandle {
   let streamId = randomUUID();
   let started = false;
-  let language: VoiceLanguage = params.language;
+  let activeLanguage: VoiceLanguage = params.language;
+  let targetLanguage: VoiceLanguage = params.language;
   let disposed = false;
+  const closingStreamIds = new Set<string>();
+  const retiredStreamIds = new Set<string>();
+
+  const rotateToFreshStream = () => {
+    streamId = randomUUID();
+    started = false;
+    activeLanguage = targetLanguage;
+  };
+
+  const closeCurrentStream = (mode: 'flush' | 'retire') => {
+    const oldId = streamId;
+    const oldLang = activeLanguage;
+    const wasStarted = started;
+
+    if (mode === 'flush') {
+      if (wasStarted) rememberStreamId(closingStreamIds, oldId);
+    } else {
+      rememberStreamId(retiredStreamIds, oldId);
+    }
+
+    if (wasStarted && !disposed && params.socket.isConnected) {
+      // Send minimal 2-byte silent PCM tail with is_final=true and the original
+      // language byte so HUMAIN flushes/closes this exact stream cleanly.
+      const frame = encodeAudioStreamFrame({
+        streamId: oldId,
+        isStart: false,
+        isFinal: true,
+        language: oldLang,
+        pcm16: new Uint8Array(2),
+      });
+      try {
+        params.socket.emitBinary('audio_stream', frame);
+      } catch {
+        // Ignore writes on a disconnecting upstream socket.
+      }
+    }
+
+    rotateToFreshStream();
+  };
 
   const offTranscript = params.socket.on('transcription_result', (payload) => {
     if (disposed || !payload || typeof payload !== 'object') return;
     const rec = payload as Record<string, unknown>;
-    if (typeof rec.id === 'string' && rec.id !== streamId) return;
+    const evId = typeof rec.id === 'string' && rec.id ? rec.id : streamId;
+
+    if (retiredStreamIds.has(evId)) return;
+    const isClosing = closingStreamIds.has(evId);
+    if (evId !== streamId && !isClosing) return;
+
     const ev: HumainTranscriptionEvent = {
-      id: typeof rec.id === 'string' ? rec.id : streamId,
+      id: evId,
       seq: typeof rec.seq === 'number' ? rec.seq : 0,
       transcription: typeof rec.transcription === 'string' ? rec.transcription : '',
       words: Array.isArray(rec.words)
@@ -815,21 +876,40 @@ export function createHumainRealtimeAsrStream(params: {
     };
     params.onTranscript(ev);
     if (ev.is_final) {
-      // Prepare fresh UUID for the next utterance on the same multiplexed socket.
-      streamId = randomUUID();
-      started = false;
+      if (isClosing) {
+        closingStreamIds.delete(evId);
+      }
+      if (evId === streamId) {
+        // Prepare fresh UUID for the next utterance on the same multiplexed socket.
+        rememberStreamId(retiredStreamIds, evId);
+        rotateToFreshStream();
+      }
     }
   });
 
   const offError = params.socket.on('error', (payload) => {
     if (disposed) return;
     const rec = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
-    if (rec.id && rec.id !== streamId) return;
+    const recId = typeof rec.id === 'string' ? rec.id : '';
+
+    if (recId) {
+      if (retiredStreamIds.has(recId)) return;
+      if (closingStreamIds.has(recId)) {
+        closingStreamIds.delete(recId);
+        rememberStreamId(retiredStreamIds, recId);
+        return;
+      }
+      if (recId !== streamId) return;
+    }
+
     const info = classifyHumainError(payload);
+    // Permanently retire the failed UUID so subsequent audio frames ALWAYS start
+    // a brand-new UUID with `is_start=1` instead of retrying a broken stream.
+    rememberStreamId(retiredStreamIds, streamId);
+    rotateToFreshStream();
+
     if (info.code === 'ASR_STREAM_EXPIRED') {
-      // Rotate to a new stream id seamlessly per HUMAIN retry_scope=new_stream guidance.
-      streamId = randomUUID();
-      started = false;
+      // Seamless recovery per HUMAIN retry_scope=new_stream guidance.
       return;
     }
     params.onError(info);
@@ -839,13 +919,22 @@ export function createHumainRealtimeAsrStream(params: {
     get streamId() {
       return streamId;
     },
+    get language() {
+      return targetLanguage;
+    },
     sendAudio(pcm16_16k: Uint8Array) {
       if (disposed || !params.socket.isConnected || pcm16_16k.byteLength < 2) return;
+      if (retiredStreamIds.has(streamId) || closingStreamIds.has(streamId)) {
+        rotateToFreshStream();
+      }
+      if (!started) {
+        activeLanguage = targetLanguage;
+      }
       const frame = encodeAudioStreamFrame({
         streamId,
         isStart: !started,
         isFinal: false,
-        language,
+        language: activeLanguage,
         pcm16: pcm16_16k,
       });
       started = true;
@@ -853,25 +942,39 @@ export function createHumainRealtimeAsrStream(params: {
     },
     finishUtterance() {
       if (disposed || !params.socket.isConnected || !started) return;
-      // Send minimal 2-byte silent PCM tail with is_final=true so HUMAIN flushes final text.
-      const frame = encodeAudioStreamFrame({
-        streamId,
-        isStart: false,
-        isFinal: true,
-        language,
-        pcm16: new Uint8Array(2),
-      });
-      started = false;
-      params.socket.emitBinary('audio_stream', frame);
+      closeCurrentStream('flush');
+    },
+    resetStream() {
+      if (disposed) return;
+      if (started) {
+        closeCurrentStream('retire');
+      } else {
+        rememberStreamId(retiredStreamIds, streamId);
+        rotateToFreshStream();
+      }
     },
     setLanguage(next: VoiceLanguage) {
-      language = next;
+      if (next === targetLanguage) return;
+      targetLanguage = next;
+      if (started) {
+        // Close the previous language stream cleanly and rotate UUID so the
+        // first frame in the new language carries a fresh UUID + is_start=1.
+        closeCurrentStream('retire');
+      } else {
+        rememberStreamId(retiredStreamIds, streamId);
+        rotateToFreshStream();
+      }
     },
     dispose() {
       if (disposed) return;
+      if (started && params.socket.isConnected) {
+        closeCurrentStream('retire');
+      }
       disposed = true;
       offTranscript();
       offError();
+      closingStreamIds.clear();
+      retiredStreamIds.clear();
     },
   };
 }

@@ -24,7 +24,9 @@ import {
   type HumainTranscriptionEvent,
 } from './humain-voice-client';
 import {
+  VoiceTurnError,
   checkVoiceStartRateLimit,
+  consumeSessionVoiceStream,
   consumeVoiceWsTicket,
   createVoiceCall,
   endVoiceCall,
@@ -343,13 +345,400 @@ describe('Voice call concurrency lock, one-time ticket, rate limit & block extra
     expect(blocked.retryAfterSeconds).toBeGreaterThan(0);
   });
 
-  test('extractAssistantTextFromBlocks excludes reasoning and tool_call blocks', () => {
+  test('extractAssistantTextFromBlocks excludes reasoning, tool_call, and synthetic blocks', () => {
     const extracted = extractAssistantTextFromBlocks([
       { id: 'b1', type: 'reasoning', text: 'internal chain of thought' },
       { id: 'b2', type: 'tool_call', name: 'bash' },
       { id: 'b3', type: 'text', text: 'Done checking the repository.' },
+      { id: 'b4', type: 'text', text: 'internal harness note', synthetic: true },
     ]);
     expect(extracted.text).toBe('Done checking the repository.');
     expect([...extracted.textBlockIds]).toEqual(['b3']);
+    expect([...extracted.excludedBlockIds]).toEqual(['b1', 'b2', 'b4']);
+  });
+});
+
+describe('HUMAIN Realtime ASR stream UUID lifecycle & language switch invariants', () => {
+  type SentFrame = { streamId: string; isStart: boolean; isFinal: boolean; langByte: number; pcmBytes: number };
+
+  function makeFakeSocket() {
+    const listeners = new Map<string, Set<(payload: unknown) => void>>();
+    const frames: SentFrame[] = [];
+    const socket = {
+      isConnected: true,
+      on(event: string, fn: (payload: unknown) => void) {
+        let set = listeners.get(event);
+        if (!set) {
+          set = new Set();
+          listeners.set(event, set);
+        }
+        set.add(fn);
+        return () => set?.delete(fn);
+      },
+      emitBinary(_event: string, raw: Uint8Array) {
+        frames.push({
+          streamId: bytesToUuid(raw.subarray(0, 16)),
+          isStart: (raw[16]! & 1) === 1,
+          isFinal: (raw[16]! & 2) === 2,
+          langByte: raw[17]!,
+          pcmBytes: raw.byteLength - 18,
+        });
+      },
+      emitJson() {},
+      close() {},
+      dispatch(event: string, payload: unknown) {
+        for (const fn of listeners.get(event) ?? []) fn(payload);
+      },
+    };
+    return { socket: socket as any, frames };
+  }
+
+  test('switching language mid-stream closes old UUID with is_final + old lang byte and opens fresh UUID with is_start=1', () => {
+    const { socket, frames } = makeFakeSocket();
+    const errors: unknown[] = [];
+    const asr = createHumainRealtimeAsrStream({
+      socket,
+      language: 'codeswitch',
+      onTranscript: () => {},
+      onError: (err) => errors.push(err),
+    });
+
+    const firstId = asr.streamId;
+    asr.sendAudio(new Uint8Array(64));
+    asr.sendAudio(new Uint8Array(64));
+
+    // Switch to Arabic mid-stream — previously mutated langByte without rotating UUID -> "missing is_start flag".
+    asr.setLanguage('ar');
+    const secondId = asr.streamId;
+    expect(secondId).not.toBe(firstId);
+
+    asr.sendAudio(new Uint8Array(64));
+    asr.sendAudio(new Uint8Array(64));
+
+    expect(frames).toEqual([
+      { streamId: firstId, isStart: true, isFinal: false, langByte: 2, pcmBytes: 64 },
+      { streamId: firstId, isStart: false, isFinal: false, langByte: 2, pcmBytes: 64 },
+      { streamId: firstId, isStart: false, isFinal: true, langByte: 2, pcmBytes: 2 },
+      { streamId: secondId, isStart: true, isFinal: false, langByte: 0, pcmBytes: 64 },
+      { streamId: secondId, isStart: false, isFinal: false, langByte: 0, pcmBytes: 64 },
+    ]);
+    expect(errors).toEqual([]);
+    asr.dispose();
+  });
+
+  test('retires failed UUID permanently on upstream error and never reuses it', () => {
+    const { socket, frames } = makeFakeSocket();
+    const errors: Array<{ code: string }> = [];
+    const asr = createHumainRealtimeAsrStream({
+      socket,
+      language: 'ar',
+      onTranscript: () => {},
+      onError: (err) => errors.push(err),
+    });
+
+    const failedId = asr.streamId;
+    asr.sendAudio(new Uint8Array(32));
+    socket.dispatch('error', { id: failedId, code: 'INVALID_STREAM_FORMAT', message: 'missing is_start flag' });
+
+    expect(errors).toHaveLength(1);
+    const freshId = asr.streamId;
+    expect(freshId).not.toBe(failedId);
+
+    asr.sendAudio(new Uint8Array(32));
+    expect(frames.at(-1)).toEqual({
+      streamId: freshId,
+      isStart: true,
+      isFinal: false,
+      langByte: 0,
+      pcmBytes: 32,
+    });
+    asr.dispose();
+  });
+
+  test('finishUtterance rotates UUID immediately while still accepting the closing stream final transcript', () => {
+    const { socket, frames } = makeFakeSocket();
+    const transcripts: HumainTranscriptionEvent[] = [];
+    const asr = createHumainRealtimeAsrStream({
+      socket,
+      language: 'ar',
+      onTranscript: (ev) => transcripts.push(ev),
+      onError: () => {},
+    });
+
+    const id1 = asr.streamId;
+    asr.sendAudio(new Uint8Array(32));
+    asr.finishUtterance();
+    const id2 = asr.streamId;
+    expect(id2).not.toBe(id1);
+
+    // Late final result for id1 still arrives cleanly after rotation
+    socket.dispatch('transcription_result', {
+      id: id1,
+      seq: 2,
+      transcription: 'مرحبا',
+      words: [],
+      is_final: true,
+      is_speech_final: true,
+    });
+    expect(transcripts.map((t) => [t.id, t.transcription])).toEqual([[id1, 'مرحبا']]);
+
+    // Next audio frame starts id2 with is_start=1
+    asr.sendAudio(new Uint8Array(32));
+    expect(frames).toEqual([
+      { streamId: id1, isStart: true, isFinal: false, langByte: 0, pcmBytes: 32 },
+      { streamId: id1, isStart: false, isFinal: true, langByte: 0, pcmBytes: 2 },
+      { streamId: id2, isStart: true, isFinal: false, langByte: 0, pcmBytes: 32 },
+    ]);
+    asr.dispose();
+  });
+});
+
+describe('consumeSessionVoiceStream (v2 wrapped SSE envelopes, multi-step turns, fallback & timeouts)', () => {
+  function streamFromFrames(frames: Array<{ event: string; data: Record<string, unknown> }>): ReadableStream<Uint8Array> {
+    const enc = new TextEncoder();
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const f of frames) {
+          controller.enqueue(enc.encode(`event: ${f.event}\ndata: ${JSON.stringify(f.data)}\n\n`));
+        }
+        controller.close();
+      },
+    });
+  }
+
+  test('unwraps real openSessionEventStream v2 runtime/control envelopes with ISO timestamps and message_id', async () => {
+    const nowMs = Date.now();
+    const isoNow = new Date(nowMs + 150).toISOString();
+    const deltas: string[] = [];
+    const sentences: string[] = [];
+
+    const stream = streamFromFrames([
+      {
+        event: 'kortix.hello',
+        data: { channel: 'runtime', type: 'kortix.hello', epoch: 'ep1', head_seq: 10 },
+      },
+      // Historical replay frame (seq <= head_seq) MUST be ignored
+      {
+        event: 'log.message',
+        data: {
+          channel: 'runtime',
+          type: 'log.message',
+          seq: 9,
+          epoch: 'ep1',
+          payload: {
+            rev: 1,
+            message: {
+              message_id: 'old_msg',
+              role: 'assistant',
+              kind: 'turn',
+              status: 'complete',
+              finish: 'stop',
+              created_at: new Date(nowMs - 60_000).toISOString(),
+              blocks: [{ id: 'old_b', type: 'text', text: 'Old message that must be ignored.' }],
+            },
+          },
+        },
+      },
+      {
+        event: 'kortix.control.turn',
+        data: { channel: 'control', type: 'kortix.control.turn', payload: { working: true } },
+      },
+      {
+        event: 'log.message',
+        data: {
+          channel: 'runtime',
+          type: 'log.message',
+          seq: 11,
+          epoch: 'ep1',
+          payload: {
+            rev: 1,
+            message: {
+              message_id: 'msg_ar_1',
+              role: 'assistant',
+              kind: 'turn',
+              status: 'streaming',
+              finish: null,
+              created_at: isoNow,
+              blocks: [
+                { id: 'r1', type: 'reasoning', text: 'thinking privately' },
+                { id: 't1', type: 'text', text: '' },
+              ],
+            },
+          },
+        },
+      },
+      // Reasoning delta must be excluded
+      {
+        event: 'log.block.delta',
+        data: {
+          channel: 'runtime',
+          type: 'log.block.delta',
+          seq: 12,
+          epoch: 'ep1',
+          payload: { thread_id: 'th1', message_id: 'msg_ar_1', block_id: 'r1', delta: 'secret thought' },
+        },
+      },
+      {
+        event: 'log.block.delta',
+        data: {
+          channel: 'runtime',
+          type: 'log.block.delta',
+          seq: 13,
+          epoch: 'ep1',
+          payload: { thread_id: 'th1', message_id: 'msg_ar_1', block_id: 't1', delta: 'مرحباً! ' },
+        },
+      },
+      {
+        event: 'log.block.delta',
+        data: {
+          channel: 'runtime',
+          type: 'log.block.delta',
+          seq: 14,
+          epoch: 'ep1',
+          payload: { thread_id: 'th1', message_id: 'msg_ar_1', block_id: 't1', delta: 'كيف يمكنني مساعدتك اليوم؟' },
+        },
+      },
+      {
+        event: 'log.message',
+        data: {
+          channel: 'runtime',
+          type: 'log.message',
+          seq: 15,
+          epoch: 'ep1',
+          payload: {
+            rev: 2,
+            message: {
+              message_id: 'msg_ar_1',
+              role: 'assistant',
+              kind: 'turn',
+              status: 'complete',
+              finish: 'stop',
+              created_at: isoNow,
+              blocks: [
+                { id: 'r1', type: 'reasoning', text: 'thinking privately' },
+                { id: 't1', type: 'text', text: 'مرحباً! كيف يمكنني مساعدتك اليوم؟' },
+              ],
+            },
+          },
+        },
+      },
+    ]);
+
+    const res = await consumeSessionVoiceStream({
+      stream,
+      turnId: 't-ar-1',
+      nowMs,
+      wireMessageId: 'wire-1',
+      onAssistantDelta: (full) => deltas.push(full),
+      onAssistantSentence: (s) => sentences.push(s),
+    });
+
+    expect(res.assistantText).toBe('مرحباً! كيف يمكنني مساعدتك اليوم؟');
+    expect(res.source).toBe('sse');
+    expect(sentences).toEqual(['مرحباً!', 'كيف يمكنني مساعدتك اليوم؟']);
+    expect(deltas.at(-1)).toBe('مرحباً! كيف يمكنني مساعدتك اليوم؟');
+  });
+
+  test('continues past intermediate finish=tool_calls step to speak final reply', async () => {
+    const nowMs = Date.now();
+    const isoNow = new Date(nowMs + 100).toISOString();
+    const stream = streamFromFrames([
+      {
+        event: 'log.message',
+        data: {
+          channel: 'runtime',
+          type: 'log.message',
+          seq: 20,
+          payload: {
+            rev: 1,
+            message: {
+              message_id: 'step_1',
+              role: 'assistant',
+              kind: 'turn',
+              status: 'complete',
+              finish: 'tool_calls',
+              created_at: isoNow,
+              blocks: [{ id: 'tc1', type: 'tool_call', name: 'search' }],
+            },
+          },
+        },
+      },
+      {
+        event: 'log.message',
+        data: {
+          channel: 'runtime',
+          type: 'log.message',
+          seq: 21,
+          payload: {
+            rev: 2,
+            message: {
+              message_id: 'step_2',
+              role: 'assistant',
+              kind: 'turn',
+              status: 'complete',
+              finish: 'stop',
+              created_at: isoNow,
+              blocks: [{ id: 'txt2', type: 'text', text: 'تم العثور على النتيجة بنجاح.' }],
+            },
+          },
+        },
+      },
+    ]);
+
+    const res = await consumeSessionVoiceStream({
+      stream,
+      turnId: 't-tool',
+      nowMs,
+      wireMessageId: 'wire-tool',
+    });
+    expect(res.assistantText).toBe('تم العثور على النتيجة بنجاح.');
+  });
+
+  test('recovers assistant text from journal fallback when turn settles before SSE text arrives', async () => {
+    const nowMs = Date.now();
+    const sentences: string[] = [];
+    const stream = streamFromFrames([
+      {
+        event: 'kortix.control.turn',
+        data: { channel: 'control', type: 'kortix.control.turn', payload: { working: true } },
+      },
+      {
+        event: 'kortix.control.turn',
+        data: { channel: 'control', type: 'kortix.control.turn', payload: { working: false } },
+      },
+    ]);
+
+    const res = await consumeSessionVoiceStream({
+      stream,
+      turnId: 't-fallback',
+      nowMs,
+      wireMessageId: 'wire-fb',
+      onAssistantSentence: (s) => sentences.push(s),
+      readJournalFallback: async () => 'أهلاً بك! أنا جاهز للمساعدة.',
+    });
+
+    expect(res.source).toBe('journal_fallback');
+    expect(res.assistantText).toBe('أهلاً بك! أنا جاهز للمساعدة.');
+    expect(sentences).toEqual(['أهلاً بك!', 'أنا جاهز للمساعدة.']);
+  });
+
+  test('throws explicit AGENT_TURN_TIMEOUT instead of silently hanging or returning empty text', async () => {
+    const neverEnding = new ReadableStream<Uint8Array>({
+      start() {},
+    });
+
+    await expect(
+      consumeSessionVoiceStream({
+        stream: neverEnding,
+        turnId: 't-timeout',
+        nowMs: Date.now(),
+        wireMessageId: 'wire-to',
+        timeoutMs: 40,
+      }),
+    ).rejects.toMatchObject({
+      name: 'VoiceTurnError',
+      code: 'AGENT_TURN_TIMEOUT',
+      status: 504,
+    } satisfies Partial<VoiceTurnError>);
   });
 });

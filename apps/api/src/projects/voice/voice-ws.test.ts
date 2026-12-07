@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import {
+  bytesToUuid,
   clearHumainVoiceCache,
   uuidToBytes,
   type HumainVoiceProfile,
@@ -51,33 +52,70 @@ describe('voice-ws live config updates for HUMAIN voice, dialect, and generation
   const prevKey = process.env.HUMAIN_VOICE_API_KEY;
   const prevUrl = process.env.HUMAIN_VOICE_API_URL;
   const prevPath = process.env.HUMAIN_VOICE_API_PATH;
+  const receivedAudioHeaders: Array<{ streamId: string; isStart: boolean; isFinal: boolean; langByte: number }> = [];
 
   beforeAll(() => {
     server = Bun.serve({
       port: 0,
       fetch(req, srv) {
-        if (srv.upgrade(req, { data: {} })) return undefined;
+        if (srv.upgrade(req, { data: { expectingBinary: false, openStreams: new Map<string, number>() } })) {
+          return undefined;
+        }
         return new Response('upgrade required', { status: 426 });
       },
       websocket: {
         open(ws) {
           ws.send('0{"sid":"mock-ws","upgrades":[],"pingInterval":25000,"pingTimeout":20000}');
         },
-        message(ws, msg) {
-          if (typeof msg !== 'string') return;
-          if (msg === '40') {
-            ws.send('40{"sid":"sio-ws"}');
+        message(ws: any, msg) {
+          if (typeof msg === 'string') {
+            if (msg === '40') {
+              ws.send('40{"sid":"sio-ws"}');
+              return;
+            }
+            if (msg.startsWith('451-["audio_stream"')) {
+              ws.data.expectingBinary = true;
+              return;
+            }
+            if (msg.startsWith('42')) {
+              const [event, payload] = JSON.parse(msg.slice(2)) as [string, Record<string, unknown>];
+              if (event === 'tts') {
+                const reqId = String(payload.id);
+                const chunk = new Uint8Array(17 + 4);
+                chunk.set(uuidToBytes(reqId), 0);
+                chunk[16] = 1;
+                ws.send('451-["tts_audio",{"_placeholder":true,"num":0}]');
+                ws.send(chunk);
+              }
+            }
             return;
           }
-          if (msg.startsWith('42')) {
-            const [event, payload] = JSON.parse(msg.slice(2)) as [string, Record<string, unknown>];
-            if (event === 'tts') {
-              const reqId = String(payload.id);
-              const chunk = new Uint8Array(17 + 4);
-              chunk.set(uuidToBytes(reqId), 0);
-              chunk[16] = 1;
-              ws.send('451-["tts_audio",{"_placeholder":true,"num":0}]');
-              ws.send(chunk);
+          if (ws.data.expectingBinary) {
+            ws.data.expectingBinary = false;
+            const bytes = msg instanceof Uint8Array ? msg : new Uint8Array(msg);
+            const streamId = bytesToUuid(bytes.subarray(0, 16));
+            const flags = bytes[16]!;
+            const isStart = (flags & 1) === 1;
+            const isFinal = (flags & 2) === 2;
+            const langByte = bytes[17]!;
+            receivedAudioHeaders.push({ streamId, isStart, isFinal, langByte });
+
+            // Mirror real HUMAIN Realtime ASR strict validation:
+            // any packet for an unopened (streamId, langByte) without is_start=1 fails!
+            const openLang = ws.data.openStreams.get(streamId);
+            if (isStart) {
+              ws.data.openStreams.set(streamId, langByte);
+            } else if (openLang === undefined || openLang !== langByte) {
+              ws.send(
+                `42${JSON.stringify([
+                  'error',
+                  { id: streamId, code: 'INVALID_STREAM_FORMAT', message: 'missing is_start flag', retryable: false },
+                ])}`,
+              );
+              return;
+            }
+            if (isFinal) {
+              ws.data.openStreams.delete(streamId);
             }
           }
         },
@@ -89,6 +127,7 @@ describe('voice-ws live config updates for HUMAIN voice, dialect, and generation
   });
 
   afterEach(() => {
+    receivedAudioHeaders.length = 0;
     resetVoiceBridgeStateForTests();
     clearHumainVoiceCache();
   });
@@ -103,7 +142,7 @@ describe('voice-ws live config updates for HUMAIN voice, dialect, and generation
     else delete process.env.HUMAIN_VOICE_API_PATH;
   });
 
-  test('ready carries emotion and config frame updates language, voice_id (by UUID or label), and emotion', async () => {
+  test('ready carries emotion, config switches language mid-audio without missing is_start flag, and updates voice/emotion', async () => {
     const dummyLoaded = {
       userId: 'u-ws-1',
       row: { accountId: 'a-ws-1' },
@@ -159,7 +198,11 @@ describe('voice-ws live config updates for HUMAIN voice, dialect, and generation
     expect(ready!.voice_id).toBe('42e38a63-849a-481a-b5bf-3c1b7a985de3');
     expect(ready!.emotion).toBe('happy');
 
-    // Switch dialect/voice by label (`mul_youssef`, Egyptian `arz`) + emotion (`whisper`)
+    // Stream two PCM frames in initial `codeswitch` mode
+    voiceWsHandlers.message(ws, new Uint8Array(320));
+    voiceWsHandlers.message(ws, new Uint8Array(320));
+
+    // Switch dialect/voice by label (`mul_youssef`, Egyptian `arz`) + language (`ar`) + emotion (`whisper`)
     voiceWsHandlers.message(
       ws,
       JSON.stringify({
@@ -169,6 +212,25 @@ describe('voice-ws live config updates for HUMAIN voice, dialect, and generation
         emotion: 'whisper',
       }),
     );
+
+    // Continue streaming PCM in Arabic — must start a brand-new UUID with is_start=1 and zero errors!
+    voiceWsHandlers.message(ws, new Uint8Array(320));
+    voiceWsHandlers.message(ws, new Uint8Array(320));
+
+    for (let i = 0; i < 20 && receivedAudioHeaders.length < 5; i += 1) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+
+    expect(sent.filter((m) => m.type === 'error')).toEqual([]);
+    expect(receivedAudioHeaders).toHaveLength(5);
+    expect(receivedAudioHeaders[0]!.isStart).toBe(true);
+    expect(receivedAudioHeaders[0]!.langByte).toBe(2);
+    expect(receivedAudioHeaders[2]!.isFinal).toBe(true);
+    expect(receivedAudioHeaders[2]!.streamId).toBe(receivedAudioHeaders[0]!.streamId);
+    expect(receivedAudioHeaders[2]!.langByte).toBe(2);
+    expect(receivedAudioHeaders[3]!.isStart).toBe(true);
+    expect(receivedAudioHeaders[3]!.langByte).toBe(0);
+    expect(receivedAudioHeaders[3]!.streamId).not.toBe(receivedAudioHeaders[0]!.streamId);
 
     const updated1 = sent.filter((m) => m.type === 'config_updated').at(-1);
     expect(updated1).toEqual({
