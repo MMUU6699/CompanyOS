@@ -25,15 +25,27 @@ const WORKLET = `
         if (e.data === 'clear') { this.q = []; this.o = 0; this.p = false; this.n = 0; if (this.active) { this.active = false; this.port.postMessage('drained') } }
         else if (e.data === 'pause') { this.p = true }
         else if (e.data === 'resume') { this.rewind(); this.p = false }
-        else { this.q.push(new Int16Array(e.data)); if (!this.active) { this.active = true; this.port.postMessage('playing') } }
+        else if (e.data && typeof e.data === 'object' && e.data.type === 'marker') { this.q.push(e.data) }
+        else { this.q.push(new Int16Array(e.data)) }
       } }
     rewind() { const H = this.h.length, n = Math.min(this.n, H), at = (k) => this.h[(this.n - k) % H]
       let back = 0; for (let k = 1, quiet = 0; k <= n; k++) { quiet = Math.abs(at(k)) < 300 ? quiet + 1 : 0; if (quiet >= sampleRate * 0.16) { back = k - quiet; break } }
       if (!back) return; const r = new Int16Array(back); for (let k = 0; k < back; k++) r[k] = at(back - k)
-      if (this.q[0]) this.q[0] = this.q[0].subarray(this.o); this.o = 0; this.q.unshift(r); this.n -= back }
+      if (this.q[0] instanceof Int16Array) this.q[0] = this.q[0].subarray(this.o); this.o = 0; this.q.unshift(r); this.n -= back }
     process(_, [out]) { const o = out[0]
-      for (let k = 0; k < o.length; k++) { const h = !this.p && this.q[0]; if (!h) { o[k] = 0; continue }
-        const s = h[this.o++]; o[k] = s / 0x8000; this.h[this.n++ % this.h.length] = s; if (this.o >= h.length) { this.q.shift(); this.o = 0 } }
+      let wroteAudio = false
+      for (let k = 0; k < o.length; k++) {
+        if (this.p) { o[k] = 0; continue }
+        while (this.q[0] && !(this.q[0] instanceof Int16Array)) {
+          const m = this.q.shift()
+          if (m && m.type === 'marker') this.port.postMessage({ type: 'segment', segmentIndex: m.segmentIndex })
+        }
+        const h = this.q[0]
+        if (!h) { o[k] = 0; continue }
+        const s = h[this.o++]; o[k] = s / 0x8000; this.h[this.n++ % this.h.length] = s; wroteAudio = true
+        if (this.o >= h.length) { this.q.shift(); this.o = 0 }
+      }
+      if (wroteAudio && !this.active) { this.active = true; this.port.postMessage('playing') }
       if (this.active && !this.p && this.q.length === 0) { this.active = false; this.port.postMessage('drained') }
       return true }
   }
@@ -60,7 +72,11 @@ export interface CallAudioStart {
   onFrame: (pcm: ArrayBuffer) => void;
   /** Fires whenever the speaker AudioWorklet transitions between playing queued PCM and drained. */
   onPlaybackStateChange?: (playing: boolean) => void;
+  /** Fires at the exact AudioWorklet frame when a marked audio segment starts audible playback. */
+  onPlaybackSegmentChange?: (segmentIndex: number) => void;
 }
+
+type PendingSpeakerItem = ArrayBuffer | { type: 'marker'; segmentIndex: number };
 
 /** One call's speaker and microphone. `stop` releases both, at any point of `start`. */
 export class CallAudio {
@@ -72,7 +88,7 @@ export class CallAudio {
   private analyser?: AnalyserNode;
   private micAnalyser?: AnalyserNode;
   private speakerMuted = false;
-  private pending: ArrayBuffer[] = [];
+  private pending: PendingSpeakerItem[] = [];
   private stopped = false;
   private readonly samples = new Float32Array(512);
   private readonly micSamples = new Float32Array(512);
@@ -93,10 +109,18 @@ export class CallAudio {
     await output.audioWorklet.addModule(workletModule());
     if (this.stopped) return false;
     const speaker = new AudioWorkletNode(output, 'spk');
-    if (opts.onPlaybackStateChange) {
+    if (opts.onPlaybackStateChange || opts.onPlaybackSegmentChange) {
       speaker.port.onmessage = (event: MessageEvent<unknown>) => {
         if (event.data === 'playing') opts.onPlaybackStateChange?.(true);
         else if (event.data === 'drained') opts.onPlaybackStateChange?.(false);
+        else if (
+          event.data &&
+          typeof event.data === 'object' &&
+          (event.data as { type?: string }).type === 'segment' &&
+          typeof (event.data as { segmentIndex?: unknown }).segmentIndex === 'number'
+        ) {
+          opts.onPlaybackSegmentChange?.((event.data as { segmentIndex: number }).segmentIndex);
+        }
       };
     }
     const gain = output.createGain();
@@ -112,7 +136,10 @@ export class CallAudio {
     this.speaker = speaker;
     this.gain = gain;
     this.analyser = analyser;
-    for (const pcm of this.pending) speaker.port.postMessage(pcm, [pcm]);
+    for (const item of this.pending) {
+      if (item instanceof ArrayBuffer) speaker.port.postMessage(item, [item]);
+      else speaker.port.postMessage(item);
+    }
     this.pending = [];
     if (output.state === 'suspended') output.resume().catch(() => {});
 
@@ -152,6 +179,13 @@ export class CallAudio {
     return true;
   }
 
+  /** Marks the start of a TTS speech segment in FIFO order ahead of its PCM frames. */
+  markSegment(segmentIndex: number): void {
+    const marker = { type: 'marker' as const, segmentIndex };
+    if (this.speaker) this.speaker.port.postMessage(marker);
+    else if (!this.stopped && this.pending.length < PENDING_MAX) this.pending.push(marker);
+  }
+
   /** One frame of the voice, 16-bit mono PCM at `outRate`. */
   play(pcm: ArrayBuffer): void {
     this.resume();
@@ -160,6 +194,7 @@ export class CallAudio {
   }
 
   post(message: 'clear' | 'pause' | 'resume'): void {
+    if (message === 'clear') this.pending = [];
     this.speaker?.port.postMessage(message);
   }
 

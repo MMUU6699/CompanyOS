@@ -62,6 +62,91 @@ export interface LiveVoiceError {
   retryable: boolean;
 }
 
+export interface LiveVoiceToolActivity {
+  active: boolean;
+  toolName: string | null;
+  status: string;
+}
+
+export interface LiveVoiceAudioSegment {
+  index: number;
+  text: string;
+}
+
+export interface LiveVoiceSpokenProgress {
+  turnId: string;
+  activeSegmentIndex: number;
+  segments: LiveVoiceAudioSegment[];
+  audioDone: boolean;
+}
+
+/**
+ * Splits a live assistant transcript into the portion already being spoken
+ * (`spoken`) vs the portion that arrived as text and is queued for TTS
+ * (`queued`), without ever delaying text rendering.
+ */
+export function splitSpokenTranscript(
+  fullText: string,
+  segments: readonly LiveVoiceAudioSegment[],
+  activeSegmentIndex: number,
+  audioDone = false,
+): { spoken: string; queued: string } {
+  if (!fullText) return { spoken: '', queued: '' };
+  if (audioDone) return { spoken: fullText, queued: '' };
+  if (activeSegmentIndex < 0) return { spoken: '', queued: fullText };
+
+  const reached = segments
+    .filter((s) => s.index <= activeSegmentIndex)
+    .sort((a, b) => a.index - b.index);
+  if (reached.length === 0) return { spoken: '', queued: fullText };
+
+  let cursor = 0;
+  let matchedChars = 0;
+  for (const seg of reached) {
+    const cleanSeg = seg.text.trim();
+    if (!cleanSeg) continue;
+    const direct = fullText.indexOf(cleanSeg, cursor);
+    if (direct !== -1) {
+      cursor = direct + cleanSeg.length;
+    } else {
+      // Fallback if markdown/links were stripped during TTS sanitization:
+      // match leading word snippet, otherwise advance by segment character budget.
+      const lead = cleanSeg.slice(0, Math.min(cleanSeg.length, 18)).trim();
+      const near = lead.length >= 4 ? fullText.indexOf(lead, cursor) : -1;
+      if (near !== -1) {
+        cursor = Math.min(fullText.length, near + cleanSeg.length);
+      } else {
+        matchedChars += cleanSeg.length + 1;
+        cursor = Math.min(fullText.length, Math.max(cursor, matchedChars));
+      }
+    }
+  }
+
+  // Snap split boundary forward past trailing punctuation/spaces of the active segment.
+  while (cursor < fullText.length && /[\s.!؟?,،؛:]/.test(fullText[cursor]!)) {
+    cursor += 1;
+  }
+  return {
+    spoken: fullText.slice(0, cursor),
+    queued: fullText.slice(cursor),
+  };
+}
+
+/** Localized human-readable status label while an agent tool runs during a voice turn. */
+export function formatWebVoiceToolStatus(toolName: string | null | undefined, isAr: boolean): string {
+  const n = (toolName ?? '').toLowerCase();
+  if (/(search|tavily|exa|google|bing|duckduckgo|perplexity|web_search)/.test(n)) {
+    return isAr ? 'يبحث على الويب…' : 'Searching the web…';
+  }
+  if (/(fetch|browse|browser|open_url|scrape|crawl|http)/.test(n)) {
+    return isAr ? 'يتصفح الويب…' : 'Browsing the web…';
+  }
+  if (/(bash|shell|terminal|exec|command|code|file|read|write|edit)/.test(n)) {
+    return isAr ? 'ينفذ مهمة…' : 'Running a task…';
+  }
+  return isAr ? 'يستخدم أداة…' : 'Working…';
+}
+
 /** Upserts a live partial/final transcript item cleanly by `(role, turn_id)` with zero duplicates. */
 export function upsertLiveTranscript(
   entries: LiveVoiceTranscriptEntry[],
@@ -109,6 +194,7 @@ function resolveApiUrls(): { httpBase: string; wsOrigin: string } {
 
 const WEB_CONNECT_TIMEOUT_MS = 15_000;
 const WEB_THINKING_TIMEOUT_MS = 55_000;
+const WEB_THINKING_HARD_CAP_MS = 125_000;
 
 export function localizeWebVoiceError(code: string, fallback: string, isAr: boolean): string {
   if (!isAr) return fallback;
@@ -164,6 +250,8 @@ export function useLiveVoiceSession({
   const [emotion, setEmotionState] = useState<LiveVoiceEmotion>('neutral');
   const [voices, setVoices] = useState<LiveVoiceProfile[]>([]);
   const [transcript, setTranscript] = useState<LiveVoiceTranscriptEntry[]>([]);
+  const [activeTool, setActiveTool] = useState<LiveVoiceToolActivity | null>(null);
+  const [spokenProgress, setSpokenProgress] = useState<LiveVoiceSpokenProgress | null>(null);
   const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
   const [error, setError] = useState<LiveVoiceError | null>(null);
   const [connectedAt, setConnectedAt] = useState<number | null>(null);
@@ -184,8 +272,10 @@ export function useLiveVoiceSession({
   const callIdRef = useRef<string | null>(null);
   const speakerPlayingRef = useRef(false);
   const serverAudioDoneRef = useRef(true);
+  const activeTurnIdRef = useRef<string | null>(null);
   const connectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const thinkingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const thinkingHardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearStageTimers = useCallback(() => {
     if (connectTimerRef.current) {
@@ -195,6 +285,10 @@ export function useLiveVoiceSession({
     if (thinkingTimerRef.current) {
       clearTimeout(thinkingTimerRef.current);
       thinkingTimerRef.current = null;
+    }
+    if (thinkingHardTimerRef.current) {
+      clearTimeout(thinkingHardTimerRef.current);
+      thinkingHardTimerRef.current = null;
     }
   }, []);
 
@@ -263,26 +357,45 @@ export function useLiveVoiceSession({
       rafId = requestAnimationFrame(tick);
     };
 
-    const armThinkingWatchdog = () => {
+    const clearThinkingTimers = () => {
+      if (thinkingTimerRef.current) {
+        clearTimeout(thinkingTimerRef.current);
+        thinkingTimerRef.current = null;
+      }
+      if (thinkingHardTimerRef.current) {
+        clearTimeout(thinkingHardTimerRef.current);
+        thinkingHardTimerRef.current = null;
+      }
+    };
+
+    const handleThinkingTimeout = () => {
+      if (disposed || phaseRef.current !== 'thinking') return;
+      clearThinkingTimers();
+      setActiveTool(null);
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        try {
+          wsRef.current.send(JSON.stringify({ type: 'barge_in' }));
+        } catch {}
+      }
+      setError({
+        code: 'AGENT_TURN_TIMEOUT',
+        message: localizeWebVoiceError(
+          'AGENT_TURN_TIMEOUT',
+          'The assistant took too long to respond. Please try again.',
+          effectiveAr(),
+        ),
+        retryable: true,
+      });
+      setPhase('listening');
+    };
+
+    const armThinkingWatchdog = (resetHardCap = true) => {
       if (thinkingTimerRef.current) clearTimeout(thinkingTimerRef.current);
-      thinkingTimerRef.current = setTimeout(() => {
-        if (disposed || phaseRef.current !== 'thinking') return;
-        if (wsRef.current?.readyState === WebSocket.OPEN) {
-          try {
-            wsRef.current.send(JSON.stringify({ type: 'barge_in' }));
-          } catch {}
-        }
-        setError({
-          code: 'AGENT_TURN_TIMEOUT',
-          message: localizeWebVoiceError(
-            'AGENT_TURN_TIMEOUT',
-            'The assistant took too long to respond. Please try again.',
-            effectiveAr(),
-          ),
-          retryable: true,
-        });
-        setPhase('listening');
-      }, WEB_THINKING_TIMEOUT_MS);
+      thinkingTimerRef.current = setTimeout(handleThinkingTimeout, WEB_THINKING_TIMEOUT_MS);
+      if (resetHardCap || !thinkingHardTimerRef.current) {
+        if (thinkingHardTimerRef.current) clearTimeout(thinkingHardTimerRef.current);
+        thinkingHardTimerRef.current = setTimeout(handleThinkingTimeout, WEB_THINKING_HARD_CAP_MS);
+      }
     };
 
     const connect = async (isReconnect: boolean) => {
@@ -290,6 +403,7 @@ export function useLiveVoiceSession({
       const ar = effectiveAr();
       setError(null);
       setPermissionNotice(null);
+      setActiveTool(null);
       setPhase(isReconnect ? 'reconnecting' : 'connecting');
 
       const token = await getAuthToken().catch(() => null);
@@ -431,13 +545,9 @@ export function useLiveVoiceSession({
         if (event.data instanceof ArrayBuffer) {
           if (event.data.byteLength > 0) {
             serverAudioDoneRef.current = false;
-            if (thinkingTimerRef.current) {
-              clearTimeout(thinkingTimerRef.current);
-              thinkingTimerRef.current = null;
-            }
-            if (phaseRef.current !== 'speaking') {
-              setPhase('speaking');
-            }
+            clearThinkingTimers();
+            // Do NOT flip `phase` to `speaking` yet: `CallAudio`'s worklet
+            // fires `onPlaybackStateChange(true)` when samples actually play.
             audioRef.current?.play(event.data);
           }
           return;
@@ -492,15 +602,32 @@ export function useLiveVoiceSession({
                 onPlaybackStateChange: (playing) => {
                   speakerPlayingRef.current = playing;
                   if (playing) {
+                    clearThinkingTimers();
                     if (phaseRef.current !== 'speaking') setPhase('speaking');
-                  } else if (serverAudioDoneRef.current && phaseRef.current === 'speaking') {
-                    setPhase('listening');
+                  } else if (serverAudioDoneRef.current) {
+                    setSpokenProgress((prev) => (prev ? { ...prev, audioDone: true } : prev));
+                    if (phaseRef.current === 'speaking') {
+                      setPhase('listening');
+                    }
                     if (ws.readyState === WebSocket.OPEN) {
                       try {
                         ws.send(JSON.stringify({ type: 'playback_done' }));
                       } catch {}
                     }
+                  } else if (phaseRef.current === 'speaking') {
+                    // Audio drained between a preface and an active tool call:
+                    // return smoothly to `thinking` instead of faking `speaking`.
+                    armThinkingWatchdog(false);
+                    setPhase('thinking');
                   }
+                },
+                onPlaybackSegmentChange: (segmentIndex) => {
+                  setSpokenProgress((prev) => {
+                    if (!prev) return prev;
+                    return prev.activeSegmentIndex >= segmentIndex
+                      ? prev
+                      : { ...prev, activeSegmentIndex: segmentIndex };
+                  });
                 },
               })
               .catch(() => false);
@@ -546,35 +673,73 @@ export function useLiveVoiceSession({
             }
             return;
           }
+          case 'tool_state': {
+            const active = Boolean(msg.active);
+            const toolName = typeof msg.tool_name === 'string' && msg.tool_name ? msg.tool_name : null;
+            const status = typeof msg.status === 'string' ? msg.status : active ? 'running' : 'completed';
+            if (active) {
+              setActiveTool({ active: true, toolName, status });
+              if (!speakerPlayingRef.current) {
+                armThinkingWatchdog(false);
+                if (phaseRef.current !== 'thinking') setPhase('thinking');
+              }
+            } else {
+              setActiveTool(null);
+            }
+            return;
+          }
+          case 'audio_segment_start': {
+            const turnId = typeof msg.turn_id === 'string' ? msg.turn_id : activeTurnIdRef.current ?? '';
+            const idx = typeof msg.sentence_index === 'number' ? msg.sentence_index : 0;
+            const text = typeof msg.text === 'string' ? msg.text : '';
+            if (turnId) activeTurnIdRef.current = turnId;
+            audioRef.current?.markSegment(idx);
+            setSpokenProgress((prev) => {
+              const base =
+                prev && prev.turnId === turnId
+                  ? prev
+                  : { turnId, activeSegmentIndex: -1, segments: [], audioDone: false };
+              if (base.segments.some((s) => s.index === idx)) return base;
+              return { ...base, segments: [...base.segments, { index: idx, text }] };
+            });
+            return;
+          }
           case 'state': {
             const st = msg.state;
             if (st === 'thinking') {
+              const turnId = typeof msg.turn_id === 'string' ? msg.turn_id : `${Date.now()}`;
+              activeTurnIdRef.current = turnId;
               setError(null);
+              setActiveTool(null);
+              setSpokenProgress({ turnId, activeSegmentIndex: -1, segments: [], audioDone: false });
               serverAudioDoneRef.current = false;
-              armThinkingWatchdog();
+              armThinkingWatchdog(true);
               setPhase('thinking');
               return;
             }
             if (st === 'speaking') {
-              if (thinkingTimerRef.current) {
-                clearTimeout(thinkingTimerRef.current);
-                thinkingTimerRef.current = null;
+              // Speaking is driven strictly by actual audio playback in `CallAudio`.
+              // Only honour this frame if audio is already playing; otherwise stay
+              // in `thinking` until the first PCM samples reach the speaker.
+              if (speakerPlayingRef.current && phaseRef.current !== 'speaking') {
+                clearThinkingTimers();
+                setPhase('speaking');
               }
-              setPhase('speaking');
               return;
             }
             if (st === 'listening') {
-              if (thinkingTimerRef.current) {
-                clearTimeout(thinkingTimerRef.current);
-                thinkingTimerRef.current = null;
-              }
+              clearThinkingTimers();
+              setActiveTool(null);
+              serverAudioDoneRef.current = true;
               // Keep `speaking` active until the browser speaker AudioWorklet actually drains.
               if (speakerPlayingRef.current) return;
+              setSpokenProgress((prev) => (prev ? { ...prev, audioDone: true } : prev));
               setPhase('listening');
               return;
             }
             if (st === 'error') {
               clearStageTimers();
+              setActiveTool(null);
               setPhase('error');
             }
             return;
@@ -584,27 +749,41 @@ export function useLiveVoiceSession({
             const text = typeof msg.text === 'string' ? msg.text : '';
             const turnId = typeof msg.turn_id === 'string' ? msg.turn_id : `${Date.now()}`;
             const isFinal = Boolean(msg.is_final);
+            if (role === 'assistant') {
+              activeTurnIdRef.current = turnId;
+              if (phaseRef.current === 'thinking') {
+                armThinkingWatchdog(false);
+              }
+              setSpokenProgress((prev) => {
+                if (prev && prev.turnId === turnId) return prev;
+                return { turnId, activeSegmentIndex: -1, segments: [], audioDone: false };
+              });
+            }
             setTranscript((prev) => upsertLiveTranscript(prev, { role, turnId, text, isFinal }));
             return;
           }
           case 'audio_end': {
             serverAudioDoneRef.current = true;
-            if (!speakerPlayingRef.current && phaseRef.current === 'speaking') {
-              setPhase('listening');
+            if (!speakerPlayingRef.current) {
+              setSpokenProgress((prev) => (prev ? { ...prev, audioDone: true } : prev));
+              if (phaseRef.current === 'speaking') {
+                setPhase('listening');
+              }
             }
             return;
           }
           case 'audio_clear': {
             speakerPlayingRef.current = false;
             serverAudioDoneRef.current = true;
+            setActiveTool(null);
+            setSpokenProgress((prev) => (prev ? { ...prev, audioDone: true } : prev));
             audioRef.current?.post('clear');
             return;
           }
           case 'permission_required': {
-            if (thinkingTimerRef.current) {
-              clearTimeout(thinkingTimerRef.current);
-              thinkingTimerRef.current = null;
-            }
+            clearThinkingTimers();
+            setActiveTool(null);
+            serverAudioDoneRef.current = true;
             const notice =
               typeof msg.message === 'string'
                 ? msg.message
@@ -612,10 +791,15 @@ export function useLiveVoiceSession({
                   ? 'مطلوب تأكيدك في الدردشة للمتابعة.'
                   : 'Your approval is needed in the chat.';
             setPermissionNotice(notice);
+            if (phaseRef.current === 'thinking') {
+              setPhase('listening');
+            }
             return;
           }
           case 'error': {
             clearStageTimers();
+            setActiveTool(null);
+            serverAudioDoneRef.current = true;
             const code = typeof msg.code === 'string' ? msg.code : 'VOICE_ERROR';
             const rawMsg = typeof msg.message === 'string' ? msg.message : 'Voice call encountered an error.';
             const retryable = Boolean(msg.retryable);
@@ -633,6 +817,7 @@ export function useLiveVoiceSession({
           }
           case 'closed': {
             teardownTransport(false);
+            setActiveTool(null);
             setPhase('ended');
             return;
           }
@@ -643,6 +828,7 @@ export function useLiveVoiceSession({
         if (disposed || wsRef.current !== ws) return;
         const wasLive = phaseRef.current === 'listening' || phaseRef.current === 'thinking' || phaseRef.current === 'speaking';
         teardownTransport(false);
+        setActiveTool(null);
         if (ev.code === 1000 || ev.code === 4402 || ev.code === 4401) {
           if (phaseRef.current !== 'error' && phaseRef.current !== 'permission_denied') {
             setPhase('ended');
@@ -711,14 +897,17 @@ export function useLiveVoiceSession({
 
   const interrupt = useCallback(() => {
     audioRef.current?.resume();
+    clearStageTimers();
     speakerPlayingRef.current = false;
     serverAudioDoneRef.current = true;
+    setActiveTool(null);
+    setSpokenProgress((prev) => (prev ? { ...prev, audioDone: true } : prev));
     audioRef.current?.post('clear');
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'barge_in' }));
     }
     setPhase('listening');
-  }, []);
+  }, [clearStageTimers]);
 
   const setLanguage = useCallback((next: LiveVoiceLanguage) => {
     audioRef.current?.resume();
@@ -760,6 +949,7 @@ export function useLiveVoiceSession({
     callIdRef.current = null;
     audioRef.current?.stop();
     audioRef.current = null;
+    setActiveTool(null);
     if (wsRef.current) {
       try {
         if (wsRef.current.readyState === WebSocket.OPEN) {
@@ -791,6 +981,8 @@ export function useLiveVoiceSession({
     setEmotion,
     voices,
     transcript,
+    activeTool,
+    spokenProgress,
     permissionNotice,
     error,
     connectedAt,

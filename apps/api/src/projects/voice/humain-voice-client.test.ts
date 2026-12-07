@@ -31,6 +31,8 @@ import {
   createVoiceCall,
   endVoiceCall,
   extractAssistantTextFromBlocks,
+  extractNextSpeechChunk,
+  extractToolActivityFromBlocks,
   getActiveVoiceCall,
   resetVoiceBridgeStateForTests,
 } from './session-voice-bridge';
@@ -740,5 +742,103 @@ describe('consumeSessionVoiceStream (v2 wrapped SSE envelopes, multi-step turns,
       code: 'AGENT_TURN_TIMEOUT',
       status: 504,
     } satisfies Partial<VoiceTurnError>);
+  });
+
+  test('extractNextSpeechChunk flushes early on first clause or word boundary while keeping later chunks sentence-sized', () => {
+    expect(extractNextSpeechChunk('أهلاً بك يا صديقي، كيف حالك', true)).toEqual({
+      chunk: 'أهلاً بك يا صديقي،',
+      consumed: 18,
+    });
+    expect(extractNextSpeechChunk('Sure thing, I checked the logs', true)).toEqual({
+      chunk: 'Sure thing,',
+      consumed: 11,
+    });
+    // Subsequent chunks do NOT split on short commas; they wait for full sentences.
+    expect(extractNextSpeechChunk('Sure thing, I checked the logs', false)).toBeNull();
+    // Unpunctuated long opening splits on a clean word boundary at 48-64 chars.
+    const longOpening = 'هذه جملة عربية طويلة جدا بلا أي علامات ترقيم في بدايتها ولكن يجب نطقها بسرعة';
+    const split = extractNextSpeechChunk(longOpening, true);
+    expect(split).not.toBeNull();
+    expect(split!.chunk.length).toBeGreaterThanOrEqual(28);
+    expect(split!.chunk.length).toBeLessThanOrEqual(64);
+    // Bare numbered list prefix does not flush prematurely.
+    expect(extractNextSpeechChunk('1. مرحباً', true)).toBeNull();
+  });
+
+  test('tracks web_search tool lifecycle, ignores intermediate kortix.turn while tool runs, and resets inactivity timer on progress', async () => {
+    const nowMs = Date.now();
+    const isoNow = new Date(nowMs + 10).toISOString();
+    const enc = new TextEncoder();
+    const activities: Array<{ active: boolean; toolName: string | null; status: string }> = [];
+
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const push = (event: string, data: unknown) => {
+          controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+        };
+        push('kortix.hello', { channel: 'runtime', type: 'kortix.hello', head_seq: 1 });
+        push('session.status', { channel: 'runtime', type: 'session.status', seq: 2, payload: { status: { type: 'busy' } } });
+        await new Promise((r) => setTimeout(r, 35));
+        push('log.message', {
+          channel: 'runtime',
+          type: 'log.message',
+          seq: 3,
+          payload: {
+            message: {
+              message_id: 'step_search',
+              role: 'assistant',
+              kind: 'turn',
+              status: 'complete',
+              finish: 'tool_calls',
+              created_at: isoNow,
+              blocks: [{ id: 'tc_web', type: 'tool_call', name: 'web_search', status: 'running' }],
+            },
+          },
+        });
+        // Intermediate kortix.turn while toolInFlight must NOT terminate the turn early!
+        push('kortix.turn', { channel: 'runtime', type: 'kortix.turn', seq: 4, payload: {} });
+        await new Promise((r) => setTimeout(r, 35));
+        push('session.status', { channel: 'runtime', type: 'session.status', seq: 5, payload: { status: 'busy' } });
+        await new Promise((r) => setTimeout(r, 35));
+        push('log.message', {
+          channel: 'runtime',
+          type: 'log.message',
+          seq: 6,
+          payload: {
+            message: {
+              message_id: 'step_final',
+              role: 'assistant',
+              kind: 'turn',
+              status: 'complete',
+              finish: 'stop',
+              created_at: isoNow,
+              blocks: [{ id: 'txt_final', type: 'text', text: 'الطقس اليوم معتدل ومشمس.' }],
+            },
+          },
+        });
+        controller.close();
+      },
+    });
+
+    // Total elapsed (~105 ms) > timeoutMs (65 ms), yet succeeds because each frame resets inactivity!
+    const res = await consumeSessionVoiceStream({
+      stream,
+      turnId: 't-web-search',
+      nowMs,
+      wireMessageId: 'wire-search',
+      timeoutMs: 65,
+      maxDurationMs: 2_000,
+      onToolActivity: (a) => activities.push(a),
+    });
+
+    expect(res.assistantText).toBe('الطقس اليوم معتدل ومشمس.');
+    expect(res.toolCallsSeen).toBe(1);
+    expect(activities[0]).toEqual({ active: true, toolName: 'web_search', status: 'running' });
+    expect(activities.at(-1)).toEqual({ active: false, toolName: null, status: 'completed' });
+    expect(extractToolActivityFromBlocks([{ type: 'tool_call', name: 'web_search', status: 'failed' }])).toEqual({
+      active: false,
+      toolName: 'web_search',
+      status: 'error',
+    });
   });
 });

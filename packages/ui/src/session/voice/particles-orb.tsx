@@ -276,6 +276,7 @@ export function ParticlesOrb({
   onClick,
   ariaLabel,
 }: ParticlesOrbProps) {
+  const safeSize = Math.max(120, Math.round(Number.isFinite(size) ? size : 240));
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<ParticlesOrbState>(state);
   stateRef.current = state;
@@ -287,8 +288,8 @@ export function ParticlesOrb({
     if (!ctx) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(size * dpr);
-    canvas.height = Math.round(size * dpr);
+    canvas.width = Math.round(safeSize * dpr);
+    canvas.height = Math.round(safeSize * dpr);
 
     const reducedMotion =
       typeof window.matchMedia === 'function' &&
@@ -327,9 +328,9 @@ export function ParticlesOrb({
       rotY += dt * (params.rotSpeed + lvl * 0.45);
       rotX = 0.28 + Math.sin(time * 0.35) * 0.14;
 
-      const cx = (size * dpr) / 2;
-      const cy = (size * dpr) / 2;
-      const baseRadius = size * dpr * 0.285;
+      const cx = (safeSize * dpr) / 2;
+      const cy = (safeSize * dpr) / 2;
+      const baseRadius = safeSize * dpr * 0.285;
       const fov = 3.2;
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -473,15 +474,16 @@ export function ParticlesOrb({
       cancelAnimationFrame(rafId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [size, dark, levelRef]);
+  }, [safeSize, dark, levelRef]);
 
   return (
     <canvas
       ref={canvasRef}
+      data-testid="live-voice-orb-canvas"
       onClick={onClick}
       role={onClick ? 'button' : 'img'}
       aria-label={ariaLabel ?? `Voice orb ${state}`}
-      style={{ width: size, height: size }}
+      style={{ width: safeSize, height: safeSize, flexShrink: 0 }}
       className={className}
     />
   );

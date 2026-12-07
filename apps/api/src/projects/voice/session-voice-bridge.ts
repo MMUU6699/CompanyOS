@@ -28,7 +28,8 @@ import type { HumainVoiceProfile, VoiceEmotion, VoiceLanguage } from './humain-v
 export const VOICE_MAX_CALL_DURATION_MS = 30 * 60_000; // 30 minutes
 export const VOICE_IDLE_TIMEOUT_MS = 3 * 60_000; // 3 minutes without speech/activity
 export const VOICE_WS_TICKET_TTL_MS = 60_000; // 60 s single-use ticket
-export const VOICE_TURN_TIMEOUT_MS = 45_000; // 45 s bounded deadline per agent turn
+export const VOICE_TURN_TIMEOUT_MS = 45_000; // 45 s inactivity deadline per agent turn
+export const VOICE_TURN_MAX_DURATION_MS = 120_000; // 120 s absolute hard cap (covers multi-step web search tools)
 export const VOICE_MAX_TURN_AUDIO_BYTES = 8 * 1024 * 1024; // 8 MiB per HTTP clip
 export const VOICE_START_RATE_LIMIT_PER_MIN = 12;
 
@@ -242,14 +243,22 @@ export function endVoiceCall(callId: string, reason = 'ended'): boolean {
 
 // ─── Real Kortix Session Execution Bridge ────────────────────────────────────
 
+export interface VoiceToolActivity {
+  active: boolean;
+  toolName: string | null;
+  status: 'running' | 'completed' | 'error';
+}
+
 export interface RunVoiceSessionTurnParams {
   call: ActiveVoiceCall;
   turnId: string;
   userText: string;
   signal?: AbortSignal;
   timeoutMs?: number;
+  maxDurationMs?: number;
   onAssistantDelta?: (fullText: string, delta: string) => void;
   onAssistantSentence?: (sentence: string) => void;
+  onToolActivity?: (activity: VoiceToolActivity) => void;
   onPermissionRequired?: (message: string) => void;
 }
 
@@ -259,6 +268,9 @@ export interface RunVoiceSessionTurnResult {
   awaitingApproval: boolean;
   approvalMessage?: string;
   source?: 'sse' | 'journal_fallback';
+  firstDeltaMs?: number | null;
+  firstTtsEnqueueMs?: number | null;
+  toolCallsSeen?: number;
 }
 
 export class VoiceTurnError extends Error {
@@ -297,6 +309,130 @@ function parseTimestampMs(raw: unknown, fallback: number): number {
     if (Number.isFinite(parsed)) return parsed;
   }
   return fallback;
+}
+
+/**
+ * Extracts the next speakable chunk from streaming `unspoken` text.
+ *
+ * For the first chunk (`isFirstChunk === true`), emits aggressively at the
+ * earliest natural clause boundary (Arabic/English comma, semicolon, colon,
+ * dash) once >= 10 chars and >= 2 words are present, or on a clean word
+ * boundary at 48–64 chars when no punctuation has arrived yet. Subsequent
+ * chunks prefer full sentence boundaries for natural prosody.
+ */
+export function extractNextSpeechChunk(
+  unspoken: string,
+  isFirstChunk: boolean,
+): { chunk: string; consumed: number } | null {
+  if (!unspoken) return null;
+
+  const strongRe = /[.!?؟\n](?:\s|$)/g;
+  let m: RegExpExecArray | null;
+  while ((m = strongRe.exec(unspoken)) !== null) {
+    const end = m.index + 1;
+    const candidate = unspoken.slice(0, end).trim();
+    if (/[\p{L}]/u.test(candidate) && candidate.length >= 2) {
+      return { chunk: candidate, consumed: end };
+    }
+  }
+
+  if (isFirstChunk) {
+    const clauseRe = /[،,؛;:—–](?:\s|$)/g;
+    while ((m = clauseRe.exec(unspoken)) !== null) {
+      const end = m.index + 1;
+      const candidate = unspoken.slice(0, end).trim();
+      const words = candidate.split(/\s+/).filter(Boolean);
+      if (candidate.length >= 10 && words.length >= 2 && /[\p{L}]/u.test(candidate)) {
+        return { chunk: candidate, consumed: end };
+      }
+    }
+    if (unspoken.length >= 48) {
+      const slice = unspoken.slice(0, Math.min(unspoken.length, 64));
+      const lastSpace = slice.lastIndexOf(' ');
+      if (lastSpace >= 28) {
+        const candidate = slice.slice(0, lastSpace).trim();
+        if (/[\p{L}]/u.test(candidate)) {
+          return { chunk: candidate, consumed: lastSpace + 1 };
+        }
+      }
+    }
+    return null;
+  }
+
+  if (unspoken.length >= 90) {
+    const clauseRe = /[،,؛;:—–](?:\s|$)/g;
+    while ((m = clauseRe.exec(unspoken)) !== null) {
+      const end = m.index + 1;
+      if (end >= 45) {
+        const candidate = unspoken.slice(0, end).trim();
+        if (/[\p{L}]/u.test(candidate)) {
+          return { chunk: candidate, consumed: end };
+        }
+      }
+    }
+  }
+
+  if (unspoken.length >= 160) {
+    const slice = unspoken.slice(0, 160);
+    const lastSpace = slice.lastIndexOf(' ');
+    if (lastSpace >= 80) {
+      const candidate = slice.slice(0, lastSpace).trim();
+      if (/[\p{L}]/u.test(candidate)) {
+        return { chunk: candidate, consumed: lastSpace + 1 };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Extracts active/completed tool activity from a `log.message` blocks array
+ * so live voice clients can show accurate working state (e.g. searching the
+ * web) without ever hiding or remounting the visualizer.
+ */
+export function extractToolActivityFromBlocks(blocks: unknown): VoiceToolActivity | null {
+  if (!Array.isArray(blocks)) return null;
+  let lastToolName: string | null = null;
+  let anyRunning = false;
+  let anyError = false;
+  let sawAnyTool = false;
+
+  for (const raw of blocks) {
+    if (!raw || typeof raw !== 'object') continue;
+    const b = raw as Record<string, unknown>;
+    const type = typeof b.type === 'string' ? b.type : '';
+    if (type !== 'tool_call' && type !== 'tool' && type !== 'tool-invocation' && type !== 'tool_use') {
+      continue;
+    }
+    sawAnyTool = true;
+    const name =
+      (typeof b.name === 'string' && b.name.trim()) ||
+      (typeof b.tool === 'string' && b.tool.trim()) ||
+      (typeof b.tool_name === 'string' && b.tool_name.trim()) ||
+      null;
+    if (name) lastToolName = name;
+    const rawStatus = (
+      typeof b.status === 'string' ? b.status : typeof b.state === 'string' ? b.state : ''
+    ).toLowerCase();
+    if (
+      !rawStatus ||
+      rawStatus === 'pending' ||
+      rawStatus === 'running' ||
+      rawStatus === 'in_progress' ||
+      rawStatus === 'calling' ||
+      rawStatus === 'started'
+    ) {
+      anyRunning = true;
+    } else if (rawStatus === 'error' || rawStatus === 'failed') {
+      anyError = true;
+    }
+  }
+
+  if (!sawAnyTool) return null;
+  if (anyRunning) return { active: true, toolName: lastToolName, status: 'running' };
+  if (anyError) return { active: false, toolName: lastToolName, status: 'error' };
+  return { active: false, toolName: lastToolName, status: 'completed' };
 }
 
 /**
@@ -401,9 +537,11 @@ export interface ConsumeSessionVoiceStreamParams {
   wireMessageId: string;
   preTurnMaxSeq?: number | null;
   timeoutMs?: number;
+  maxDurationMs?: number;
   signal?: AbortSignal;
   onAssistantDelta?: (fullText: string, delta: string) => void;
   onAssistantSentence?: (sentence: string) => void;
+  onToolActivity?: (activity: VoiceToolActivity) => void;
   onPermissionRequired?: (message: string) => void;
   readJournalFallback?: () => Promise<string>;
 }
@@ -411,17 +549,19 @@ export interface ConsumeSessionVoiceStreamParams {
 /**
  * Consumes a v2 `openSessionEventStream` SSE stream for a single live voice
  * turn, unwrapping `runtime`/`control` envelopes, accumulating multi-step
- * assistant text blocks, enforcing an explicit bounded timeout, and falling
- * back to persisted journal rows when a turn settles before streaming deltas
- * arrive.
+ * assistant text blocks, tracking tool activity, enforcing bounded inactivity
+ * + hard-cap timeouts, and falling back to persisted journal rows when a turn
+ * settles before streaming deltas arrive.
  */
 export async function consumeSessionVoiceStream(
   params: ConsumeSessionVoiceStreamParams,
 ): Promise<RunVoiceSessionTurnResult> {
   const reader = params.stream.getReader();
   const decoder = new TextDecoder();
-  const timeoutMs = params.timeoutMs ?? VOICE_TURN_TIMEOUT_MS;
+  const inactivityTimeoutMs = params.timeoutMs ?? VOICE_TURN_TIMEOUT_MS;
+  const maxDurationMs = params.maxDurationMs ?? Math.max(inactivityTimeoutMs * 2, VOICE_TURN_MAX_DURATION_MS);
   const preTurnMaxSeq = params.preTurnMaxSeq ?? null;
+  const streamStartMs = Date.now();
 
   let sseBuffer = '';
   let liveAfterSeq: number | null = null;
@@ -431,21 +571,44 @@ export async function consumeSessionVoiceStream(
   const messageExcludedBlocks = new Map<string, Set<string>>();
   let activeAssistantMsgId: string | null = null;
   let spokenLength = 0;
+  let emittedChunkCount = 0;
   let lastFullText = '';
+  let firstDeltaMs: number | null = null;
+  let firstTtsEnqueueMs: number | null = null;
   let awaitingApproval = false;
   let approvalMessage: string | undefined;
   let assistantError: string | null = null;
   let sawAssistantActivity = false;
   let sawTurnWorking = false;
+  let toolInFlight = false;
+  let toolCallsSeen = 0;
+  let lastToolActivityKey = '';
   let turnSettled = false;
   let timedOut = false;
   let finished = false;
 
-  const deadlineTimer = setTimeout(() => {
+  const triggerTimeout = () => {
     timedOut = true;
     finished = true;
     void reader.cancel('turn_timeout').catch(() => {});
-  }, timeoutMs);
+  };
+
+  let inactivityTimer = setTimeout(triggerTimeout, inactivityTimeoutMs);
+  const hardCapTimer = setTimeout(triggerTimeout, maxDurationMs);
+
+  const touchActivity = () => {
+    if (finished || timedOut) return;
+    clearTimeout(inactivityTimer);
+    inactivityTimer = setTimeout(triggerTimeout, inactivityTimeoutMs);
+  };
+
+  const emitToolActivity = (activity: VoiceToolActivity) => {
+    const key = `${activity.active ? 1 : 0}:${activity.toolName ?? ''}:${activity.status}`;
+    if (key === lastToolActivityKey) return;
+    lastToolActivityKey = key;
+    if (activity.active) toolCallsSeen += 1;
+    params.onToolActivity?.(activity);
+  };
 
   const onAbort = () => {
     finished = true;
@@ -466,18 +629,24 @@ export async function consumeSessionVoiceStream(
 
   const emitProgress = (fullText: string, deltaText: string) => {
     if (!fullText) return;
+    if (firstDeltaMs === null) {
+      firstDeltaMs = Math.max(0, Date.now() - streamStartMs);
+    }
     lastFullText = fullText;
     params.onAssistantDelta?.(fullText, deltaText);
-    // Stream completed sentences incrementally to TTS while the agent talks.
+    // Stream completed clauses/sentences incrementally to TTS while the agent talks.
     let progressed = true;
     while (progressed) {
       progressed = false;
       const unspoken = fullText.slice(spokenLength);
-      const boundary = unspoken.search(/[.!?؟\n](?:\s|$)/);
-      if (boundary !== -1) {
-        const sentence = unspoken.slice(0, boundary + 1).trim();
-        spokenLength += boundary + 1;
-        if (sentence) params.onAssistantSentence?.(sentence);
+      const next = extractNextSpeechChunk(unspoken, emittedChunkCount === 0);
+      if (next) {
+        spokenLength += next.consumed;
+        emittedChunkCount += 1;
+        if (firstTtsEnqueueMs === null) {
+          firstTtsEnqueueMs = Math.max(0, Date.now() - streamStartMs);
+        }
+        params.onAssistantSentence?.(next.chunk);
         progressed = true;
       }
     }
@@ -524,6 +693,9 @@ export async function consumeSessionVoiceStream(
 
     if (type === 'question.asked' || type === 'permission.asked') {
       if (isHistoricalReplay) return;
+      touchActivity();
+      toolInFlight = false;
+      emitToolActivity({ active: false, toolName: null, status: 'completed' });
       awaitingApproval = true;
       const firstQuestion =
         Array.isArray(body.questions) &&
@@ -567,8 +739,27 @@ export async function consumeSessionVoiceStream(
         if (createdAtMs < params.nowMs - 5_000 && !sawTurnWorking) return;
       }
 
+      touchActivity();
       activeAssistantMsgId = msgId;
       sawAssistantActivity = true;
+
+      const toolActivity = extractToolActivityFromBlocks(msg.blocks);
+      const status = typeof msg.status === 'string' ? msg.status : '';
+      const finishReason = typeof msg.finish === 'string' ? msg.finish : null;
+
+      if (toolActivity) {
+        if (toolActivity.active || finishReason === 'tool_calls') {
+          toolInFlight = true;
+          emitToolActivity({ active: true, toolName: toolActivity.toolName, status: 'running' });
+        } else {
+          toolInFlight = false;
+          emitToolActivity(toolActivity);
+        }
+      } else if (toolInFlight && status === 'streaming') {
+        // Post-tool assistant text step started streaming.
+        toolInFlight = false;
+        emitToolActivity({ active: false, toolName: null, status: 'completed' });
+      }
 
       const { textBlockIds, excludedBlockIds } = extractAssistantTextFromBlocks(msg.blocks);
       messageAllowedBlocks.set(msgId, textBlockIds);
@@ -593,18 +784,20 @@ export async function consumeSessionVoiceStream(
         emitProgress(combined, delta);
       }
 
-      const status = typeof msg.status === 'string' ? msg.status : '';
-      const finishReason = typeof msg.finish === 'string' ? msg.finish : null;
       if (status === 'error') {
         const errObj = msg.error && typeof msg.error === 'object' ? (msg.error as Record<string, unknown>) : null;
         assistantError =
           (errObj && typeof errObj.message === 'string' && errObj.message.trim()) ||
           'The assistant encountered an error while responding.';
+        toolInFlight = false;
+        emitToolActivity({ active: false, toolName: toolActivity?.toolName ?? null, status: 'error' });
         turnSettled = true;
         finished = true;
         return;
       }
       if (status === 'aborted' || status === 'interrupted') {
+        toolInFlight = false;
+        emitToolActivity({ active: false, toolName: null, status: 'completed' });
         turnSettled = true;
         finished = true;
         return;
@@ -613,10 +806,14 @@ export async function consumeSessionVoiceStream(
         // Multi-step tool calls emit an intermediate completed assistant step
         // with `finish: 'tool_calls'`; keep listening for the final prose step.
         if (finishReason === 'tool_calls') {
+          toolInFlight = true;
+          emitToolActivity({ active: true, toolName: toolActivity?.toolName ?? null, status: 'running' });
           activeAssistantMsgId = null;
           return;
         }
         if (finishReason === 'stop' || finishReason === 'length' || combined.length > 0) {
+          toolInFlight = false;
+          emitToolActivity({ active: false, toolName: null, status: 'completed' });
           turnSettled = true;
           finished = true;
         }
@@ -642,6 +839,11 @@ export async function consumeSessionVoiceStream(
         return;
       }
 
+      touchActivity();
+      if (toolInFlight) {
+        toolInFlight = false;
+        emitToolActivity({ active: false, toolName: null, status: 'completed' });
+      }
       activeAssistantMsgId = msgId;
       sawAssistantActivity = true;
       const blockMap = ensureMessageBucket(msgId);
@@ -651,12 +853,21 @@ export async function consumeSessionVoiceStream(
       return;
     }
 
-    if (type === 'log.status') {
+    if (type === 'log.status' || type === 'session.status') {
       if (isHistoricalReplay) return;
-      const st = typeof body.status === 'string' ? body.status : '';
-      if (st === 'busy' || st === 'retry') {
+      const rawStatus = body.status;
+      const st =
+        typeof rawStatus === 'string'
+          ? rawStatus
+          : rawStatus && typeof rawStatus === 'object' && typeof (rawStatus as Record<string, unknown>).type === 'string'
+            ? String((rawStatus as Record<string, unknown>).type)
+            : '';
+      if (st === 'busy' || st === 'retry' || st === 'working' || st === 'running') {
+        touchActivity();
         sawTurnWorking = true;
       } else if (st === 'idle' && (sawAssistantActivity || sawTurnWorking)) {
+        toolInFlight = false;
+        emitToolActivity({ active: false, toolName: null, status: 'completed' });
         turnSettled = true;
         finished = true;
       }
@@ -665,6 +876,10 @@ export async function consumeSessionVoiceStream(
 
     if (type === 'kortix.turn') {
       if (isHistoricalReplay) return;
+      if (toolInFlight) {
+        touchActivity();
+        return;
+      }
       if (sawAssistantActivity || sawTurnWorking) {
         turnSettled = true;
         finished = true;
@@ -678,8 +893,11 @@ export async function consumeSessionVoiceStream(
         body.state === 'working' ||
         (body.working !== false && Array.isArray(body.turns) && body.turns.length > 0);
       if (working) {
+        touchActivity();
         sawTurnWorking = true;
       } else if (body.working === false && (sawAssistantActivity || sawTurnWorking)) {
+        toolInFlight = false;
+        emitToolActivity({ active: false, toolName: null, status: 'completed' });
         turnSettled = true;
         finished = true;
       }
@@ -717,7 +935,8 @@ export async function consumeSessionVoiceStream(
       }
     }
   } finally {
-    clearTimeout(deadlineTimer);
+    clearTimeout(inactivityTimer);
+    clearTimeout(hardCapTimer);
     params.signal?.removeEventListener('abort', onAbort);
     try {
       await reader.cancel('voice_turn_done');
@@ -756,6 +975,10 @@ export async function consumeSessionVoiceStream(
   const trailing = lastFullText.slice(spokenLength).trim();
   if (trailing && !params.signal?.aborted) {
     spokenLength = lastFullText.length;
+    emittedChunkCount += 1;
+    if (firstTtsEnqueueMs === null) {
+      firstTtsEnqueueMs = Math.max(0, Date.now() - streamStartMs);
+    }
     params.onAssistantSentence?.(trailing);
   }
 
@@ -766,6 +989,9 @@ export async function consumeSessionVoiceStream(
       awaitingApproval,
       approvalMessage,
       source,
+      firstDeltaMs,
+      firstTtsEnqueueMs,
+      toolCallsSeen,
     };
   }
 
@@ -795,6 +1021,9 @@ export async function consumeSessionVoiceStream(
     awaitingApproval,
     approvalMessage,
     source,
+    firstDeltaMs,
+    firstTtsEnqueueMs,
+    toolCallsSeen,
   };
 }
 
@@ -892,12 +1121,14 @@ export async function runSessionVoiceTurn(
     wireMessageId,
     preTurnMaxSeq,
     timeoutMs: params.timeoutMs,
+    maxDurationMs: params.maxDurationMs,
     signal: params.signal,
     onAssistantDelta: (fullText, delta) => {
       if (firstDeltaMs === null) firstDeltaMs = Date.now() - nowMs;
       params.onAssistantDelta?.(fullText, delta);
     },
     onAssistantSentence: params.onAssistantSentence,
+    onToolActivity: params.onToolActivity,
     onPermissionRequired: params.onPermissionRequired,
     readJournalFallback: () => readAssistantTurnTextFromJournal(call.sessionId, preTurnMaxSeq, nowMs),
   });
@@ -909,6 +1140,8 @@ export async function runSessionVoiceTurn(
     agent: call.agentName,
     source: result.source,
     firstDeltaMs,
+    firstTtsEnqueueMs: result.firstTtsEnqueueMs ?? null,
+    toolCallsSeen: result.toolCallsSeen ?? 0,
     totalMs: Date.now() - nowMs,
     replyChars: result.assistantText.length,
     awaitingApproval: result.awaitingApproval,

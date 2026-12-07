@@ -5,8 +5,10 @@ import {
   createFibonacciParticles,
 } from './particles-orb';
 import {
+  formatWebVoiceToolStatus,
   localizeWebVoiceError,
   mapPhaseToOrbState,
+  splitSpokenTranscript,
   upsertLiveTranscript,
 } from './use-live-voice-session';
 
@@ -73,5 +75,44 @@ describe('Web Live Voice ParticlesOrb & session transcript reducer', () => {
     });
     expect(entries).toHaveLength(2);
     expect(entries[1]!.text).toBe('Checking now — everything is healthy.');
+  });
+
+  test('splits arrived-and-queued assistant text vs currently spoken segments accurately', () => {
+    const full = 'أهلاً بك يا صديقي، تم فحص الموقع بنجاح. هل تريد المتابعة؟';
+    const segments = [
+      { index: 0, text: 'أهلاً بك يا صديقي،' },
+      { index: 1, text: 'تم فحص الموقع بنجاح.' },
+      { index: 2, text: 'هل تريد المتابعة؟' },
+    ];
+
+    // Before playback starts, full text is visible immediately as queued.
+    expect(splitSpokenTranscript(full, segments, -1, false)).toEqual({
+      spoken: '',
+      queued: full,
+    });
+
+    // When segment 0 begins audible playback, only segment 0 is marked spoken.
+    const at0 = splitSpokenTranscript(full, segments, 0, false);
+    expect(at0.spoken.trim()).toBe('أهلاً بك يا صديقي،');
+    expect(at0.queued.trim()).toBe('تم فحص الموقع بنجاح. هل تريد المتابعة؟');
+
+    // When segment 1 begins audible playback, segments 0 + 1 are spoken.
+    const at1 = splitSpokenTranscript(full, segments, 1, false);
+    expect(at1.spoken.trim()).toBe('أهلاً بك يا صديقي، تم فحص الموقع بنجاح.');
+    expect(at1.queued.trim()).toBe('هل تريد المتابعة؟');
+
+    // Once audio finishes, entire reply is spoken with zero queued remainder.
+    expect(splitSpokenTranscript(full, segments, 1, true)).toEqual({
+      spoken: full,
+      queued: '',
+    });
+  });
+
+  test('formats web search and tool statuses cleanly in Arabic and English', () => {
+    expect(formatWebVoiceToolStatus('web_search', true)).toBe('يبحث على الويب…');
+    expect(formatWebVoiceToolStatus('web_search', false)).toBe('Searching the web…');
+    expect(formatWebVoiceToolStatus('fetch_url', true)).toBe('يتصفح الويب…');
+    expect(formatWebVoiceToolStatus('bash', false)).toBe('Running a task…');
+    expect(formatWebVoiceToolStatus(null, true)).toBe('يستخدم أداة…');
   });
 });

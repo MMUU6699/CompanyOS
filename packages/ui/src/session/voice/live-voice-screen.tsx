@@ -26,6 +26,8 @@ import { callTime } from './call-ring';
 import { ParticlesOrb } from './particles-orb';
 import {
   LIVE_VOICE_EMOTIONS,
+  formatWebVoiceToolStatus,
+  splitSpokenTranscript,
   useLiveVoiceSession,
   type LiveVoiceEmotion,
   type LiveVoicePhase,
@@ -149,9 +151,11 @@ export function LiveVoiceScreen({ projectId, sessionId, agent, onClose }: LiveVo
       ? uiAr
         ? 'الميكروفون مكتوم'
         : 'Muted'
-      : uiAr
-        ? PHASE_LABELS[voice.phase].ar
-        : PHASE_LABELS[voice.phase].en;
+      : voice.phase === 'thinking' && voice.activeTool?.active
+        ? formatWebVoiceToolStatus(voice.activeTool.toolName, uiAr)
+        : uiAr
+          ? PHASE_LABELS[voice.phase].ar
+          : PHASE_LABELS[voice.phase].en;
 
   const activeVoice = voice.voices.find((v) => v.id === voice.voiceId) ?? null;
   const availableDialects = [
@@ -225,24 +229,30 @@ export function LiveVoiceScreen({ projectId, sessionId, agent, onClose }: LiveVo
         </Button>
       </header>
 
-      {/* Center hero: ParticlesOrb + truthful status + bounded live transcript */}
+      {/* Center hero: persistent ParticlesOrb + truthful status + bounded live transcript */}
       <main className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col items-center justify-center gap-4">
-        <div className="relative flex flex-col items-center justify-center">
-          <ParticlesOrb
-            state={voice.orbState}
-            levelRef={voice.audioLevelRef}
-            size={orbSize}
-            dark={isDark}
-            onClick={voice.phase === 'speaking' ? voice.interrupt : undefined}
-            ariaLabel={
-              voice.phase === 'speaking'
-                ? uiAr
-                  ? 'اضغط للمقاطعة والتحدث'
-                  : 'Tap to interrupt agent speech'
-                : statusText
-            }
-            className={cn('select-none', voice.phase === 'speaking' && 'cursor-pointer')}
-          />
+        <div className="relative flex shrink-0 flex-col items-center justify-center">
+          <div
+            data-testid="live-voice-orb-shell"
+            className="flex shrink-0 items-center justify-center"
+            style={{ width: orbSize, height: orbSize }}
+          >
+            <ParticlesOrb
+              state={voice.orbState}
+              levelRef={voice.audioLevelRef}
+              size={orbSize}
+              dark={isDark}
+              onClick={voice.phase === 'speaking' ? voice.interrupt : undefined}
+              ariaLabel={
+                voice.phase === 'speaking'
+                  ? uiAr
+                    ? 'اضغط للمقاطعة والتحدث'
+                    : 'Tap to interrupt agent speech'
+                  : statusText
+              }
+              className={cn('shrink-0 select-none', voice.phase === 'speaking' && 'cursor-pointer')}
+            />
+          </div>
           <p
             role="status"
             aria-live="polite"
@@ -253,29 +263,59 @@ export function LiveVoiceScreen({ projectId, sessionId, agent, onClose }: LiveVo
           </p>
         </div>
 
-        {/* Live partial / final transcript (deduped by turn_id) */}
+        {/* Live partial / final transcript (deduped by turn_id; distinguishes spoken vs queued text) */}
         {voice.transcript.length > 0 ? (
           <div
             data-testid="live-voice-transcript"
             className="max-h-32 w-full max-w-lg space-y-2 overflow-y-auto px-2"
           >
-            {voice.transcript.slice(-4).map((entry) => (
-              <p
-                key={entry.id}
-                dir={uiAr ? 'rtl' : 'auto'}
-                className={cn(
-                  'text-center text-sm leading-relaxed transition-opacity',
-                  entry.role === 'user' ? 'text-muted-foreground' : 'text-foreground',
-                  !entry.isFinal && 'opacity-70 italic',
-                )}
-              >
-                <bdi className="font-medium">
-                  {entry.role === 'user' ? (uiAr ? 'أنت' : 'You') : displayName}
-                </bdi>
-                {': '}
-                <bdi>{entry.text}</bdi>
-              </p>
-            ))}
+            {voice.transcript.slice(-4).map((entry) => {
+              const activeSpokenMatch =
+                entry.role === 'assistant' &&
+                voice.spokenProgress &&
+                entry.id === `assistant:${voice.spokenProgress.turnId}` &&
+                !voice.spokenProgress.audioDone;
+              const split = activeSpokenMatch
+                ? splitSpokenTranscript(
+                    entry.text,
+                    voice.spokenProgress!.segments,
+                    voice.spokenProgress!.activeSegmentIndex,
+                    false,
+                  )
+                : null;
+              return (
+                <p
+                  key={entry.id}
+                  dir={uiAr ? 'rtl' : 'auto'}
+                  className={cn(
+                    'text-center text-sm leading-relaxed transition-opacity',
+                    entry.role === 'user' ? 'text-muted-foreground' : 'text-foreground',
+                    !entry.isFinal && !split && 'opacity-70 italic',
+                  )}
+                >
+                  <bdi className="font-medium">
+                    {entry.role === 'user' ? (uiAr ? 'أنت' : 'You') : displayName}
+                  </bdi>
+                  {': '}
+                  {split ? (
+                    <bdi>
+                      {split.spoken ? (
+                        <span data-testid="live-voice-spoken" className="text-foreground">
+                          {split.spoken}
+                        </span>
+                      ) : null}
+                      {split.queued ? (
+                        <span data-testid="live-voice-queued" className="text-muted-foreground opacity-70">
+                          {split.queued}
+                        </span>
+                      ) : null}
+                    </bdi>
+                  ) : (
+                    <bdi>{entry.text}</bdi>
+                  )}
+                </p>
+              );
+            })}
           </div>
         ) : null}
       </main>
