@@ -245,4 +245,4 @@ const GENUI = `## Show, don't tell
 
 Prefer generative UI: when an answer is a plan, a comparison, a ranking, a list of places or options, steps, a checklist, or two or more numbers, load the \`kortix-genui\` skill first and answer with \`openui\` blocks. Keep chat, short facts and code as prose.`;
 
-export const MY_KORTIX_PROMPT = [IDENTITY, VOICE, AUTHORITY, WORK, TOOL_EVIDENCE, COLLEAGUES, FOLLOW_THROUGH, AUTOMATIONS, LONG_JOBS, MEMORY, MAP, GENUI].join('\n\n');
+export const MY_KORTIX_PROMPT = [IDENTITY, TOOL_EVIDENCE, VOICE, AUTHORITY, WORK, COLLEAGUES, FOLLOW_THROUGH, AUTOMATIONS, LONG_JOBS, MEMORY, MAP, GENUI].join('\n\n');
