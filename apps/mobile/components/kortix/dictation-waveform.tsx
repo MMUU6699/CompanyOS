@@ -8,6 +8,7 @@
  * `volumechange` events write to, so the composer never re-renders per sample.
  * Before the recogniser reports `start`, the bars rest as dots at 40% opacity.
  */
+import { useTranslation } from 'react-i18next';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -62,6 +63,7 @@ export function DictationWaveform({
   /** False while the recogniser is still starting: dots at 40%. */
   listening: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const reduceMotion = useReducedMotion();
   const restStyle = useAnimatedStyle(() => ({
     opacity: withTiming(listening ? 1 : 0.4, { duration: 160, easing: BAR_EASING }),
@@ -72,7 +74,7 @@ export function DictationWaveform({
       style={[{ gap: BAR_GAP, height: MAX_HEIGHT }, restStyle]}
       accessible
       accessibilityRole="progressbar"
-      accessibilityLabel={listening ? 'Listening' : 'Starting microphone'}
+      accessibilityLabel={listening ? uiText('interface.listening') : uiText('interface.startingMicrophone')}
       accessibilityLiveRegion="polite">
       {Array.from({ length: DICTATION_BAR_COUNT }, (_, i) => (
         <Bar key={i} index={i} levels={levels} reduceMotion={reduceMotion} />

@@ -3,6 +3,7 @@
  * Full-screen file viewer with preview and actions
  */
 
+import { useTranslation } from 'react-i18next';
 import { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -72,6 +73,7 @@ function useInlineTextEditor({
   canEdit: boolean;
   close: () => void;
 }) {
+  const { t: uiText } = useTranslation();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const writeMutation = useWriteSandboxFile();
@@ -96,15 +98,15 @@ function useInlineTextEditor({
     (onDiscard: () => void) => {
       if (!dirty) return onDiscard();
       confirm({
-        title: 'Discard changes?',
-        description: 'Your edits will be lost.',
-        cancelLabel: 'Keep editing',
-        confirmLabel: 'Discard',
+        title: uiText('interface.discardChanges'),
+        description: uiText('interface.yourEditsWillBeLost'),
+        cancelLabel: uiText('interface.keepEditing'),
+        confirmLabel: uiText('interface.discard'),
         destructive: true,
         onConfirm: onDiscard,
       });
     },
-    [dirty, confirm],
+    [uiText, dirty, confirm],
   );
 
   const handleCancelEdit = useCallback(() => {
@@ -120,10 +122,10 @@ function useInlineTextEditor({
     } catch (e) {
       // One-button acknowledgement, not a toast: the root toaster draws under
       // this native Modal on Android.
-      const message = e instanceof Error ? e.message : 'Could not save the file. Your edits are kept — try again.';
-      Alert.alert('Save failed', message);
+      const message = e instanceof Error ? e.message : uiText('interface.couldNotSaveTheFileYourEditsAre');
+      Alert.alert(uiText('interface.saveFailed'), message);
     }
-  }, [file, sandboxUrl, draft, writeMutation]);
+  }, [uiText, file, sandboxUrl, draft, writeMutation]);
 
   const handleCloseGuarded = useCallback(() => {
     confirmDiscard(() => {
@@ -188,6 +190,7 @@ function EditorHeaderActions({
   closeScale: ReturnType<typeof useSharedValue<number>>;
   closeAnimatedStyle: object;
 }) {
+  const { t: uiText } = useTranslation();
   const fg = isDark ? THEME.dark.foreground : THEME.light.foreground;
   if (editing) {
     return (
@@ -196,7 +199,7 @@ function EditorHeaderActions({
           <Text
             style={{ color: withAlpha(isDark ? THEME.dark.foreground : THEME.light.foreground, isDark ? 0.6 : 0.5) }}
             className="font-roobert-medium text-sm">
-            Cancel
+            {uiText('common.cancel')}
           </Text>
         </Pressable>
         <Pressable
@@ -217,7 +220,7 @@ function EditorHeaderActions({
           <Text
             style={{ color: isDark ? THEME.dark.background : THEME.light.background }}
             className="font-roobert-medium text-sm">
-            {isPending ? 'Saving…' : 'Save'}
+            {isPending ? 'Saving…' : uiText('common.save')}
           </Text>
         </Pressable>
       </View>
@@ -233,7 +236,7 @@ function EditorHeaderActions({
             className="p-2"
             style={{ opacity: canPrevious ? 1 : 0.3 }}
             accessibilityRole="button"
-            accessibilityLabel="Previous file">
+            accessibilityLabel={uiText('interface.previousFile')}>
             <Icon as={ChevronLeft} size={24} color={fg} />
           </AnimatedPressable>
           <AnimatedPressable
@@ -242,13 +245,13 @@ function EditorHeaderActions({
             className="p-2"
             style={{ opacity: canNext ? 1 : 0.3 }}
             accessibilityRole="button"
-            accessibilityLabel="Next file">
+            accessibilityLabel={uiText('interface.nextFile')}>
             <Icon as={ChevronRight} size={24} color={fg} />
           </AnimatedPressable>
         </>
       )}
       {canEdit && (
-        <AnimatedPressable onPress={onStartEdit} className="p-2" hitSlop={6} accessibilityRole="button" accessibilityLabel="Edit file">
+        <AnimatedPressable onPress={onStartEdit} className="p-2" hitSlop={6} accessibilityRole="button" accessibilityLabel={uiText('interface.editFile')}>
           <Icon as={Pencil} size={20} color={fg} />
         </AnimatedPressable>
       )}
@@ -258,7 +261,7 @@ function EditorHeaderActions({
         className="p-2"
         style={{ opacity: isDownloading ? 0.6 : 1 }}
         accessibilityRole="button"
-        accessibilityLabel="Download">
+        accessibilityLabel={uiText('interface.download')}>
         {isDownloading ? (
           <KortixLoader size="small" />
         ) : (
@@ -276,7 +279,7 @@ function EditorHeaderActions({
         style={closeAnimatedStyle}
         className="p-2"
         accessibilityRole="button"
-        accessibilityLabel="Close">
+        accessibilityLabel={uiText('common.close')}>
         <Icon as={X} size={24} color={fg} />
       </AnimatedPressable>
     </View>
@@ -354,6 +357,7 @@ export function FileViewer({
   onNavigate,
   initialEditing,
 }: FileViewerProps) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const closeScale = useSharedValue(1);
@@ -415,7 +419,7 @@ export function FileViewer({
       if (result.status === 'saved') toast.success(`Saved to ${result.folder}`);
     } catch (error) {
       log.error('Download failed:', error);
-      toast.error('Unable to save the file. Try again.');
+      toast.error(uiText('interface.unableToSaveTheFileTryAgain'));
     } finally {
       setIsDownloading(false);
     }
@@ -503,7 +507,7 @@ export function FileViewer({
                 <Text
                   style={{ color: withAlpha(isDark ? THEME.dark.foreground : THEME.light.foreground, 0.5) }}
                   className="mt-0.5 font-roobert text-xs">
-                  {currentIndex + 1} of {fileList?.length}
+                  {currentIndex + 1} {uiText('interface.of')} {fileList?.length}
                 </Text>
               )}
             </View>
@@ -539,11 +543,11 @@ export function FileViewer({
           ) : isLoading ? (
             <View className="flex-1 items-center justify-center">
               <KortixLoader size="small" />
-              <Text className="mt-4 text-sm text-muted-foreground">Loading file...</Text>
+              <Text className="mt-4 text-sm text-muted-foreground">{uiText('interface.loadingFile')}</Text>
             </View>
           ) : hasError ? (
             <View className="flex-1 items-center justify-center p-8">
-              <Text className="mb-2 text-center text-sm text-destructive">Failed to load file</Text>
+              <Text className="mb-2 text-center text-sm text-destructive">{uiText('interface.failedToLoadFile')}</Text>
               <Text className="text-center text-xs text-muted-foreground">
                 {String(textError || imageError)}
               </Text>

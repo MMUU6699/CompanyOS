@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useTone } from '@/lib/utils/tone';
 /**
  * Unified diffs under a tool row.
@@ -127,6 +128,7 @@ function DiffRows({
   language: string;
   full?: { oldText: string; newText: string };
 }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const tokens = useRowTokens(diff, language, full);
   const maxLine = diff.rows.reduce(
@@ -151,7 +153,7 @@ function DiffRows({
               style={{ paddingVertical: webSpace(1), paddingHorizontal: webSpace(3), backgroundColor: palette.muted40Bg }}
             >
               <Text variant="muted" style={[TURN_TYPE.xs, { color: palette.mutedForeground }]}>
-                {row.hiddenLines} unmodified {row.hiddenLines === 1 ? 'line' : 'lines'}
+                {uiText('sessionList.lines', { total: row.hiddenLines })}
               </Text>
             </View>
           ) : (

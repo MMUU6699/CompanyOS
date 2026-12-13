@@ -114,6 +114,8 @@ function getInitials(name: string): string {
 type DeletionType = 'grace-period' | 'immediate';
 
 interface ProfileTabCopy {
+  cloudComputer: string;
+  reconnectDaytona: string;
   profilePicture: string;
   profilePictureDescription: string;
   remove: string;
@@ -159,6 +161,8 @@ interface ProfileTabCopy {
 }
 
 export const DEFAULT_PROFILE_TAB_COPY: ProfileTabCopy = {
+  cloudComputer: 'Cloud computer',
+  reconnectDaytona: 'Reconnect Daytona',
   profilePicture: 'Profile picture',
   profilePictureDescription: 'JPG, PNG, or GIF. Max 5MB.',
   remove: 'Remove',
@@ -517,7 +521,7 @@ export function ProfileTabView({
 
         {cloudComputerStatusLabel ? (
           <SettingsRow
-            label="Cloud computer"
+            label={copy.cloudComputer}
             description={cloudComputerDescription || cloudComputerStatusLabel}
           >
             <span className="text-muted-foreground my-auto text-sm">
@@ -525,7 +529,7 @@ export function ProfileTabView({
             </span>
             {onOpenReconnectDaytona ? (
               <Button type="button" variant="outline" size="sm" onClick={onOpenReconnectDaytona}>
-                Reconnect Daytona
+                {copy.reconnectDaytona}
               </Button>
             ) : null}
           </SettingsRow>
@@ -866,17 +870,17 @@ export function ProfileTab() {
   const [showReconnectDaytonaModal, setShowReconnectDaytonaModal] = useState(false);
 
   const cloudComputerStatusLabel = daytonaStatusQuery.isPending
-    ? 'Checking…'
+    ? t('checking')
     : daytonaStatusQuery.data?.connected && !daytonaStatusQuery.data.reconnectRequired
-      ? 'Connected (Daytona)'
+      ? t('connected')
       : daytonaStatusQuery.data?.reconnectRequired
-        ? 'Reconnect required'
-        : 'Not connected';
+        ? t('reconnectRequired')
+        : t('notConnected');
 
   const cloudComputerDescription =
     daytonaStatusQuery.data?.connected && !daytonaStatusQuery.data.reconnectRequired
-      ? `Your private Daytona workspace (${daytonaStatusQuery.data.region || 'eu'}).`
-      : 'Connect your personal Daytona workspace to run private cloud sandboxes.';
+      ? t('daytonaWorkspace', { region: daytonaStatusQuery.data.region || 'eu' })
+      : t('daytonaDescription');
 
   // --- Organizations ----------------------------------------------------
   // Same account-list entry `WorkspaceSwitcher` already primed on mount, so
@@ -1028,7 +1032,7 @@ export function ProfileTab() {
       onOpenReconnectDaytona={() => setShowReconnectDaytonaModal(true)}
       onCloseReconnectDaytona={() => setShowReconnectDaytonaModal(false)}
       onReconnectDaytonaComplete={() => {
-        successToast('Daytona workspace connected');
+        successToast(t('daytonaConnected'));
         void queryClient.invalidateQueries({ queryKey: DAYTONA_STATUS_QUERY_KEY });
       }}
       noWorkspace={noWorkspace}

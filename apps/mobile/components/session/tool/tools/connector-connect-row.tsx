@@ -18,6 +18,7 @@
  * a connector the human connected elsewhere reads "Connected" here once the
  * query refetches, without re-running the tool call.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 import { useColorScheme } from 'nativewind';
@@ -86,6 +87,7 @@ interface ConnectorConnectRowProps {
 }
 
 export function ConnectorConnectRow({ slug, label, fallbackConnectUrl }: ConnectorConnectRowProps) {
+  const { t: uiText } = useTranslation();
   const handoff = React.useContext(ConnectorHandoffContext);
   const { data: connectors, isLoading } = useConnectors(handoff?.projectId ?? null);
 
@@ -125,7 +127,7 @@ export function ConnectorConnectRow({ slug, label, fallbackConnectUrl }: Connect
       action={
         connected ? null : (
           <Button size="sm" onPress={connect}>
-            <Text>Connect</Text>
+            <Text>{uiText('interface.connect')}</Text>
           </Button>
         )
       }

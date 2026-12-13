@@ -26,6 +26,7 @@
  * Settings-list rows, no descriptions. Share link (when it confirms first) and
  * Stop sharing link push a view, so they keep the chevron.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { Platform, Share, View, type ShareContent } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -63,6 +64,7 @@ export type PublicShareConfirmKind = 'create-link' | 'stop-link';
  * pushed confirm each mount it; both read the same cached share list.
  */
 function usePublicTranscriptShare(projectId: string, session: ProjectSession) {
+  const { t: uiText } = useTranslation();
   const queryClient = useQueryClient();
   const toast = useToast();
 
@@ -82,10 +84,10 @@ function usePublicTranscriptShare(projectId: string, session: ProjectSession) {
         await Share.share(content, { subject: title });
       } catch {
         haptics.warning();
-        toast.error('Unable to open sharing. Try again.');
+        toast.error(uiText('interface.unableToOpenSharingTryAgain'));
       }
     },
-    [title, toast]
+    [uiText, title, toast]
   );
 
   const ensureLink = useMutation({
@@ -135,11 +137,11 @@ function usePublicTranscriptShare(projectId: string, session: ProjectSession) {
     mutationFn: (shareId: string) => revokeSessionPublicShare(projectId, sessionId, shareId),
     onSuccess: () => {
       haptics.success();
-      toast.success('Link stopped');
+      toast.success(uiText('interface.linkStopped'));
     },
     onError: () => {
       haptics.warning();
-      toast.error('Unable to stop the link. Try again.');
+      toast.error(uiText('interface.unableToStopTheLinkTryAgain'));
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey }),
   });
@@ -155,6 +157,7 @@ interface SessionPublicShareRowsProps {
 }
 
 export function SessionPublicShareRows({ projectId, session, onConfirm }: SessionPublicShareRowsProps) {
+  const { t: uiText } = useTranslation();
   const toast = useToast();
   const { title, activeShare, openShareSheet, ensureLink, revoke } = usePublicTranscriptShare(
     projectId,
@@ -201,7 +204,7 @@ export function SessionPublicShareRows({ projectId, session, onConfirm }: Sessio
     if (!mountedRef.current) return;
     const text = messages.length > 0 ? buildTranscriptText(title, messages, { incomplete: !complete }) : null;
     if (!text) {
-      toast.error('Nothing to share yet.');
+      toast.error(uiText('interface.nothingToShareYet'));
       return;
     }
     void openShareSheet({ message: text });
@@ -211,7 +214,7 @@ export function SessionPublicShareRows({ projectId, session, onConfirm }: Sessio
     <SettingsGroup>
       <SettingsRow
         icon={ShareNetworkIcon}
-        label="Share link"
+        label={uiText('artifacts.shareLink')}
         value={ensureLink.isPending ? 'Creating…' : undefined}
         disabled={ensureLink.isPending}
         // A live link shares at once; without one the row pushes the confirm.
@@ -229,7 +232,7 @@ export function SessionPublicShareRows({ projectId, session, onConfirm }: Sessio
       {hasMessages ? (
         <SettingsRow
           icon={FileTextIcon}
-          label="Share transcript"
+          label={uiText('interface.shareTranscript')}
           value={loadingHistory ? 'Loading…' : undefined}
           disabled={loadingHistory}
           right={null}
@@ -239,7 +242,7 @@ export function SessionPublicShareRows({ projectId, session, onConfirm }: Sessio
       {activeShare ? (
         <SettingsRow
           icon={LinkBreakIcon}
-          label="Stop sharing link"
+          label={uiText('interface.stopSharingLink')}
           destructive
           value={revoke.isPending ? 'Stopping…' : undefined}
           disabled={revoke.isPending}

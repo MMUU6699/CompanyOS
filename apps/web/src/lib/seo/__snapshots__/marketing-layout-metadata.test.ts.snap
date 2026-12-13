@@ -5,6 +5,7 @@ exports[`public marketing layouts resolve their route metadata home resolves its
   "alternates": {
     "canonical": "https://kortix.com/",
     "languages": {
+      "ar": "https://kortix.com/ar",
       "de": "https://kortix.com/de",
       "en": "https://kortix.com/",
       "es": "https://kortix.com/es",
@@ -28,6 +29,7 @@ exports[`public marketing layouts resolve their route metadata home resolves its
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "Open-source CompanyOS: your agents, skills, memory, and connectors in one repo you own. Any model. Self-host or cloud.",
     "images": [
@@ -65,6 +67,7 @@ exports[`public marketing layouts resolve their route metadata case-studies reso
   "alternates": {
     "canonical": "https://kortix.com/case-studies",
     "languages": {
+      "ar": "https://kortix.com/ar/case-studies",
       "de": "https://kortix.com/de/case-studies",
       "en": "https://kortix.com/case-studies",
       "es": "https://kortix.com/es/case-studies",
@@ -88,6 +91,7 @@ exports[`public marketing layouts resolve their route metadata case-studies reso
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "What runs on CompanyOS: a science agent at City University of Hong Kong, and agents that write software, research candidates, match invoices and evaluate…",
     "images": [
@@ -123,6 +127,7 @@ exports[`public marketing layouts resolve their route metadata compliance resolv
   "alternates": {
     "canonical": "https://kortix.com/compliance",
     "languages": {
+      "ar": "https://kortix.com/ar/compliance",
       "de": "https://kortix.com/de/compliance",
       "en": "https://kortix.com/compliance",
       "es": "https://kortix.com/es/compliance",
@@ -146,6 +151,7 @@ exports[`public marketing layouts resolve their route metadata compliance resolv
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "0 directory sync, roles and groups, approval rules you set, and an audit log you can export or stream. SOC 2 Type I verified.",
     "images": [
@@ -181,6 +187,7 @@ exports[`public marketing layouts resolve their route metadata contact resolves 
   "alternates": {
     "canonical": "https://kortix.com/contact",
     "languages": {
+      "ar": "https://kortix.com/ar/contact",
       "de": "https://kortix.com/de/contact",
       "en": "https://kortix.com/contact",
       "es": "https://kortix.com/es/contact",
@@ -204,6 +211,7 @@ exports[`public marketing layouts resolve their route metadata contact resolves 
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "Request a tailored Kortix walkthrough for cloud, VPC, or on-prem deployment.",
     "images": [
@@ -239,6 +247,7 @@ exports[`public marketing layouts resolve their route metadata developers resolv
   "alternates": {
     "canonical": "https://kortix.com/developers",
     "languages": {
+      "ar": "https://kortix.com/ar/developers",
       "de": "https://kortix.com/de/developers",
       "en": "https://kortix.com/developers",
       "es": "https://kortix.com/es/developers",
@@ -262,6 +271,7 @@ exports[`public marketing layouts resolve their route metadata developers resolv
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "Build with Kortix from the terminal: drive workspaces, sessions, and agents through the CLI and SDK, wire triggers and connectors, and land every change…",
     "images": [
@@ -297,6 +307,7 @@ exports[`public marketing layouts resolve their route metadata enterprise resolv
   "alternates": {
     "canonical": "https://kortix.com/enterprise",
     "languages": {
+      "ar": "https://kortix.com/ar/enterprise",
       "de": "https://kortix.com/de/enterprise",
       "en": "https://kortix.com/enterprise",
       "es": "https://kortix.com/es/enterprise",
@@ -320,6 +331,7 @@ exports[`public marketing layouts resolve their route metadata enterprise resolv
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "One CompanyOS for every team: agents, skills and memory in one place you own, on Kortix Cloud, your VPC or on-prem, with any model.",
     "images": [
@@ -355,6 +367,7 @@ exports[`public marketing layouts resolve their route metadata framework resolve
   "alternates": {
     "canonical": "https://kortix.com/framework",
     "languages": {
+      "ar": "https://kortix.com/ar/framework",
       "de": "https://kortix.com/de/framework",
       "en": "https://kortix.com/framework",
       "es": "https://kortix.com/es/framework",
@@ -378,6 +391,7 @@ exports[`public marketing layouts resolve their route metadata framework resolve
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "Kortix is a backend framework for AI agents: a project is a git repository, kortix.yaml declares the agents, skills, tools and triggers, every session…",
     "images": [
@@ -413,6 +427,7 @@ exports[`public marketing layouts resolve their route metadata mobile resolves i
   "alternates": {
     "canonical": "https://kortix.com/mobile",
     "languages": {
+      "ar": "https://kortix.com/ar/mobile",
       "de": "https://kortix.com/de/mobile",
       "en": "https://kortix.com/mobile",
       "es": "https://kortix.com/es/mobile",
@@ -436,6 +451,7 @@ exports[`public marketing layouts resolve their route metadata mobile resolves i
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "Start, steer and approve Kortix sessions from your phone: live streaming, dictation, attachments, tool approvals, change-request review and push…",
     "images": [
@@ -471,6 +487,7 @@ exports[`public marketing layouts resolve their route metadata multiplayer resol
   "alternates": {
     "canonical": "https://kortix.com/multiplayer",
     "languages": {
+      "ar": "https://kortix.com/ar/multiplayer",
       "de": "https://kortix.com/de/multiplayer",
       "en": "https://kortix.com/multiplayer",
       "es": "https://kortix.com/es/multiplayer",
@@ -494,6 +511,7 @@ exports[`public marketing layouts resolve their route metadata multiplayer resol
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "One AI for the whole team: the same agents, skills, Drive and connectors for everyone, in the web, desktop and mobile apps, Slack and Microsoft Teams,…",
     "images": [
@@ -529,6 +547,7 @@ exports[`public marketing layouts resolve their route metadata pricing resolves 
   "alternates": {
     "canonical": "https://kortix.com/pricing",
     "languages": {
+      "ar": "https://kortix.com/ar/pricing",
       "de": "https://kortix.com/de/pricing",
       "en": "https://kortix.com/pricing",
       "es": "https://kortix.com/es/pricing",
@@ -552,6 +571,7 @@ exports[`public marketing layouts resolve their route metadata pricing resolves 
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "Current plans and included features.",
     "images": [
@@ -587,6 +607,7 @@ exports[`public marketing layouts resolve their route metadata security resolves
   "alternates": {
     "canonical": "https://kortix.com/security",
     "languages": {
+      "ar": "https://kortix.com/ar/security",
       "de": "https://kortix.com/de/security",
       "en": "https://kortix.com/security",
       "es": "https://kortix.com/es/security",
@@ -610,6 +631,7 @@ exports[`public marketing layouts resolve their route metadata security resolves
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "How Kortix is built to survive a security review: an isolated machine per session, connector credentials brokered server-side that never enter that…",
     "images": [
@@ -645,6 +667,7 @@ exports[`public marketing layouts resolve their route metadata self-hosted resol
   "alternates": {
     "canonical": "https://kortix.com/self-hosted",
     "languages": {
+      "ar": "https://kortix.com/ar/self-hosted",
       "de": "https://kortix.com/de/self-hosted",
       "en": "https://kortix.com/self-hosted",
       "es": "https://kortix.com/es/self-hosted",
@@ -668,6 +691,7 @@ exports[`public marketing layouts resolve their route metadata self-hosted resol
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "Run the same Kortix on your own box. One Docker Compose stack, the same images the managed cloud runs, your database and your files on disk you control.",
     "images": [
@@ -703,6 +727,7 @@ exports[`public marketing layouts resolve their route metadata slack resolves it
   "alternates": {
     "canonical": "https://kortix.com/slack",
     "languages": {
+      "ar": "https://kortix.com/ar/slack",
       "de": "https://kortix.com/de/slack",
       "en": "https://kortix.com/slack",
       "es": "https://kortix.com/es/slack",
@@ -726,6 +751,7 @@ exports[`public marketing layouts resolve their route metadata slack resolves it
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "Mention Kortix in a Slack thread.",
     "images": [
@@ -761,6 +787,7 @@ exports[`public marketing layouts resolve their route metadata sovereign resolve
   "alternates": {
     "canonical": "https://kortix.com/sovereign",
     "languages": {
+      "ar": "https://kortix.com/ar/sovereign",
       "de": "https://kortix.com/de/sovereign",
       "en": "https://kortix.com/sovereign",
       "es": "https://kortix.com/es/sovereign",
@@ -784,6 +811,7 @@ exports[`public marketing layouts resolve their route metadata sovereign resolve
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "Kortix is open source.",
     "images": [
@@ -819,6 +847,7 @@ exports[`public marketing layouts resolve their route metadata teams resolves it
   "alternates": {
     "canonical": "https://kortix.com/teams",
     "languages": {
+      "ar": "https://kortix.com/ar/teams",
       "de": "https://kortix.com/de/teams",
       "en": "https://kortix.com/teams",
       "es": "https://kortix.com/es/teams",
@@ -842,6 +871,7 @@ exports[`public marketing layouts resolve their route metadata teams resolves it
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "Kortix agent sessions in Teams chats, group chats and channels: a live progress card, approval cards with feedback, and per-person identity.",
     "images": [
@@ -877,6 +907,7 @@ exports[`public marketing layouts resolve their route metadata white-label resol
   "alternates": {
     "canonical": "https://kortix.com/white-label",
     "languages": {
+      "ar": "https://kortix.com/ar/white-label",
       "de": "https://kortix.com/de/white-label",
       "en": "https://kortix.com/white-label",
       "es": "https://kortix.com/es/white-label",
@@ -900,6 +931,7 @@ exports[`public marketing layouts resolve their route metadata white-label resol
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "Fork Kortix, put your brand on it, and sell it as your own product. The license is free. The one requirement is that your compute runs on Platinum.dev.",
     "images": [
@@ -935,6 +967,7 @@ exports[`public marketing layouts resolve their route metadata services resolves
   "alternates": {
     "canonical": "https://kortix.com/services",
     "languages": {
+      "ar": "https://kortix.com/ar/services",
       "de": "https://kortix.com/de/services",
       "en": "https://kortix.com/services",
       "es": "https://kortix.com/es/services",
@@ -958,6 +991,7 @@ exports[`public marketing layouts resolve their route metadata services resolves
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "AI strategy, transformation and education: we map how your company works, unify your data, automate the work, build your software and train your team.",
     "images": [
@@ -993,6 +1027,7 @@ exports[`public marketing layouts resolve their route metadata legal resolves it
   "alternates": {
     "canonical": "https://kortix.com/legal",
     "languages": {
+      "ar": "https://kortix.com/ar/legal",
       "de": "https://kortix.com/de/legal",
       "en": "https://kortix.com/legal",
       "es": "https://kortix.com/es/legal",
@@ -1016,6 +1051,7 @@ exports[`public marketing layouts resolve their route metadata legal resolves it
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "Kortix terms of service and privacy policy.",
     "images": [
@@ -1051,6 +1087,7 @@ exports[`public marketing layouts resolve their route metadata download resolves
   "alternates": {
     "canonical": "https://kortix.com/download",
     "languages": {
+      "ar": "https://kortix.com/ar/download",
       "de": "https://kortix.com/de/download",
       "en": "https://kortix.com/download",
       "es": "https://kortix.com/es/download",
@@ -1074,6 +1111,7 @@ exports[`public marketing layouts resolve their route metadata download resolves
       "fr_FR",
       "es_ES",
       "sr_RS",
+      "ar_SA",
     ],
     "description": "Get Kortix for macOS, Windows, Linux, iOS, and Android.",
     "images": [

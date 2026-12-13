@@ -180,7 +180,7 @@ const CountrySelectOption = ({
         {`+${RPNInput.getCountryCallingCode(country)}`}
       </span>
       <CheckIcon
-        className={cn('ml-auto size-4', country === selectedCountry ? 'opacity-100' : 'opacity-0')}
+        className={cn('ms-auto size-4', country === selectedCountry ? 'opacity-100' : 'opacity-0')}
       />
     </CommandItem>
   );

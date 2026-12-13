@@ -409,7 +409,7 @@ function TabsTrigger({
           'data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground hover:data-[state=inactive]:bg-foreground/5 hover:data-[state=inactive]:text-foreground data-[state=active]:border-border relative z-10 bg-transparent data-[state=active]:bg-transparent data-[state=inactive]:bg-transparent',
         isSecondary &&
           'data-[state=active]:bg-secondary data-[state=active]:text-foreground data-[state=inactive]:text-muted-foreground hover:data-[state=inactive]:bg-hover rounded-sm data-[state=inactive]:bg-transparent',
-        isVertical && 'w-full justify-start text-left',
+        isVertical && 'w-full justify-start text-start',
         className,
       )}
       ref={mergedRef}

@@ -6,6 +6,7 @@
  * `https://` links show, as buttons that open in the in-app browser.
  */
 
+import { useTranslation } from 'react-i18next';
 import type { KortixToolCard } from '@kortix/sdk';
 import { View } from 'react-native';
 import { Button } from '@/components/ui/button';
@@ -18,6 +19,7 @@ export function hasPlatformCardBody(card: KortixToolCard): boolean {
 }
 
 export function PlatformCardBody({ card }: { card: KortixToolCard }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const external = card.links.filter((link) => link.external);
   const line = (key: string, main: string, rest: string) => (
@@ -35,7 +37,7 @@ export function PlatformCardBody({ card }: { card: KortixToolCard }) {
       {external.length > 0 ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: TURN_SPACE.gap1_5 }}>
           {external.map((link) => (
-            <Button key={link.href} variant="secondary" size="sm" onPress={() => openExternalLink(link.href)} accessibilityHint="Opens in the browser">
+            <Button key={link.href} variant="secondary" size="sm" onPress={() => openExternalLink(link.href)} accessibilityHint={uiText('interface.opensInTheBrowser')}>
               <Text>{link.label}</Text>
             </Button>
           ))}

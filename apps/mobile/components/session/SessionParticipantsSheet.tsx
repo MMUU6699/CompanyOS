@@ -5,6 +5,7 @@
  * card: rows open nothing. `KortixBottomSheetModal` + `SettingsGroup` /
  * `SettingsRow`, the `SubAgentListSheet` pattern.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 import { SheetScrollView } from '@/components/kortix/sheet-parts';
@@ -23,6 +24,7 @@ interface SessionParticipantsSheetProps {
 
 export const SessionParticipantsSheet = React.forwardRef<SheetRef, SessionParticipantsSheetProps>(
   function SessionParticipantsSheet({ participants }, ref) {
+    const { t: uiText } = useTranslation();
     const insets = useSafeAreaInsets();
     const modalRef = useSheetHandle(ref);
     const { rows, more } = participantSheetRows(participants);
@@ -31,7 +33,7 @@ export const SessionParticipantsSheet = React.forwardRef<SheetRef, SessionPartic
       <KortixBottomSheetModal
         ref={modalRef}
         enableDynamicSizing
-        title="People"
+        title={uiText('interface.people')}
         // A count, not a button: no Liquid Glass behind it.
         titleTrailingGlass={false}
         titleTrailing={

@@ -99,6 +99,7 @@ function Section({ section, children }: { section: ConnectorSection; children: R
 // ─── connectors ──────────────────────────────────────────────────────────────
 
 export function ConnectorsTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const output = partOutput(call);
   const status = partStatus(call);
@@ -137,7 +138,7 @@ export function ConnectorsTool({ call, defaultOpen, forceOpen, locked }: ToolPro
                 {String(c.provider ?? '')}
               </Text>
               <Text variant="muted" style={[TURN_TYPE.xs, { marginLeft: 'auto', color: palette.muted50 }]}>
-                {String(c.tools ?? 0)} tools
+                {String(c.tools ?? 0)} {uiText('interface.tools')}
               </Text>
               <StatusLabel color={c.status === 'active' ? palette.success : palette.muted60}>
                 {String(c.status ?? '')}
@@ -149,7 +150,7 @@ export function ConnectorsTool({ call, defaultOpen, forceOpen, locked }: ToolPro
         <ToolOutputFallback output={output} isStreaming={isStreaming} toolName="connectors" />
       ) : (
         <ToolResultCard>
-          <ToolEmptyState message={isStreaming ? 'Loading connectors…' : 'No connectors.'} />
+          <ToolEmptyState message={isStreaming ? uiText('interface.loadingConnectors') : uiText('interface.noConnectors')} />
         </ToolResultCard>
       )}
     </BasicTool>
@@ -227,6 +228,7 @@ ToolRegistry.register('kortix-connectors_discover', ConnectorDiscoverTool);
 // ─── describe ────────────────────────────────────────────────────────────────
 
 export function ConnectorDescribeTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const input = partInput(call);
   const output = partOutput(call);
@@ -241,7 +243,7 @@ export function ConnectorDescribeTool({ call, defaultOpen, forceOpen, locked }: 
     <BasicTool
       disclosureId={disclosureKey('tool', call.id)}
       icon={CodeSimpleIcon}
-      trigger={{ title: 'Inspected a connector action', subtitle: view.tool || undefined, args: view.triggerArgs }}
+      trigger={{ title: uiText('interface.inspectedAConnectorAction'), subtitle: view.tool || undefined, args: view.triggerArgs }}
       defaultOpen={defaultOpen}
       forceOpen={forceOpen}
       locked={locked}
@@ -268,7 +270,7 @@ export function ConnectorDescribeTool({ call, defaultOpen, forceOpen, locked }: 
         <ToolOutputFallback output={output} isStreaming={isStreaming} toolName="describe" />
       ) : (
         <ToolResultCard>
-          <ToolEmptyState message={isStreaming ? 'Loading schema…' : 'No schema yet.'} />
+          <ToolEmptyState message={isStreaming ? uiText('interface.loadingSchema') : uiText('interface.noSchemaYet')} />
         </ToolResultCard>
       )}
     </BasicTool>
@@ -321,9 +323,9 @@ function ConnectorApprovalPrompt({
   const verdict = useReviewVerdict(projectId ?? '', {
     onSuccess: ({ verdict: sent }) => {
       setLocalDecision(sent === 'approve' ? 'approve' : 'deny');
-      toast.success(sent === 'approve' ? 'Approved' : 'Denied');
+      toast.success(sent === 'approve' ? t('interface.approved') : t('interface.denied'));
     },
-    onError: (cause) => toast.error(cause instanceof Error ? cause.message : 'Could not record the decision.'),
+    onError: (cause) => toast.error(cause instanceof Error ? cause.message : t('interface.couldNotRecordTheDecision')),
   });
   // Poll the review list only while the answer can still change. The pending
   // approvals only: the inbox is paged, and a pending call is never history
@@ -421,7 +423,7 @@ function ConnectorApprovalPrompt({
     return (
       <View className="gap-2 rounded-xl border border-border bg-background p-3">
         <Text variant="small" className="leading-5 text-muted-foreground">
-          {state === 'approved' ? 'Approved' : state === 'denied' ? 'Denied' : 'Resolved'}
+          {state === 'approved' ? t('interface.approved') : state === 'denied' ? t('interface.denied') : t('interface.resolved')}
         </Text>
         {details}
       </View>
@@ -433,7 +435,7 @@ function ConnectorApprovalPrompt({
       <View className="flex-row items-center gap-1.5">
         <Icon as={ShieldWarningIcon} size={14} className="text-kortix-orange" />
         <Text variant="small" className="leading-5 text-kortix-orange">
-          Needs approval
+          {t('interface.needsApproval')}
         </Text>
       </View>
       {details}
@@ -455,7 +457,7 @@ function ConnectorApprovalPrompt({
             className="rounded-full"
             disabled={verdict.isPending}
             onPress={() => decide('deny')}>
-            <Text>Deny</Text>
+            <Text>{t('interface.deny')}</Text>
           </Button>
         </View>
         <View className="flex-1">
@@ -465,7 +467,7 @@ function ConnectorApprovalPrompt({
             className="rounded-full"
             disabled={verdict.isPending}
             onPress={() => decide('approve')}>
-            <Text>Approve</Text>
+            <Text>{t('interface.approve')}</Text>
           </Button>
         </View>
       </View>
@@ -482,6 +484,7 @@ function partSettledAtMs(call: ToolProps['call']): number | null {
 // ─── call ────────────────────────────────────────────────────────────────────
 
 export function ConnectorCallTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const input = partInput(call);
   const output = partOutput(call);
@@ -498,7 +501,7 @@ export function ConnectorCallTool({ call, defaultOpen, forceOpen, locked }: Tool
     <BasicTool
       disclosureId={disclosureKey('tool', call.id)}
       icon={TerminalWindowIcon}
-      trigger={{ title: 'Used a connector', subtitle: view.ref || undefined, args: view.triggerArgs }}
+      trigger={{ title: uiText('interface.usedAConnector'), subtitle: view.ref || undefined, args: view.triggerArgs }}
       // A connect-need or a pending approval is a call to action, not history
       // to fold away — the row opens on its own, same as a forced-open
       // permission prompt.
@@ -535,7 +538,7 @@ export function ConnectorCallTool({ call, defaultOpen, forceOpen, locked }: Tool
               )}
             </Section>
           ) : output ? null : (
-            <ToolEmptyState message={isStreaming ? 'Running…' : 'No result yet.'} />
+            <ToolEmptyState message={isStreaming ? 'Running…' : uiText('interface.noResultYet')} />
           )}
         </ToolResultCard>
 

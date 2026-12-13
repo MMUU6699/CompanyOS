@@ -10,6 +10,7 @@
  * of web's hover card (Jay, 2026-10-01). Screen readers read the names from
  * its label.
  */
+import { useTranslation } from 'react-i18next';
 import { Pressable, View } from 'react-native';
 import type { SessionParticipants } from '@kortix/sdk';
 
@@ -36,6 +37,7 @@ interface SessionParticipantStackProps {
 }
 
 export function SessionParticipantStack({ participants, onPress }: SessionParticipantStackProps) {
+  const { t: uiText } = useTranslation();
   const stack = participantStack(participants, STACK_LIMIT);
   if (!stack) return null;
 
@@ -68,7 +70,7 @@ export function SessionParticipantStack({ participants, onPress }: SessionPartic
       disabled={!onPress}
       accessibilityRole="button"
       accessibilityLabel={stack.label}
-      accessibilityHint="Shows who can open this session"
+      accessibilityHint={uiText('interface.showsWhoCanOpenThisSession')}
       // 32pt pill + 6pt slop each side = a 44pt target, as `ProjectHeaderActions`.
       hitSlop={6}
       className="flex-row items-center rounded-full bg-background active:opacity-70"

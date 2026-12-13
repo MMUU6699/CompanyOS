@@ -7,6 +7,7 @@
  * whole standalone patch (no summary needed — counts/status inferred).
  */
 
+import { useTranslation } from 'react-i18next';
 import React, { useMemo } from 'react';
 import { View, ScrollView } from 'react-native';
 import { Text } from '@/components/ui/text';
@@ -93,6 +94,7 @@ function DiffFile({
   parsed: { binary: boolean; rows: DiffRow[] } | undefined;
   isDark: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const fg = isDark ? THEME.dark.foreground : THEME.light.foreground;
   const muted = isDark ? THEME.dark.mutedForeground : THEME.light.mutedForeground;
   const border = isDark ? THEME.dark.border : THEME.light.border;
@@ -114,7 +116,7 @@ function DiffFile({
       </View>
 
       {parsed?.binary ? (
-        <Text style={{ fontSize: 12, color: muted, padding: 12 }}>Binary file — not shown.</Text>
+        <Text style={{ fontSize: 12, color: muted, padding: 12 }}>{uiText('interface.binaryFileNotShown')}</Text>
       ) : parsed && parsed.rows.length > 0 ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ backgroundColor: codeBg }}>
           <View>
@@ -139,11 +141,12 @@ export function PatchDiffView({
   /** Row cap across the patch (`parsePatch`). Default `MAX_DIFF_ROWS`. */
   maxRows?: number;
 }) {
+  const { t: uiText } = useTranslation();
   const muted = isDark ? THEME.dark.mutedForeground : THEME.light.mutedForeground;
   const { byPath, truncated } = useMemo(() => parsePatch(patch, maxRows), [patch, maxRows]);
 
   if (byPath.size === 0) {
-    return <Text style={{ fontSize: 13, color: muted }}>No changes in this checkpoint.</Text>;
+    return <Text style={{ fontSize: 13, color: muted }}>{uiText('interface.noChangesInThisCheckpoint')}</Text>;
   }
   return (
     <View>
@@ -156,7 +159,7 @@ export function PatchDiffView({
         return <DiffFile key={path} file={file} parsed={parsed} isDark={isDark} />;
       })}
       {truncated && (
-        <Text style={{ fontSize: 12, color: muted, textAlign: 'center', marginTop: 4 }}>Diff truncated — open on desktop to see the rest.</Text>
+        <Text style={{ fontSize: 12, color: muted, textAlign: 'center', marginTop: 4 }}>{uiText('interface.diffTruncatedOpenOnDesktopToSeeThe')}</Text>
       )}
     </View>
   );

@@ -250,7 +250,7 @@ export function DateRangePicker({ value, onChange }: DateRangePickerProps) {
               `tabular-nums` because the label is numeric text that changes:
               without it, a Jul 1 -> Jul 11 selection re-flows the label inside
               the reserved box even though the box itself holds still. */}
-          <span className="grid text-left tabular-nums">
+          <span className="grid text-start tabular-nums">
             <span aria-hidden="true" className="invisible col-start-1 row-start-1">
               {WIDEST_RANGE_LABEL}
             </span>

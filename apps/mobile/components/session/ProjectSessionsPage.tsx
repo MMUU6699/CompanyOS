@@ -99,7 +99,6 @@ import {
   SubsessionCountBadge,
   SubsessionTree,
   SubsessionTreeMemory,
-  subsessionCountLabel,
 } from '@/components/session/SessionSubsessionTree';
 import { ExpandControl, SessionChildren, StarterLabel } from '@/components/session/SessionTreeParts';
 import { useSessionStarterOf } from '@/components/session/DrawerSessionRows';
@@ -129,7 +128,6 @@ import {
   sessionDisplayStatus,
   sessionDisplayTitle,
   sessionLastActivityAt,
-  sessionStatusFilterSummary,
   sessionStatusLabel,
   shortRelative,
   spokenRelative,
@@ -211,8 +209,9 @@ const SessionRow = React.memo(function SessionRow({
   onOpen,
   onActions,
 }: SessionRowProps) {
+  const { t: uiText, i18n } = useTranslation();
   const childCount = childCountOf(session);
-  const title = sessionDisplayTitle(session);
+  const title = sessionDisplayTitle(session, uiText('interface.newSession'));
   const status = sessionDisplayStatus(session, needsYouCount);
   const lastActivity = sessionLastActivityAt(session);
   const subsessions = React.useMemo(() => directSubsessions(session), [session]);
@@ -223,11 +222,11 @@ const SessionRow = React.memo(function SessionRow({
   );
   const accessibilityLabel = [
     title,
-    nested ? 'sub-agent session' : null,
-    sessionStatusLabel(status),
-    spokenRelative(lastActivity, now),
-    subsessionCount > 0 ? subsessionCountLabel(subsessionCount) : null,
-    starter ? `started by ${starter.label}` : null,
+    nested ? uiText('sessionList.sub') : null,
+    uiText(`sessionList.status.${status}`, sessionStatusLabel(status)),
+    spokenRelative(lastActivity, now, i18n?.language),
+    subsessionCount > 0 ? uiText('sessionList.subCount', { count: subsessionCount }) : null,
+    starter ? uiText('sessionList.author', { name: starter.label }) : null,
   ]
     .filter(Boolean)
     .join(', ');
@@ -257,7 +256,7 @@ const SessionRow = React.memo(function SessionRow({
         )
       }
       label={title}
-      value={shortRelative(lastActivity, now)}
+      value={shortRelative(lastActivity, now, i18n?.language)}
       labelAccessory={
         starter || showSubsessionCountBadge(subsessionCount) ? (
           <View className="flex-row items-center gap-2">
@@ -280,7 +279,7 @@ const SessionRow = React.memo(function SessionRow({
       onLongPress={() => onActions(session)}
       longPressLabel="Session actions"
       accessibilityLabel={accessibilityLabel}
-      accessibilityHint="Opens the session"
+      accessibilityHint={uiText('interface.opensTheSession')}
     />
   );
   if (subsessionCount === 0 && !(expanded && childRows)) return row;
@@ -417,7 +416,11 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
   // The chip's text: Archived, then the picked statuses.
   const sheetFilterSummary = [
     archived ? t('sessions.archivedView') : null,
-    statusFilterActive ? sessionStatusFilterSummary(statusFilter) : null,
+    statusFilterActive
+      ? SESSION_STATUS_FILTERS.filter((status) => statusFilter.has(status))
+          .map((status) => t(`sessionList.status.${status}`, sessionStatusLabel(status)))
+          .join(', ')
+      : null,
   ]
     .filter(Boolean)
     .join(', ');
@@ -463,8 +466,14 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
   );
   const grouped = React.useMemo(() => groupSessionsByActivity(filtered, now), [filtered, now]);
   const listItems = React.useMemo(
-    () => sessionListItems(grouped.sections, grouped.showHeaders),
-    [grouped]
+    () => sessionListItems(
+      grouped.sections.map((section) => ({
+        ...section,
+        label: t(`sessionList.activity.${section.id}`, section.label),
+      })),
+      grouped.showHeaders
+    ),
+    [grouped, t]
   );
 
   // ── Refresh ──
@@ -626,12 +635,12 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
   // Archived with nothing else narrowing it: nothing is archived yet.
   const archiveEmpty = archived && !statusFilterActive && !query.trim() && storedFilter.scope === 'all';
   const emptyMessage = loadFailed
-    ? 'Unable to load sessions. Pull to refresh.'
+    ? t('interface.unableToLoadSessionsPullToRefresh')
     : projectEmpty
-      ? 'No sessions yet'
+      ? t('interface.noSessionsYet')
       : archiveEmpty
         ? t('sessions.archivedEmpty')
-        : 'No matching sessions';
+        : t('interface.noMatchingSessions');
   // Rows may exist on later pages: none loaded yet (`more`), or none of the
   // loaded ones pass the status filter. Offer the next page instead of a
   // verdict.
@@ -640,7 +649,7 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
   return (
     <View className="flex-1 bg-background">
       <PageHeader
-        title="Sessions"
+        title={t('interface.sessions')}
         onOpenDrawer={openDrawer}
         rightActions={
           <Button
@@ -651,8 +660,8 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
               haptics.tap();
               filterSheetRef.current?.present();
             }}
-            accessibilityLabel="Filter sessions"
-            accessibilityHint="Opens the session status filter">
+            accessibilityLabel={t('interface.filterSessions')}
+            accessibilityHint={t('interface.opensTheSessionStatusFilter')}>
             <Icon
               as={Funnel}
               size={HEADER_ICON_SIZE}
@@ -674,8 +683,8 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
               <SearchListHeader
                 value={query}
                 onChangeText={setQuery}
-                placeholder="Search sessions"
-                inputProps={{ accessibilityLabel: 'Search sessions', autoFocus: autoFocusSearch }}
+                placeholder={t('interface.searchSessions')}
+                inputProps={{ accessibilityLabel: t('interface.searchSessions'), autoFocus: autoFocusSearch }}
               />
             ) : null}
             <View className="flex-row gap-2 px-4 pb-2" accessibilityRole="tablist">
@@ -691,7 +700,7 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
                   }}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: storedFilter.scope === value }}>
-                  <Text>{label}</Text>
+                  <Text>{t(`sessionList.scope.${value}`, label)}</Text>
                 </Button>
               ))}
             </View>
@@ -706,7 +715,7 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
                   className="rounded-full"
                   onPress={resetFilters}
                   accessibilityLabel={`Filtered by ${sheetFilterSummary}. Reset`}
-                  accessibilityHint="Shows every session again">
+                  accessibilityHint={t('interface.showsEverySessionAgain')}>
                   <Text>{sheetFilterSummary}</Text>
                   <Icon as={XIcon} size={14} className="text-muted-foreground" />
                 </Button>
@@ -756,7 +765,7 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
                   <View
                     className="flex-1 items-center justify-center px-8"
                     accessible
-                    accessibilityLabel="Searching sessions">
+                    accessibilityLabel={t('interface.searchingSessions')}>
                     {showLoaders ? <KortixLoader size="small" /> : null}
                   </View>
                 ) : (
@@ -768,12 +777,12 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
                     )}
                     {moreBehindStatusFilter ? (
                       <Button variant="secondary" size="sm" className="rounded-full" onPress={() => void fetchNextPage()}>
-                        <Text>Show older sessions</Text>
+                        <Text>{t('interface.showOlderSessions')}</Text>
                       </Button>
                     ) : null}
                     {!loadFailed && filterActive ? (
                       <Button variant="secondary" size="sm" className="rounded-full" onPress={resetFilters}>
-                        <Text>Reset</Text>
+                        <Text>{t('interface.reset')}</Text>
                       </Button>
                     ) : null}
                   </View>
@@ -798,12 +807,12 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
         <BottomSearchBar
           value={query}
           onChangeText={setQuery}
-          placeholder="Search sessions"
+          placeholder={t('interface.searchSessions')}
           searchLabel="Search sessions"
           searchEnabled={hasSessions || filterActive || noRowYet}
           autoFocusOnMount={autoFocusSearch}
           // The bar's own haptic stands in for `handleNewSession`'s.
-          action={{ label: 'New session', icon: PlusIcon, onPress: newSession }}
+          action={{ label: t('interface.newSession'), icon: PlusIcon, onPress: newSession }}
           background={pageBackground}
         />
       ) : (
@@ -814,7 +823,7 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
           <Button size="lg" className="rounded-full" onPress={handleNewSession}>
             {/* Web's New session glyph, flipped horizontally: tip up-right (the drawer's). */}
             <Icon as={NavigationArrowIcon} size={20} style={{ transform: [{ scaleX: -1 }] }} />
-            <Text>New session</Text>
+            <Text>{t('interface.newSession')}</Text>
           </Button>
         </PinnedBar>
       )}
@@ -824,7 +833,7 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
           unlike web's fuller filter panel — then, 18pt below (the settings
           screens' gap), Archived: the viewer's archived sessions instead of
           the list (KRTX-2418). */}
-      <KortixBottomSheetModal ref={filterSheetRef} title="Filter sessions" enableDynamicSizing enablePanDownToClose>
+      <KortixBottomSheetModal ref={filterSheetRef} title={t('interface.filterSessions')} enableDynamicSizing enablePanDownToClose>
         <SheetScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 16) + 8 }}>
@@ -834,7 +843,7 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
                 <SettingsRow
                   key={status}
                   leading={<SessionStatusMark status={status} />}
-                  label={sessionStatusLabel(status)}
+                  label={t(`sessionList.status.${status}`, sessionStatusLabel(status))}
                   checked={statusFilter.has(status)}
                   right={null}
                   onPress={() => toggleStatusFilter(status)}
@@ -853,7 +862,7 @@ export function ProjectSessionsPage({ autoFocusSearch = false }: ProjectSessions
           </View>
           {sheetFilterActive ? (
             <Button variant="secondary" size="lg" className="mt-4 rounded-full" onPress={resetFilters}>
-              <Text>Reset</Text>
+              <Text>{t('interface.reset')}</Text>
             </Button>
           ) : null}
         </SheetScrollView>

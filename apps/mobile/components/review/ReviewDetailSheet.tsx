@@ -138,6 +138,7 @@ function VerdictFooter({
   originSessionId: string | null | undefined;
   resolveConflicts: () => void;
 }) {
+  const { t: uiText } = useTranslation();
   // The sheet's own surface: none on the iOS 26 native glass.
   const background = useSheetSurface() ?? undefined;
   return (
@@ -157,7 +158,7 @@ function VerdictFooter({
               disabled={resolves && !originSessionId}
               onPress={() => (resolves ? resolveConflicts() : onVerdict(verdict))}>
               <Text numberOfLines={1}>
-                {resolves ? 'Resolve conflicts' : reviewVerdictLabel(item.kind, verdict)}
+                {resolves ? uiText('interface.resolveConflicts') : reviewVerdictLabel(item.kind, verdict)}
               </Text>
             </Button>
           );
@@ -178,6 +179,7 @@ function ConfirmVerdictDialog({
   onSend: (target: ReviewItem, verdict: ReviewVerdict) => void;
   onOpenChange: (open: boolean) => void;
 }) {
+  const { t: uiText } = useTranslation();
   return (
     <AlertDialog open={!!confirming} onOpenChange={onOpenChange}>
       <AlertDialogContent className="rounded-3xl">
@@ -190,7 +192,7 @@ function ConfirmVerdictDialog({
         <AlertDialogFooter>
           <AlertDialogCancel asChild>
             <Button variant="secondary" size="lg" className="rounded-full">
-              <Text>Cancel</Text>
+              <Text>{uiText('common.cancel')}</Text>
             </Button>
           </AlertDialogCancel>
           <Button
@@ -209,9 +211,10 @@ function ConfirmVerdictDialog({
 /** The aligned label · value rows: agent, risk, or a change's number, branch,
  * size and merge state. */
 function DetailRows({ rows }: { rows: ReturnType<typeof reviewDetailRows> }) {
+  const { t: uiText } = useTranslation();
   if (rows.length === 0) return null;
   return (
-    <SettingsGroup title="Details">
+    <SettingsGroup title={uiText('interface.details')}>
       {rows.map((row) => (
         <SettingsRow
           key={row.label}
@@ -240,22 +243,23 @@ function RequestChangesComposer({
   onCancel: () => void;
   onSend: (text: string) => void;
 }) {
+  const { t: uiText } = useTranslation();
   return (
     <View className="gap-3">
       <SheetTextInput
         value={feedback}
         onChangeText={onFeedback}
-        placeholder="What should change?"
-        accessibilityLabel="Requested changes"
+        placeholder={uiText('interface.whatShouldChange')}
+        accessibilityLabel={uiText('interface.requestedChanges')}
         autoFocus
         multiline
       />
       <View className="flex-row gap-3">
         <Button variant="secondary" size="lg" className="flex-1 rounded-full" onPress={onCancel}>
-          <Text>Cancel</Text>
+          <Text>{uiText('common.cancel')}</Text>
         </Button>
         <Button size="lg" className="flex-1 rounded-full" disabled={!feedback.trim()} onPress={() => onSend(feedback.trim())}>
-          <Text>Send</Text>
+          <Text>{uiText('common.send')}</Text>
         </Button>
       </View>
     </View>
@@ -281,7 +285,7 @@ SheetRef, ReviewDetailSheetProps>(
       },
       onError: (error) => {
         haptics.warning();
-        toast.error((error as Error)?.message ?? 'The review action failed');
+        toast.error((error as Error)?.message ?? t('interface.theReviewActionFailed'));
       },
     });
 
@@ -517,7 +521,7 @@ SheetRef, ReviewDetailSheetProps>(
                     {item.sessionId && onOpenSession ? (
                       <SettingsRow
                         icon={ChatsTeardropIcon}
-                        label="Open session"
+                        label={t('interface.openSession')}
                         onPress={() => {
                           const sessionId = item.sessionId!;
                           closeSheet();
@@ -528,7 +532,7 @@ SheetRef, ReviewDetailSheetProps>(
                     {item.kind === 'change' ? (
                       <SettingsRow
                         icon={GlobeIcon}
-                        label="Open on web"
+                        label={t('interface.openOnWeb')}
                         external
                         onPress={() => void openLink(changeRequestWebUrl(projectId, item)).catch(() => {})}
                       />
@@ -553,7 +557,7 @@ SheetRef, ReviewDetailSheetProps>(
                   <SettingsGroup>
                     <SettingsRow
                       icon={XCircleIcon}
-                      label="Close change request"
+                      label={t('interface.closeChangeRequest')}
                       destructive
                       right={null}
                       onPress={() => handleVerdict('dismiss')}

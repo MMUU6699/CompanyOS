@@ -22,6 +22,7 @@
  * the in-session sheet instead of an embedded page.
  */
 
+import { useTranslation } from 'react-i18next';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { isProxiableLocalhostUrl, parseLocalhostUrl } from '@kortix/sdk';
@@ -158,6 +159,7 @@ export function useProxyUrl(localhostUrl: string): { proxyUrl: string; port: num
 }
 
 export function useServicePreview(url: string, label?: string, _sessionId?: string) {
+  const { t: uiText } = useTranslation();
   const { enabled: navigationEnabled, openExternal, openPreview } = useToolNavigation();
   const proxy = useProxyUrl(url);
   const externalUrl = proxy ? null : safeHttpUrl(url);
@@ -165,7 +167,7 @@ export function useServicePreview(url: string, label?: string, _sessionId?: stri
   const [refreshKey, setRefreshKey] = useState(0);
 
   const handleRefresh = useCallback(() => setRefreshKey((k) => k + 1), []);
-  const displayLabel = label || (proxy ? 'App preview' : url);
+  const displayLabel = label || (proxy ? uiText('interface.appPreview') : url);
 
   // The primary tap: the in-session sheet over the session (KRTX-602). A public
   // URL, which the sandbox proxy does not cover, opens externally as before.
@@ -215,6 +217,7 @@ export type ServicePreviewState = ReturnType<typeof useServicePreview>;
 
 /** Web: refresh · open externally · "Open as tab". Mobile: arrow = full browser, "Open" = in-session sheet. */
 export function ServicePreviewActions({ preview }: { preview: ServicePreviewState }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { navigationEnabled, previewUrl, openInSession, openInBrowser } = preview;
   const disabled = !navigationEnabled || !previewUrl;
@@ -225,12 +228,12 @@ export function ServicePreviewActions({ preview }: { preview: ServicePreviewStat
         size="icon"
         disabled={disabled}
         onPress={openInBrowser}
-        accessibilityLabel="Open in browser"
+        accessibilityLabel={uiText('artifacts.openInBrowser')}
       >
         <Icon as={ArrowSquareOutIcon} size={TURN_SPACE.icon} color={palette.mutedForeground} />
       </Button>
       <Button variant="secondary" size="sm" disabled={disabled} onPress={openInSession}>
-        <Text>Open</Text>
+        <Text>{uiText('interface.open')}</Text>
       </Button>
     </View>
   );
@@ -245,17 +248,18 @@ export function ServicePreviewActions({ preview }: { preview: ServicePreviewStat
  * the port under it, a chevron. The token-bearing proxy URL is never shown.
  */
 export function ServicePreviewRow({ preview, url }: { preview: ServicePreviewState; url: string }) {
+  const { t: uiText } = useTranslation();
   const { displayLabel, navigationEnabled, previewUrl, openInSession } = preview;
   const disabled = !navigationEnabled || !previewUrl;
   const parsed = parseLocalhostUrl(url);
   const where = parsed
     ? `localhost:${parsed.port}${parsed.path && parsed.path !== '/' ? parsed.path : ''}`
-    : 'Live preview';
+    : uiText('interface.livePreview');
 
   return (
     <ResultRow
       icon={MonitorIcon}
-      title={displayLabel && displayLabel !== url ? displayLabel : 'App preview'}
+      title={displayLabel && displayLabel !== url ? displayLabel : uiText('interface.appPreview')}
       subtitle={where}
       onPress={disabled ? undefined : openInSession}
     />

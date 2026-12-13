@@ -33,6 +33,7 @@
  * updates tense/status honestly, and keeps every step scrubbable.
  */
 
+import { useTranslation } from 'react-i18next';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
@@ -483,6 +484,7 @@ function ComputerSheetModal({
   initialViewMode: SheetViewMode;
   onClose: () => void;
 }) {
+  const { t: uiText } = useTranslation();
   const modalRef = useRef<BottomSheetModal>(null);
   const insets = useSafeAreaInsets();
   const { colorScheme } = useColorScheme();
@@ -749,7 +751,7 @@ function ComputerSheetModal({
         setMenuOpen((open) => !open);
       }}
       className={`items-center justify-center gap-1 rounded-full border border-border bg-card px-2.5 py-1.5 active:opacity-75 ${
-        copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+        'flex-row'
       }`}
     >
       <Icon
@@ -903,12 +905,12 @@ function ComputerSheetModal({
             <View
               testID="computer-sheet-status-banner"
               className={`items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 ${
-                copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+                'flex-row'
               }`}
             >
               <View
                 className={`min-w-0 flex-1 items-center gap-2 ${
-                  copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+                  'flex-row'
                 }`}
               >
                 <Icon
@@ -1024,9 +1026,7 @@ function ComputerSheetModal({
                 <View className="gap-3 rounded-xl border border-border bg-card p-5">
                   <View
                     className={
-                      copy.isRtl
-                        ? 'flex-row-reverse items-center gap-2.5'
-                        : 'flex-row items-center gap-2.5'
+                      'flex-row items-center gap-2.5'
                     }
                   >
                     <ManusLiveStatusOrb
@@ -1124,9 +1124,7 @@ function ComputerSheetModal({
             {/* Calm 2-line activity description matching Manus */}
             <View
               className={
-                copy.isRtl
-                  ? 'flex-row-reverse items-center gap-3'
-                  : 'flex-row items-center gap-3'
+                'flex-row items-center gap-3'
               }
             >
               <View className="h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-secondary">
@@ -1172,7 +1170,7 @@ function ComputerSheetModal({
                   borderRadius: 999,
                   backgroundColor: isDark ? THEME.dark.secondary : THEME.light.secondary,
                   overflow: 'hidden',
-                  flexDirection: copy.isRtl ? 'row-reverse' : 'row',
+                  flexDirection: 'row',
                 }}
               >
                 <View
@@ -1218,9 +1216,7 @@ function ComputerSheetModal({
             {/* 3-Column Bottom Navigation Bar (< | Status / Live | >) */}
             <View
               className={
-                copy.isRtl
-                  ? 'flex-row-reverse items-center justify-between'
-                  : 'flex-row items-center justify-between'
+                'flex-row items-center justify-between'
               }
             >
               <Button
@@ -1229,7 +1225,7 @@ function ComputerSheetModal({
                 size="icon-sm"
                 className="rounded-full"
                 disabled={resolved.index <= 0}
-                accessibilityLabel="Previous step"
+                accessibilityLabel={uiText('interface.previousStep')}
                 onPress={handleStepPrev}
               >
                 <Icon as={copy.isRtl ? CaretRightIcon : CaretLeftIcon} size={17} />
@@ -1239,7 +1235,7 @@ function ComputerSheetModal({
                 <View
                   testID="computer-sheet-live-indicator"
                   className={`items-center gap-2 rounded-full bg-secondary px-3 py-1 ${
-                    copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+                    'flex-row'
                   }`}
                 >
                   <View
@@ -1265,7 +1261,7 @@ function ComputerSheetModal({
                   accessibilityLabel={copy.jumpToLive}
                   onPress={handleJumpLive}
                   className={`items-center gap-2 rounded-full bg-secondary px-3 py-1 active:opacity-75 ${
-                    copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+                    'flex-row'
                   }`}
                 >
                   <View
@@ -1313,7 +1309,7 @@ function ComputerSheetModal({
                 size="icon-sm"
                 className="rounded-full"
                 disabled={resolved.index >= total - 1}
-                accessibilityLabel="Next step"
+                accessibilityLabel={uiText('interface.nextStep')}
                 onPress={handleStepNext}
               >
                 <Icon as={copy.isRtl ? CaretLeftIcon : CaretRightIcon} size={17} />
@@ -1350,10 +1346,10 @@ function PopoverOption({
       accessibilityState={{ selected }}
       onPress={onPress}
       className={`items-center justify-between gap-2.5 px-3.5 py-2.5 active:bg-accent ${
-        isRtl ? 'flex-row-reverse' : 'flex-row'
+        'flex-row'
       }`}
     >
-      <View className={`items-center gap-2.5 ${isRtl ? 'flex-row-reverse' : 'flex-row'}`}>
+      <View className={`items-center gap-2.5 flex-row`}>
         <Icon
           as={icon}
           size={15}
@@ -1598,7 +1594,7 @@ function LiveDesktopCard({
       {networkRestricted ? (
         <View
           className={`items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 ${
-            copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+            'flex-row'
           }`}
         >
           <Icon as={WarningCircleIcon} size={14} color={THEME.accent.orange} />
@@ -1619,14 +1615,12 @@ function LiveDesktopCard({
           <View
             testID="desktop-controlling-strip"
             className={`items-center justify-between gap-2 bg-foreground px-3.5 py-2 ${
-              copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+              'flex-row'
             }`}
           >
             <View
               className={
-                copy.isRtl
-                  ? 'flex-row-reverse items-center gap-2'
-                  : 'flex-row items-center gap-2'
+                'flex-row items-center gap-2'
               }
             >
               <Icon as={LockOpenIcon} size={13} className="text-background" />
@@ -1767,7 +1761,7 @@ function LiveDesktopCard({
                   alignSelf: 'center',
                 }}
                 className={`items-center gap-2 rounded-full border border-border bg-background px-3 py-1.5 ${
-                  copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+                  'flex-row'
                 }`}
               >
                 <Text variant="small" className="text-muted-foreground leading-4">
@@ -1870,7 +1864,7 @@ function LiveDesktopCard({
                       elevation: 5,
                     }}
                     className={`items-center gap-2 rounded-full bg-foreground px-4 py-2 active:opacity-85 ${
-                      copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+                      'flex-row'
                     }`}
                   >
                     <Icon as={LockOpenIcon} size={14} className="text-background" />
@@ -1934,7 +1928,7 @@ function BrowserSummaryBody({
       {step.networkRestricted ? (
         <View
           className={`items-start gap-2 rounded-xl bg-secondary px-3 py-2.5 ${
-            copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+            'flex-row'
           }`}
         >
           <Icon as={WarningCircleIcon} size={15} color={THEME.accent.orange} />
@@ -1960,7 +1954,7 @@ function BrowserSummaryBody({
           />
           <View
             className={`items-center justify-between border-t border-border bg-card px-3 py-1.5 ${
-              copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+              'flex-row'
             }`}
           >
             <Text variant="muted" className="text-xs">
@@ -1986,12 +1980,12 @@ function BrowserSummaryBody({
       <View className="gap-2 rounded-xl border border-border bg-background p-3.5">
         <View
           className={`items-center justify-between gap-2 ${
-            copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+            'flex-row'
           }`}
         >
           <View
             className={`min-w-0 flex-1 items-center gap-2 ${
-              copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+              'flex-row'
             }`}
           >
             <Icon as={GlobeIcon} size={15} className="text-muted-foreground" />
@@ -2047,7 +2041,7 @@ function BrowserSummaryBody({
 
         <View
           className={`flex-wrap items-center gap-2 pt-1 ${
-            copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+            'flex-row'
           }`}
         >
           {hasLocalPreview && step.url ? (
@@ -2107,7 +2101,7 @@ function BrowserSummaryBody({
               onToggleDetails();
             }}
             className={`items-center justify-between rounded-xl border border-border bg-background px-3 py-2 active:opacity-75 ${
-              copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+              'flex-row'
             }`}
           >
             <Text variant="muted">{detailsExpanded ? copy.detailsHide : copy.detailsShow}</Text>
@@ -2316,12 +2310,12 @@ function ActivityStepCard({
         >
           <View
             className={`items-center justify-between gap-2 border-b border-border px-3.5 py-2.5 ${
-              copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+              'flex-row'
             }`}
           >
             <View
               className={`min-w-0 flex-1 items-center gap-2 ${
-                copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+                'flex-row'
               }`}
             >
               {step.status === 'running' ? (
@@ -2344,7 +2338,7 @@ function ActivityStepCard({
             </View>
 
             <View
-              className={`items-center gap-1.5 ${copy.isRtl ? 'flex-row-reverse' : 'flex-row'}`}
+              className={`items-center gap-1.5 flex-row`}
             >
               {methodLabel ? (
                 <Text
@@ -2458,12 +2452,12 @@ function ActivityStepCard({
       <View style={{ flex: 1 }} className="overflow-hidden rounded-xl border border-border bg-card">
         <View
           className={`items-center justify-between gap-2 border-b border-border px-3.5 py-2.5 ${
-            copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+            'flex-row'
           }`}
         >
           <View
             className={`min-w-0 flex-1 items-center gap-2 ${
-              copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+              'flex-row'
             }`}
           >
             {step.status === 'running' ? (
@@ -2485,7 +2479,7 @@ function ActivityStepCard({
           </View>
 
           <View
-            className={`items-center gap-1.5 ${copy.isRtl ? 'flex-row-reverse' : 'flex-row'}`}
+            className={`items-center gap-1.5 flex-row`}
           >
             {step.surface === 'files' && step.diffStats ? (
               <View className="flex-row items-center gap-1.5 rounded-full bg-secondary px-2 py-0.5">
@@ -2640,7 +2634,7 @@ function StepListPane({
           className="flex-grow-0"
           contentContainerStyle={{
             gap: 6,
-            flexDirection: copy.isRtl ? 'row-reverse' : 'row',
+            flexDirection: 'row',
           }}
         >
           {(
@@ -2702,7 +2696,7 @@ function StepListPane({
                 accessibilityRole="button"
                 onPress={() => onSelectStepFromList(item.id, isLast)}
                 className={`items-center gap-2.5 rounded-xl px-3 py-2.5 ${
-                  copy.isRtl ? 'flex-row-reverse' : 'flex-row'
+                  'flex-row'
                 } ${isCurrent ? 'bg-background' : 'active:bg-accent'}`}
               >
                 <View className="h-7 w-7 items-center justify-center rounded-lg bg-secondary">

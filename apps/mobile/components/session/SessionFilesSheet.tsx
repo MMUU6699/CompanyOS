@@ -28,6 +28,7 @@
  * messages, which change on every streamed delta, and the composer around it
  * must not re-render with them.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 import { SheetScrollView } from '@/components/kortix/sheet-parts';
@@ -64,6 +65,7 @@ interface SessionFilesSheetProps {
 /** Memoized: the composer around it re-renders on every keystroke and passes stable props. */
 export const SessionFilesSheet = React.memo(React.forwardRef<SheetRef, SessionFilesSheetProps>(
   ({ sessionId, sandboxUrl, onSelect }, ref) => {
+    const { t: uiText } = useTranslation();
     const previewSheetRef = React.useRef<SheetRef>(null);
     const insets = useSafeAreaInsets();
       const tone = useTone();
@@ -78,7 +80,7 @@ export const SessionFilesSheet = React.memo(React.forwardRef<SheetRef, SessionFi
       <>
         <KortixBottomSheetModal
           ref={modalRef}
-          title="Recent files"
+          title={uiText('interface.recentFiles')}
           topInset={insets.top}
           enablePanDownToClose
           onDismiss={() => setOpen(false)}
@@ -123,6 +125,7 @@ function SessionFilesBody({
   sessionId: string;
   onPreview: (file: SessionFile) => void;
 }) {
+  const { t: uiText } = useTranslation();
   const insets = useSafeAreaInsets();
   const thread = useRuntimeThread(sessionId);
   const [query, setQuery] = React.useState('');
@@ -136,9 +139,9 @@ function SessionFilesBody({
     const matches = filterSessionFiles(files, query);
     return [
       { title: null, files: matches.filter((file) => !isSupportingFile(file)) },
-      { title: 'Other files', files: matches.filter(isSupportingFile) },
+      { title: uiText('interface.otherFiles'), files: matches.filter(isSupportingFile) },
     ].filter((group) => group.files.length > 0);
-  }, [files, query]);
+  }, [uiText, files, query]);
 
   return (
     <SheetScrollView
@@ -161,8 +164,8 @@ function SessionFilesBody({
         <SheetTextInput
           value={query}
           onChangeText={setQuery}
-          placeholder="Search files"
-          accessibilityLabel="Search files"
+          placeholder={uiText('interface.searchFiles')}
+          accessibilityLabel={uiText('interface.searchFiles')}
           autoCapitalize="none"
           autoCorrect={false}
           clearButtonMode="while-editing"
@@ -196,7 +199,7 @@ function SessionFilesBody({
       {groups.length === 0 ? (
         <View className="items-center py-6">
           <Text variant="muted">
-            {files.length === 0 ? 'No files in this session yet' : 'No matching files'}
+            {files.length === 0 ? uiText('interface.noFilesInThisSessionYet') : uiText('interface.noMatchingFiles')}
           </Text>
         </View>
       ) : null}

@@ -121,7 +121,7 @@ SheetContent.displayName = 'SheetContent';
 
 const SheetHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
-    className={cn('flex shrink-0 flex-col space-y-2 text-center sm:text-left', className)}
+    className={cn('flex shrink-0 flex-col space-y-2 text-center sm:text-start', className)}
     {...props}
   />
 );

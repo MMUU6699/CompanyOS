@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React, { useCallback, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { WebView, type WebViewNavigation } from 'react-native-webview';
@@ -36,6 +37,7 @@ interface BrowserPageProps {
 }
 
 export function BrowserPage({ page, onBack, onOpenDrawer }: BrowserPageProps) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const { sandboxId } = useSandboxContext();
@@ -178,9 +180,9 @@ export function BrowserPage({ page, onBack, onOpenDrawer }: BrowserPageProps) {
         onFocus={() => { setIsEditing(true); setUrlInput(currentUrl); }}
         onBlur={() => setIsEditing(false)}
         onSubmitEditing={handleUrlSubmit}
-        placeholder="Search or enter URL or port"
+        placeholder={uiText('interface.searchOrEnterURLOrPort')}
         placeholderTextColor={mutedColor}
-        accessibilityLabel="Address"
+        accessibilityLabel={uiText('interface.address')}
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="url"
@@ -243,11 +245,11 @@ export function BrowserPage({ page, onBack, onOpenDrawer }: BrowserPageProps) {
         ) : (
           <View className="flex-1 items-center justify-center gap-2 px-8" style={{ paddingBottom: toolbarInset }}>
             <Icon as={Globe} size={32} className="text-muted-foreground" />
-            <Text variant="large">Browser</Text>
+            <Text variant="large">{uiText('interface.browser')}</Text>
             <Text variant="muted" className="text-center">
               {!sandboxId
-                ? 'Waiting for the sandbox to connect.'
-                : 'Enter a URL or a port to preview a running service.'}
+                ? uiText('interface.waitingForTheSandboxToConnect')
+                : uiText('interface.enterAURLOrAPortToPreview')}
             </Text>
           </View>
         )}
@@ -263,17 +265,17 @@ export function BrowserPage({ page, onBack, onOpenDrawer }: BrowserPageProps) {
         fade={false}
         className="justify-between px-5">
         <ToolbarPill>
-          <ToolbarButton icon={ArrowLeft} label="Back" disabled={!canGoBack} onPress={handleGoBack} />
-          <ToolbarButton icon={ArrowRight} label="Forward" disabled={!canGoForward} onPress={handleGoForward} />
+          <ToolbarButton icon={ArrowLeft} label={uiText('common.back')} disabled={!canGoBack} onPress={handleGoBack} />
+          <ToolbarButton icon={ArrowRight} label={uiText('interface.forward')} disabled={!canGoForward} onPress={handleGoForward} />
         </ToolbarPill>
         <ToolbarPill>
           <ToolbarButton
             icon={isLoading ? X : RefreshCw}
-            label={isLoading ? 'Stop loading' : 'Reload'}
+            label={isLoading ? uiText('interface.stopLoading') : uiText('artifacts.reload')}
             disabled={!hasPage}
             onPress={isLoading ? handleStop : handleRefresh}
           />
-          <ToolbarButton icon={ExternalLink} label="Open in browser" disabled={!currentUrl} onPress={handleOpenExternal} />
+          <ToolbarButton icon={ExternalLink} label={uiText('artifacts.openInBrowser')} disabled={!currentUrl} onPress={handleOpenExternal} />
         </ToolbarPill>
       </PinnedBar>
     </View>

@@ -12,6 +12,7 @@
  * change request's diff query, which the sheet has already loaded for its
  * Files list; `parsePatchFile` parses this file only.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 
@@ -32,6 +33,7 @@ interface ReviewFileDiffProps {
 }
 
 export function ReviewFileDiff({ patch, path, isLoading, isError, isDark, bottomInset }: ReviewFileDiffProps) {
+  const { t: uiText } = useTranslation();
   const palette = React.useMemo(() => diffRowPalette(isDark), [isDark]);
   const parsed = React.useMemo(() => (patch ? parsePatchFile(patch, path) : null), [patch, path]);
   const renderItem = React.useCallback(
@@ -48,10 +50,10 @@ export function ReviewFileDiff({ patch, path, isLoading, isError, isDark, bottom
   ) : (
     <Text variant="muted" className="px-6 pt-2">
       {isError
-        ? 'The diff did not load.'
+        ? uiText('interface.theDiffDidNotLoad')
         : parsed?.binary
-          ? 'Binary file — not shown.'
-          : 'No line changes in this file.'}
+          ? uiText('interface.binaryFileNotShown')
+          : uiText('interface.noLineChangesInThisFile')}
     </Text>
   );
 

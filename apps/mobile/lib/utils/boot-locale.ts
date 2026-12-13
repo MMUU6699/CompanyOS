@@ -9,7 +9,8 @@ type TranslationBundle = Record<string, unknown>;
 export function resolveBootLocale(
   user: { user_metadata?: { locale?: unknown } } | null | undefined
 ): SupportedLocale {
-  const locale = user?.user_metadata?.locale;
+  const tag = user?.user_metadata?.locale;
+  const locale = typeof tag === 'string' ? tag.toLowerCase().split(/[-_]/)[0] : undefined;
   return typeof locale === 'string' && (SUPPORTED_LOCALES as readonly string[]).includes(locale)
     ? (locale as SupportedLocale)
     : DEFAULT_LOCALE;
@@ -28,12 +29,14 @@ export function resolveUiLocale(
 }
 
 /**
- * Loads one locale's translations. Each bundle is 48–60 KB of JSON, so only
+ * Loads one locale's translations. Only
  * the locale in use is evaluated. Static `require` strings keep every bundle
  * in the Metro build.
  */
 export function loadLocaleBundle(locale: SupportedLocale): TranslationBundle {
   switch (locale) {
+    case 'ar':
+      return require('../../locales/ar.json');
     case 'en':
       return require('../../locales/en.json');
     case 'de':

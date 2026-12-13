@@ -13,6 +13,7 @@
  * sheet takes at most half the screen and its backdrop is lighter than the
  * default: the symbol must stay visible above it.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View, useWindowDimensions } from 'react-native';
 import { SheetScrollView } from '@/components/kortix/sheet-parts';
@@ -35,6 +36,7 @@ type BackdropProps = React.ComponentProps<typeof SheetBackdrop>;
 const PreviewBackdrop = (props: BackdropProps) => <SheetBackdrop {...props} opacity={0.2} />;
 
 export const LogoPaletteSheet = React.forwardRef<SheetRef>((_props, ref) => {
+  const { t: uiText } = useTranslation();
   const modalRef = useSheetHandle(ref);
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -61,7 +63,7 @@ export const LogoPaletteSheet = React.forwardRef<SheetRef>((_props, ref) => {
           paddingBottom: Math.max(insets.bottom, 16) + 8,
           gap: 16,
         }}>
-        <SettingsGroup title="Style">
+        <SettingsGroup title={uiText('interface.style')}>
           {LOGO_STYLES.map((style) => (
             <SettingsRow
               key={style.id}
@@ -75,7 +77,7 @@ export const LogoPaletteSheet = React.forwardRef<SheetRef>((_props, ref) => {
             />
           ))}
         </SettingsGroup>
-        <SettingsGroup title="Colour">
+        <SettingsGroup title={uiText('interface.colour')}>
           {LOGO_PALETTES.map((palette) => (
             <SettingsRow
               key={palette.id}

@@ -14,6 +14,7 @@
  *   hides itself when the turn has no rows.
  */
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 import Reanimated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
@@ -59,6 +60,7 @@ export function TurnActions({ response, turn, costInfo }: TurnActionsProps) {
 }
 
 function CopyResponseButton({ response }: { response: string }) {
+  const { t: uiText } = useTranslation();
   const tone = useTone();
   const color = THEME[tone].mutedForeground;
   const [copied, setCopied] = React.useState(false);
@@ -100,7 +102,7 @@ function CopyResponseButton({ response }: { response: string }) {
       size="icon-sm"
       hitSlop={TURN_ACTION_HIT_SLOP}
       onPress={handleCopy}
-      accessibilityLabel={copied ? 'Copied' : 'Copy response'}
+      accessibilityLabel={copied ? uiText('interface.copied') : uiText('interface.copyResponse')}
       testID="session-turn-copy">
       <View style={{ width: TURN_ACTION_ICON_SIZE, height: TURN_ACTION_ICON_SIZE }}>
         <Reanimated.View style={[ABSOLUTE_CENTER, copyStyle]}>

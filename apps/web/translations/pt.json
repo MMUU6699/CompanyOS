@@ -737,7 +737,16 @@
         "members": "{count, plural, one {# membro} other {# membros}}",
         "nothing": "Nenhum espaço de trabalho é excluído ou deixado com sua conta.",
         "blockersTitle": "Transfira estes primeiro"
-      }
+      },
+      "cloudComputer": "Computador na nuvem",
+      "daytonaConnected": "Espaço de trabalho do Daytona conectado",
+      "connected": "Conectado (Daytona)",
+      "reconnectRequired": "Reconexão necessária",
+      "notConnected": "Desconectado",
+      "checking": "Verificando…",
+      "daytonaWorkspace": "Seu espaço privado do Daytona ({region}).",
+      "daytonaDescription": "Conecte seu espaço pessoal do Daytona para executar ambientes isolados privados na nuvem.",
+      "reconnectDaytona": "Reconectar Daytona"
     },
     "security": {
       "twoFactorTitle": "Autenticação de dois fatores",
@@ -21445,7 +21454,17 @@
       "textf543a9f99ce7": "Barra de ações",
       "textca4067071fcf": "Seleção",
       "text4cea356a17a1": "Alterações não salvas",
-      "text2358f7b37c07": "A barra flutuante de um modo temporário: uma seleção, alterações não salvas, uma colagem pendente. Um título, uma descrição discreta, ações com atalhos de teclado e um botão de fechar."
+      "text2358f7b37c07": "A barra flutuante de um modo temporário: uma seleção, alterações não salvas, uma colagem pendente. Um título, uma descrição discreta, ações com atalhos de teclado e um botão de fechar.",
+      "openDaytona": "Abrir painel do Daytona",
+      "switchDaytona": "Trocar conta do Daytona",
+      "reconnectDaytona": "Reconectar Daytona",
+      "newDaytona": "Primeiro acesso? Conecte o Daytona primeiro (etapa 1)",
+      "daytonaSuspended": "Espaço de trabalho do Daytona suspenso",
+      "connectDaytona": "Conectar Daytona",
+      "daytonaRegion": "Região do Daytona obrigatória",
+      "daytonaEmail": "Verifique seu e-mail do Daytona",
+      "cloudImageUnavailable": "Imagem do computador na nuvem indisponível",
+      "cloudStartFailed": "O provedor do ambiente isolado não conseguiu iniciar esta sessão. Tente novamente."
     },
     "publicShareConfirm": {
       "title": "Criar um link público?",
@@ -23225,7 +23244,10 @@
     "googlePlay": "Google Play",
     "scanTitle": "Escaneie para baixar o app",
     "scanDescription": "Aponte a câmera do celular para o código. Ele abre a App Store ou o Google Play.",
-    "qrLabel": "Código QR do app móvel Kortix"
+    "qrLabel": "Código QR do app móvel Kortix",
+    "downloadHint": "Aponte a câmera do celular para o código para acessar os downloads para celular.",
+    "downloadApk": "Baixar APK",
+    "comingSoon": "Em breve"
   },
   "capture": {
     "authorize": {

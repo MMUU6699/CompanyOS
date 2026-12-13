@@ -7,6 +7,7 @@ import { log } from '@/lib/logger';
 
 const LANGUAGE_FLAGS: Record<string, string> = {
   en: '🇺🇸',
+  ar: '🌐',
   es: '🇪🇸',
   fr: '🇫🇷',
   de: '🇩🇪',
@@ -34,8 +35,7 @@ export default function LanguageScreen() {
             key={language.code}
             leading={<Text variant="large">{LANGUAGE_FLAGS[language.code] || '🌐'}</Text>}
             label={language.nativeName}
-            // English name only when it differs ("Español" → "Spanish").
-            value={language.name !== language.nativeName ? language.name : undefined}
+            value={currentLanguage !== 'ar' && language.name !== language.nativeName ? language.name : undefined}
             checked={currentLanguage === language.code}
             right={null}
             onPress={() => void handleLanguageSelect(language.code)}

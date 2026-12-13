@@ -19,8 +19,8 @@ const bubbleVariants = cva('relative w-fit max-w-[85%] rounded-lg px-3.5 py-2.5 
       destructive: 'bg-destructive/10 text-foreground',
     },
     align: {
-      start: 'mr-auto rounded-bl-sm',
-      end: 'ml-auto rounded-br-sm',
+      start: 'me-auto rounded-bl-sm',
+      end: 'ms-auto rounded-br-sm',
     },
   },
   defaultVariants: { variant: 'default', align: 'start' },

@@ -24,6 +24,7 @@
  * in the modal and passes its name.
  */
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { Keyboard } from 'react-native';
 
@@ -55,6 +56,7 @@ export function useConfirmDialog(options?: { portalHost?: string }): {
   confirm: (request: ConfirmRequest) => void;
   dialog: React.ReactElement;
 } {
+  const { t: uiText } = useTranslation();
   const [open, setOpen] = React.useState(false);
   const [request, setRequest] = React.useState<ConfirmRequest | null>(null);
 
@@ -92,7 +94,7 @@ export function useConfirmDialog(options?: { portalHost?: string }): {
             size="lg"
             className="rounded-full"
             onPress={() => setOpen(false)}>
-            <Text>{request?.cancelLabel ?? 'Cancel'}</Text>
+            <Text>{request?.cancelLabel ?? uiText('common.cancel')}</Text>
           </Button>
           <Button
             variant={request?.destructive ? 'destructive' : 'default'}

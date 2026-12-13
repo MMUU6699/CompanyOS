@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Icon } from '@/components/ui/icon';
 import { NativeOnlyAnimatedView } from '@/components/ui/native-only-animated-view';
 import { cn } from '@/lib/utils/index';
@@ -72,6 +73,7 @@ function DialogContent({
   /** Render the top-right X close button. Off by default. */
   showCloseButton?: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   return (
     <DialogPortal hostName={portalHost}>
       <DialogOverlay>
@@ -98,7 +100,7 @@ function DialogContent({
               as={X}
               className={cn('text-accent-foreground web:pointer-events-none size-4 shrink-0')}
             />
-            <Text className="sr-only">Close</Text>
+            <Text className="sr-only">{uiText('common.close')}</Text>
           </DialogPrimitive.Close>
           ) : null}
         </DialogPrimitive.Content>

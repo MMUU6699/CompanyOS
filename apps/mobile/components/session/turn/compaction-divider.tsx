@@ -22,6 +22,7 @@
  * turn (`SessionLogTurn.compaction`) — the same field web reads.
  */
 
+import { useTranslation } from 'react-i18next';
 import { memo, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -142,6 +143,7 @@ function SummaryPill({
   onPress: () => void;
   children: React.ReactNode;
 }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { onPressIn, onPressOut, animatedStyle } = usePressScale(0.96);
   const caretTurn = useSharedValue(open ? 1 : 0);
@@ -158,7 +160,7 @@ function SummaryPill({
     <Animated.View style={animatedStyle}>
       <PressableSurface
         accessibilityRole="button"
-        accessibilityLabel={open ? 'Hide compaction summary' : 'Show compaction summary'}
+        accessibilityLabel={open ? uiText('interface.hideCompactionSummary') : uiText('interface.showCompactionSummary')}
         accessibilityState={{ expanded: open }}
         onPress={onPress}
         onPressIn={onPressIn}

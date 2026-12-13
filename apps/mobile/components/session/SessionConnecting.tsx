@@ -331,6 +331,7 @@ function WakingDockComposer({
   onVoiceCall?: () => void;
   voiceCallActive?: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const { currentLanguage } = useLanguage();
@@ -363,11 +364,11 @@ function WakingDockComposer({
       inputRef.current?.clear?.();
       setQueuedCount((n) => n + 1);
     } catch (err) {
-      setQueueError(err instanceof Error ? err.message : 'Could not queue message.');
+      setQueueError(err instanceof Error ? err.message : uiText('interface.couldNotQueueMessage'));
     } finally {
       setSending(false);
     }
-  }, [draft, projectId, projectSessionId, sending]);
+  }, [uiText, draft, projectId, projectSessionId, sending]);
 
   const showWakingDock = !imageStep && Boolean(statusLabel || queuedCount > 0 || queueError);
   const wakingView = React.useMemo<ComputerDockView>(() => {
@@ -563,6 +564,7 @@ function ConnectErrorState({
   /** Picks the restart glyph: the same dot matrix this session shows while it works. */
   sessionId?: string;
 }) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   // The glyph draws on the `default` pill: its foreground, not the muted dots.
   const onPrimary = THEME[colorScheme === 'dark' ? 'dark' : 'light'].primaryForeground;
@@ -579,21 +581,21 @@ function ConnectErrorState({
       ) : null}
       <View className="flex-row gap-2">
         <Button variant="secondary" onPress={onCancel} className="flex-1 rounded-full">
-          <Text>Back to workspace</Text>
+          <Text>{uiText('interface.backToWorkspace')}</Text>
         </Button>
         {error.actionKind === 'reconnect' ? (
           <Button
             variant="default"
             onPress={() => notifyDaytonaReconnectRequired()}
             className="flex-1 rounded-full">
-            <Text>Reconnect Daytona</Text>
+            <Text>{uiText('interface.reconnectDaytona')}</Text>
           </Button>
         ) : error.actionKind === 'billing' ? (
           <Button
             variant="default"
             onPress={() => void Linking.openURL(DAYTONA_DASHBOARD_BILLING_URL)}
             className="flex-1 rounded-full">
-            <Text>Open Daytona</Text>
+            <Text>{uiText('interface.openDaytona')}</Text>
           </Button>
         ) : onRestart ? (
           <Button variant="default" onPress={onRestart} disabled={restarting} className="flex-1 rounded-full">
@@ -606,8 +608,8 @@ function ConnectErrorState({
             )}
             <Text>
               {error.lost
-                ? restarting ? 'Continuing…' : 'Continue session'
-                : restarting ? 'Restarting…' : 'Restart session'}
+                ? restarting ? 'Continuing…' : uiText('interface.continueSession')
+                : restarting ? 'Restarting…' : uiText('interface.restartSession')}
             </Text>
           </Button>
         ) : null}
@@ -617,7 +619,7 @@ function ConnectErrorState({
           variant="secondary"
           onPress={() => notifyDaytonaReconnectRequired()}
           className="rounded-full">
-          <Text>Connect a different Daytona account</Text>
+          <Text>{uiText('interface.connectADifferentDaytonaAccount')}</Text>
         </Button>
       ) : null}
     </View>

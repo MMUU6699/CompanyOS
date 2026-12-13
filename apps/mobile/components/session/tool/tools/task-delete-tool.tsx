@@ -7,6 +7,7 @@
  * nothing calls; they are not ported.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useMemo } from 'react';
 import { Text } from '@/components/ui/text';
 import { TrashIcon } from '@/lib/icons';
@@ -24,6 +25,7 @@ import { TURN_SPACE, TURN_TYPE, useTurnPalette } from '../shared/styles';
 import type { ToolProps } from '../shared/types';
 
 export function TaskDeleteTool({ call, defaultOpen, forceOpen }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const output = partOutput(call);
   const status = partStatus(call);
@@ -34,7 +36,7 @@ export function TaskDeleteTool({ call, defaultOpen, forceOpen }: ToolProps) {
     <BasicTool
       disclosureId={disclosureKey('tool', call.id)}
       icon={TrashIcon}
-      trigger={{ title: 'Delete task', subtitle: isError ? 'failed' : undefined }}
+      trigger={{ title: uiText('interface.deleteTask'), subtitle: isError ? 'failed' : undefined }}
       defaultOpen={defaultOpen}
       forceOpen={forceOpen}
     >
@@ -48,7 +50,7 @@ export function TaskDeleteTool({ call, defaultOpen, forceOpen }: ToolProps) {
             { paddingHorizontal: TURN_SPACE.cardPad, paddingVertical: webSpace(2), color: palette.mutedForeground },
           ]}
         >
-          Task removed
+          {uiText('interface.taskRemoved')}
         </Text>
       )}
     </BasicTool>

@@ -13,6 +13,8 @@
  * resolved color scheme (NativeWind), the same source the Button fills use.
  */
 
+import { setSignInLanguage } from '@/lib/utils/i18n';
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { Pressable, ScrollView, View, Platform, useWindowDimensions } from 'react-native';
 import { useRouter, Stack } from 'expo-router';
@@ -45,6 +47,15 @@ import {
 import { THEME, withAlpha } from '@/lib/utils/theme';
 
 export default function AuthScreen() {
+  const { t: uiText, i18n } = useTranslation();
+  const languageSwitch = (
+    <Pressable
+      accessibilityRole="button"
+      className="min-h-11 justify-center self-center px-4"
+      onPress={() => void setSignInLanguage(i18n.language === 'ar' ? 'en' : 'ar')}>
+      <Text variant="small">{i18n.language === 'ar' ? 'English' : 'العربية'}</Text>
+    </Pressable>
+  );
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { height: screenHeight } = useWindowDimensions();
@@ -109,6 +120,7 @@ export default function AuthScreen() {
             paddingTop: insets.top + 16,
             paddingBottom: insets.bottom + 14,
           }}>
+          {languageSwitch}
           <ScrollView
             contentContainerStyle={{
               flexGrow: 1,
@@ -160,6 +172,8 @@ export default function AuthScreen() {
           />
         </View>
 
+        <View style={{ position: 'absolute', top: insets.top, end: 12 }}>{languageSwitch}</View>
+
         {/* Bottom content */}
         <View
           style={{
@@ -184,7 +198,7 @@ export default function AuthScreen() {
                   <View className="flex-row items-center gap-2">
                     <Icon as={CheckCircleIcon} size={16} color={colors.primary} />
                     <Text variant="small" className="font-roobert-medium text-foreground">
-                      Step 1 complete · Daytona connected
+                      {uiText('interface.step1CompleteDaytonaConnected')}
                     </Text>
                   </View>
                   <Pressable
@@ -196,7 +210,7 @@ export default function AuthScreen() {
                     }}
                     hitSlop={8}>
                     <Text variant="small" className="text-muted-foreground underline">
-                      Change
+                      {uiText('interface.change')}
                     </Text>
                   </Pressable>
                 </View>
@@ -206,7 +220,7 @@ export default function AuthScreen() {
                 onPress={() => setStep('daytona')}
                 className="mb-3 items-center py-1 active:opacity-70">
                 <Text variant="small" className="text-muted-foreground underline">
-                  New user? Connect Daytona first (Step 1)
+                  {uiText('interface.newUserConnectDaytonaFirstStep1')}
                 </Text>
               </Pressable>
             )}
@@ -233,7 +247,7 @@ export default function AuthScreen() {
               {googleEnabled && (
                 <PlatformFullWidthButton
                   size="xl"
-                  label={oauthPending === 'google' ? 'Opening Google…' : 'Continue with Google'}
+                  label={oauthPending === 'google' ? uiText('interface.openingGoogle') : uiText('auth.continueWithGoogle')}
                   // Pending is an inline disabled state: the label says it,
                   // the icon stays (KRTX-244).
                   leading={<GoogleIcon size={18} />}
@@ -246,7 +260,7 @@ export default function AuthScreen() {
               {appleEnabled && Platform.OS === 'ios' && (
                 <PlatformFullWidthButton
                   size="xl"
-                  label={oauthPending === 'apple' ? 'Opening Apple…' : 'Continue with Apple'}
+                  label={oauthPending === 'apple' ? uiText('interface.openingApple') : uiText('auth.continueWithApple')}
                   leading={<AppleIcon size={18} color={onPrimary} />}
                   disabled={!!oauthPending}
                   onPress={() => void signInWith('apple')}
@@ -257,7 +271,7 @@ export default function AuthScreen() {
               <PlatformFullWidthButton
                 size="xl"
                 variant="outline"
-                label="Continue with email"
+                label={uiText('interface.continueWithEmail')}
                 disabled={!!oauthPending}
                 onPress={() => router.push('/auth/email')}
               />
@@ -267,7 +281,7 @@ export default function AuthScreen() {
                 <PlatformFullWidthButton
                   size="xl"
                   variant="outline"
-                  label="Continue with SSO"
+                  label={uiText('interface.continueWithSSO')}
                   leading={<Icon as={BuildingsIcon} size={18} className="text-foreground" />}
                   disabled={!!oauthPending}
                   onPress={() => router.push('/auth/email?method=sso')}

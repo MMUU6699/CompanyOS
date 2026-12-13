@@ -8,6 +8,7 @@
  * concepts, files read, tags) folds.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useContext, useMemo, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { Text } from '@/components/ui/text';
@@ -48,6 +49,7 @@ function WrapRow({ children }: { children: ReactNode }) {
 }
 
 export function GetMemTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const input = partInput(call);
   const output = partOutput(call);
@@ -75,9 +77,9 @@ export function GetMemTool({ call, defaultOpen, forceOpen, locked }: ToolProps) 
       {report ? (
         <ToolResultCard bodyStyle={{ rowGap: webSpace(2.5), padding: webSpace(2) }}>
           {source || memoryId ? (
-            <FoldedSection label="Request">
+            <FoldedSection label={uiText('interface.request')}>
               <WrapRow>
-                {source ? <ToolField label="Source" value={source} /> : null}
+                {source ? <ToolField label={uiText('interface.source')} value={source} /> : null}
                 {memoryId ? <ToolField label="ID" value={`#${memoryId}`} mono /> : null}
               </WrapRow>
             </FoldedSection>
@@ -116,7 +118,7 @@ export function GetMemTool({ call, defaultOpen, forceOpen, locked }: ToolProps) 
                 <Text style={[TURN_TYPE.xs, { fontFamily: FONT_MEDIUM, color: palette.foreground90 }]}>{report.title}</Text>
               ) : null}
               {report.narrative ? (
-                <ToolSection label="Narrative">
+                <ToolSection label={uiText('interface.narrative')}>
                   <OutputBlock text={report.narrative} markdown />
                 </ToolSection>
               ) : null}
@@ -145,7 +147,7 @@ export function GetMemTool({ call, defaultOpen, forceOpen, locked }: ToolProps) 
                 </FoldedSection>
               ) : null}
               {report.concepts.length > 0 ? (
-                <FoldedSection label="Concepts">
+                <FoldedSection label={uiText('interface.concepts')}>
                   <WrapRow>
                     {report.concepts.map((concept) => (
                       <Text key={concept} style={successText}>
@@ -158,14 +160,14 @@ export function GetMemTool({ call, defaultOpen, forceOpen, locked }: ToolProps) 
               {report.tool || report.prompt || report.session || report.filesRead.length > 0 ? (
                 <View style={{ rowGap: TURN_SPACE.gap1_5 }}>
                   <WrapRow>
-                    {report.tool ? <ToolField label="Tool" value={report.tool} /> : null}
+                    {report.tool ? <ToolField label={uiText('interface.tool')} value={report.tool} /> : null}
                     {/* Not a ToolField: the `#` marker belongs to the number, so they sit adjacent. */}
                     {report.prompt ? (
                       <Text variant="muted" style={[TURN_TYPE.xs, { color: palette.muted60 }]}>
-                        Prompt #<Text style={[TURN_TYPE.xs, { color: palette.foreground80 }]}>{report.prompt}</Text>
+                        {uiText('interface.prompt2')}<Text style={[TURN_TYPE.xs, { color: palette.foreground80 }]}>{report.prompt}</Text>
                       </Text>
                     ) : null}
-                    {report.session ? <ToolField label="Session" value={report.session} mono /> : null}
+                    {report.session ? <ToolField label={uiText('interface.session2')} value={report.session} mono /> : null}
                   </WrapRow>
                   {report.filesRead.length > 0 ? (
                     <FoldedSection label={getMemFilesReadLabel(report.filesRead.length)}>
@@ -197,12 +199,12 @@ export function GetMemTool({ call, defaultOpen, forceOpen, locked }: ToolProps) 
           ) : (
             <>
               {report.caption ? (
-                <ToolSection label="Caption">
+                <ToolSection label={uiText('interface.caption')}>
                   <OutputBlock text={report.caption} markdown />
                 </ToolSection>
               ) : null}
               {report.content ? (
-                <ToolSection label="Content">
+                <ToolSection label={uiText('interface.content')}>
                   <OutputBlock text={report.content} markdown />
                 </ToolSection>
               ) : null}
@@ -219,8 +221,8 @@ export function GetMemTool({ call, defaultOpen, forceOpen, locked }: ToolProps) 
               ) : null}
               {report.session || report.updated ? (
                 <WrapRow>
-                  {report.session ? <ToolField label="Session" value={report.session} mono /> : null}
-                  {report.updated ? <ToolField label="Updated" value={report.updated} /> : null}
+                  {report.session ? <ToolField label={uiText('interface.session2')} value={report.session} mono /> : null}
+                  {report.updated ? <ToolField label={uiText('interface.updated')} value={report.updated} /> : null}
                 </WrapRow>
               ) : null}
             </>
@@ -230,7 +232,7 @@ export function GetMemTool({ call, defaultOpen, forceOpen, locked }: ToolProps) 
         <ToolOutputFallback output={output} isStreaming={isStreaming} toolName="get_mem" />
       ) : (
         <ToolResultCard>
-          <ToolEmptyState message={isStreaming ? 'Loading memory...' : 'No memory found.'} />
+          <ToolEmptyState message={isStreaming ? uiText('interface.loadingMemory') : uiText('interface.noMemoryFound')} />
         </ToolResultCard>
       )}
     </BasicTool>

@@ -23,6 +23,7 @@
  *   group's look. `header` / `footer` scroll with the rows.
  * - `children`: a plain `ScrollView`, for a short fixed page (project Settings).
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { RefreshControl, View, type FlatListProps, type ListRenderItem } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -187,6 +188,7 @@ function PageListState({
   emptyLabel: string | null;
   onRetry?: () => void;
 }) {
+  const { t: uiText } = useTranslation();
   if (state === 'loading') {
     return (
       <View className="gap-3 px-4 pt-3">
@@ -211,7 +213,7 @@ function PageListState({
               haptics.tap();
               onRetry();
             }}>
-            <Text>Try again</Text>
+            <Text>{uiText('common.retry')}</Text>
           </Button>
         ) : null}
       </View>

@@ -6,6 +6,7 @@
  * the main markdown module passes the rendered blocks in as `children`, so
  * nothing here imports back into it.
  */
+import { useTranslation } from 'react-i18next';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text as RNText, View, useWindowDimensions } from 'react-native';
 import type { BottomSheetModal } from '@gorhom/bottom-sheet';
@@ -42,6 +43,7 @@ interface TextSelectionModalProps {
 }
 
 function TextSelectionModal({ sheetRef, text, isDark, onDismiss }: TextSelectionModalProps) {
+  const { t: uiText } = useTranslation();
   const insets = useSafeAreaInsets();
   const snapPoints = useMemo(() => ['70%', '95%'], []);
   const [copied, setCopied] = useState(false);
@@ -97,7 +99,7 @@ function TextSelectionModal({ sheetRef, text, isDark, onDismiss }: TextSelection
         {/* Header - fixed at top */}
         <View style={[drawerStyles.header, { paddingHorizontal: 24 }]}>
           <RNText style={[drawerStyles.title, { color: colors.text }]}>
-            Select Text
+            {uiText('interface.selectText')}
           </RNText>
           <BottomSheetTouchable 
             onPress={handleCopyAll} 
@@ -108,14 +110,14 @@ function TextSelectionModal({ sheetRef, text, isDark, onDismiss }: TextSelection
           >
             <Copy size={16} color={colors.text} />
             <RNText style={[drawerStyles.copyButtonText, { color: colors.text }]}>
-              {copied ? 'Copied!' : 'Copy All'}
+              {copied ? 'Copied!' : uiText('interface.copyAll')}
             </RNText>
           </BottomSheetTouchable>
         </View>
 
         {/* Hint */}
         <RNText style={[drawerStyles.hint, { color: colors.muted, paddingHorizontal: 24 }]}>
-          Tap and hold text to select
+          {uiText('interface.tapAndHoldTextToSelect')}
         </RNText>
 
         {/* Scrollable + selectable using Expensify MarkdownTextInput */}

@@ -4,6 +4,7 @@
  * body is the error fallback or the output as markdown.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useMemo } from 'react';
 import { TreeStructureIcon } from '@/lib/icons';
 import { disclosureKey } from '@/lib/session/disclosure-store';
@@ -16,6 +17,7 @@ import type { ToolProps } from '../shared/types';
 const NO_ARGS: string[] = [];
 
 export function SessionLineageTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const input = partInput(call);
   const output = partOutput(call);
   const sessionId = (input.session_id as string) || '';
@@ -27,7 +29,7 @@ export function SessionLineageTool({ call, defaultOpen, forceOpen, locked }: Too
     <BasicTool
       disclosureId={disclosureKey('tool', call.id)}
       icon={TreeStructureIcon}
-      trigger={{ title: 'Session history', subtitle: shortSessionId(sessionId), args }}
+      trigger={{ title: uiText('interface.sessionHistory'), subtitle: shortSessionId(sessionId), args }}
       defaultOpen={defaultOpen}
       forceOpen={forceOpen}
       locked={locked}

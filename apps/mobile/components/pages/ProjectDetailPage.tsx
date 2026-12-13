@@ -3,6 +3,7 @@
  * Ported from web's /projects/[id]/page.tsx.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import {
   View,
@@ -165,6 +166,7 @@ export function ProjectDetailPage({
   onBack,
   onOpenDrawer,
 }: ProjectDetailPageProps) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const insets = useSafeAreaInsets();
@@ -251,7 +253,7 @@ export function ProjectDetailPage({
   const takePhoto = useCallback(async () => {
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== 'granted') {
-      Alert.alert('Permission required', 'Camera access is needed to take photos.');
+      Alert.alert(uiText('interface.permissionRequired'), uiText('interface.cameraAccessIsNeededToTakePhotos'));
       return;
     }
     const result = await ImagePicker.launchCameraAsync({ quality: 0.9 });
@@ -266,7 +268,7 @@ export function ProjectDetailPage({
         },
       ]);
     }
-  }, [addTaskFiles]);
+  }, [uiText, addTaskFiles]);
 
   const pickDocuments = useCallback(async () => {
     const result = await DocumentPicker.getDocumentAsync({
@@ -300,14 +302,14 @@ export function ProjectDetailPage({
         },
       );
     } else {
-      Alert.alert('Attach file', 'Choose source', [
+      Alert.alert(uiText('interface.attachFile'), uiText('interface.chooseSource'), [
         { text: 'Photo Library', onPress: pickFromPhotos },
         { text: 'Take Photo', onPress: takePhoto },
         { text: 'Browse Files', onPress: pickDocuments },
         { text: 'Cancel', style: 'cancel' },
       ]);
     }
-  }, [pickFromPhotos, takePhoto, pickDocuments]);
+  }, [uiText, pickFromPhotos, takePhoto, pickDocuments]);
 
   const submitNewTask = useCallback(async () => {
     if (!project) return;
@@ -336,7 +338,7 @@ export function ProjectDetailPage({
           .filter(Boolean);
       } catch (err: any) {
         setUploadingAttachments(false);
-        Alert.alert('Upload failed', err?.message || 'Could not upload attachments.');
+        Alert.alert(uiText('interface.uploadFailed'), err?.message || uiText('interface.couldNotUploadAttachments'));
         return;
       }
       setUploadingAttachments(false);
@@ -371,11 +373,11 @@ export function ProjectDetailPage({
           }
         },
         onError: (err: any) => {
-          Alert.alert('Failed to create task', err?.message || 'Something went wrong.');
+          Alert.alert(uiText('interface.failedToCreateTask'), err?.message || uiText('interface.somethingWentWrong'));
         },
       },
     );
-  }, [
+  }, [uiText,
     project,
     sandboxUrl,
     newTaskTitle,
@@ -489,12 +491,12 @@ export function ProjectDetailPage({
       // Invalidate the specific file-content query so the preview updates.
       qc.invalidateQueries({ queryKey: fileKeys.file(sandboxUrl, contextPath) });
     } catch (err: any) {
-      Alert.alert('Save Failed', err?.message || 'Could not save CONTEXT.md');
+      Alert.alert(uiText('interface.saveFailed2'), err?.message || uiText('interface.couldNotSaveCONTEXTMd'));
     } finally {
       setContextSaving(false);
       setContextEditing(false);
     }
-  }, [sandboxUrl, contextPath, contextContent, contextDraft, uploadMutation, qc]);
+  }, [uiText, sandboxUrl, contextPath, contextContent, contextDraft, uploadMutation, qc]);
 
   const startContextEdit = useCallback(() => {
     setContextDraft(((contextContent as string) || ''));
@@ -537,10 +539,10 @@ export function ProjectDetailPage({
   }, [filePath]);
 
   const tabs: Array<{ id: Tab; label: string; count: number; icon: typeof MessageSquare }> = [
-    ...(hasFiles ? [{ id: 'files' as Tab, label: 'Files', count: 0, icon: Code2 }] : []),
-    { id: 'sessions', label: 'Sessions', count: sessionList.length, icon: MessageSquare },
-    { id: 'tasks', label: 'Tasks', count: taskList.length, icon: ListTodo },
-    { id: 'about', label: 'About', count: 0, icon: FolderOpen },
+    ...(hasFiles ? [{ id: 'files' as Tab, label: uiText('files.title'), count: 0, icon: Code2 }] : []),
+    { id: 'sessions', label: uiText('interface.sessions'), count: sessionList.length, icon: MessageSquare },
+    { id: 'tasks', label: uiText('interface.tasks'), count: taskList.length, icon: ListTodo },
+    { id: 'about', label: uiText('interface.about'), count: 0, icon: FolderOpen },
   ];
 
   const handleSessionPress = useCallback((sessionId: string) => {
@@ -576,7 +578,7 @@ export function ProjectDetailPage({
   const handleDelete = useCallback(() => {
     if (!project) return;
     Alert.alert(
-      'Delete Project',
+      uiText('interface.deleteProject'),
       `Remove "${project.name}" from registry? Files on disk will NOT be deleted.`,
       [
         { text: 'Cancel', style: 'cancel' },
@@ -589,7 +591,7 @@ export function ProjectDetailPage({
         },
       ]
     );
-  }, [project, deleteProject, onBack]);
+  }, [uiText, project, deleteProject, onBack]);
 
 
   // Loading
@@ -619,7 +621,7 @@ export function ProjectDetailPage({
           style={{ marginBottom: 12 }}
         />
         <RNText style={{ fontSize: 15, fontFamily: 'Roobert-Medium', color: muted }}>
-          Project not found
+          {uiText('interface.projectNotFound')}
         </RNText>
         <Pressable onPress={onBack} style={{ marginTop: 12 }}>
           <RNText
@@ -628,7 +630,7 @@ export function ProjectDetailPage({
               fontFamily: 'Roobert-Medium',
               color: THEME.accent.blue,
             }}>
-            Go back
+            {uiText('actions.goBack')}
           </RNText>
         </Pressable>
       </View>
@@ -660,7 +662,7 @@ export function ProjectDetailPage({
             style={{ padding: 6, marginRight: 4 }}
             hitSlop={8}
             accessibilityRole="button"
-            accessibilityLabel="Delete project">
+            accessibilityLabel={uiText('interface.deleteProject2')}>
             <Trash2 size={18} color={isDark ? THEME.light.mutedForeground : THEME.dark.mutedForeground} />
           </Pressable>
         }
@@ -837,7 +839,7 @@ export function ProjectDetailPage({
                   <RNText
                     numberOfLines={1}
                     style={{ flex: 1, fontSize: 14, fontFamily: 'Roobert', color: fg }}>
-                    {s.title || 'Untitled'}
+                    {s.title || uiText('interface.untitled')}
                   </RNText>
                   <RNText
                     style={{
@@ -869,7 +871,7 @@ export function ProjectDetailPage({
                   color: isDark ? withAlpha(THEME.dark.foreground, 0.5) : withAlpha(THEME.light.foreground, 0.5),
                   marginBottom: 4,
                 }}>
-                No tasks yet
+                {uiText('interface.noTasksYet')}
               </RNText>
               <RNText
                 style={{
@@ -881,7 +883,7 @@ export function ProjectDetailPage({
                   paddingHorizontal: 20,
                   lineHeight: 17,
                 }}>
-                Create tasks so Kortix knows what to work on next.
+                {uiText('interface.createTasksSoKortixKnowsWhatToWork')}
               </RNText>
               <Pressable
                 onPress={openNewTaskSheet}
@@ -902,7 +904,7 @@ export function ProjectDetailPage({
                     fontFamily: 'Roobert-Medium',
                     color: themeColors.primaryForeground,
                   }}>
-                  New task
+                  {uiText('interface.newTask')}
                 </RNText>
               </Pressable>
             </View>
@@ -920,7 +922,7 @@ export function ProjectDetailPage({
                       gap: 10,
                     }}>
                     <RNText style={{ fontSize: 12, fontFamily: 'Roobert', color: mutedStrong }}>
-                      {Math.round((taskStats.done / taskStats.total) * 100)}% complete
+                      {Math.round((taskStats.done / taskStats.total) * 100)}{uiText('interface.complete')}
                       {'  '}
                       <RNText style={{ color: isDark ? withAlpha(THEME.dark.foreground, 0.3) : withAlpha(THEME.light.foreground, 0.3) }}>
                         {taskStats.done}/{taskStats.total}
@@ -946,7 +948,7 @@ export function ProjectDetailPage({
                           fontFamily: 'Roobert-Medium',
                           color: themeColors.primaryForeground,
                         }}>
-                        New task
+                        {uiText('interface.newTask')}
                       </RNText>
                     </Pressable>
                   </View>
@@ -984,7 +986,7 @@ export function ProjectDetailPage({
                 <Input
                   value={taskSearch}
                   onChangeText={setTaskSearch}
-                  placeholder="Search tasks..."
+                  placeholder={uiText('interface.searchTasks')}
                   placeholderTextColor={isDark ? THEME.light.mutedForeground : THEME.dark.mutedForeground}
                   className="h-auto flex-1 border-0 bg-transparent p-0 shadow-none"
                   style={{ marginLeft: 6, fontSize: 14, fontFamily: 'Roobert', color: fg }}
@@ -993,7 +995,7 @@ export function ProjectDetailPage({
                   returnKeyType="search"
                 />
                 {taskSearch.length > 0 && (
-                  <Pressable onPress={() => setTaskSearch('')} hitSlop={8} accessibilityRole="button" accessibilityLabel="Clear search">
+                  <Pressable onPress={() => setTaskSearch('')} hitSlop={8} accessibilityRole="button" accessibilityLabel={uiText('interface.clearSearch')}>
                     <XIcon size={14} color={isDark ? THEME.light.mutedForeground : THEME.dark.mutedForeground} />
                   </Pressable>
                 )}
@@ -1007,7 +1009,7 @@ export function ProjectDetailPage({
                       fontFamily: 'Roobert',
                       color: mutedStrong,
                     }}>
-                    No tasks match &ldquo;{taskSearch}&rdquo;
+                    {uiText('interface.noTasksMatch')}{taskSearch}&rdquo;
                   </RNText>
                 </View>
               ) : (
@@ -1112,7 +1114,7 @@ export function ProjectDetailPage({
                       hitSlop={8}
                       disabled={contextLoading}
                       accessibilityRole="button"
-                      accessibilityLabel="Edit context"
+                      accessibilityLabel={uiText('interface.editContext')}
                     >
                       <Pencil size={14} color={mutedStrong} />
                     </Pressable>
@@ -1134,7 +1136,7 @@ export function ProjectDetailPage({
                         <RNText
                           style={{ fontSize: 12, fontFamily: 'Roobert-Medium', color: fg }}
                         >
-                          Cancel
+                          {uiText('common.cancel')}
                         </RNText>
                       </Pressable>
                       <Pressable
@@ -1162,7 +1164,7 @@ export function ProjectDetailPage({
                               color: themeColors.primaryForeground,
                             }}
                           >
-                            Save
+                            {uiText('common.save')}
                           </RNText>
                         )}
                       </Pressable>
@@ -1205,8 +1207,7 @@ export function ProjectDetailPage({
                         fontStyle: 'italic',
                       }}
                     >
-                      No CONTEXT.md yet — tap to create. Agents read this file first when working on
-                      the project.
+                      {uiText('interface.noCONTEXTMdYetTapToCreateAgents')}
                     </RNText>
                   </Pressable>
                 ) : (
@@ -1241,9 +1242,9 @@ export function ProjectDetailPage({
                   marginBottom: 10,
                 }}>
                 <RNText style={{ fontSize: 14, fontFamily: 'Roobert-Medium', color: fg }}>
-                  Description
+                  {uiText('interface.description')}
                 </RNText>
-                <Pressable onPress={() => handleEdit('description')} hitSlop={8} accessibilityRole="button" accessibilityLabel="Edit description">
+                <Pressable onPress={() => handleEdit('description')} hitSlop={8} accessibilityRole="button" accessibilityLabel={uiText('interface.editDescription')}>
                   <Pencil size={14} color={mutedStrong} />
                 </Pressable>
               </View>
@@ -1266,7 +1267,7 @@ export function ProjectDetailPage({
                       color: isDark ? THEME.dark.border : THEME.dark.mutedForeground,
                       fontStyle: 'italic',
                     }}>
-                    No description — tap to add
+                    {uiText('interface.noDescriptionTapToAdd')}
                   </RNText>
                 )}
               </Pressable>
@@ -1284,7 +1285,7 @@ export function ProjectDetailPage({
               }}>
               <RNText
                 style={{ fontSize: 14, fontFamily: 'Roobert-Medium', color: fg, marginBottom: 2 }}>
-                Details
+                {uiText('interface.details')}
               </RNText>
               {project.path && project.path !== '/' && (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -1308,7 +1309,7 @@ export function ProjectDetailPage({
                       fontFamily: 'Roobert',
                       color: isDark ? THEME.light.mutedForeground : THEME.dark.mutedForeground,
                     }}>
-                    Created {ago(project.created_at)}
+                    {uiText('interface.created')} {ago(project.created_at)}
                   </RNText>
                 </View>
               )}
@@ -1321,7 +1322,7 @@ export function ProjectDetailPage({
                       fontFamily: 'Roobert',
                       color: isDark ? THEME.light.mutedForeground : THEME.dark.mutedForeground,
                     }}>
-                    {sessionList.length} session{sessionList.length !== 1 ? 's' : ''}
+                    {uiText('sessionList.sessions', { total: sessionList.length })}
                   </RNText>
                 </View>
               )}
@@ -1334,7 +1335,7 @@ export function ProjectDetailPage({
                       fontFamily: 'Roobert',
                       color: isDark ? THEME.light.mutedForeground : THEME.dark.mutedForeground,
                     }}>
-                    {taskStats.done}/{taskStats.total} tasks complete
+                    {taskStats.done}/{taskStats.total} {uiText('interface.tasksComplete')}
                   </RNText>
                 </View>
               )}
@@ -1408,7 +1409,7 @@ export function ProjectDetailPage({
                     <Pressable
                       onPress={() => {
                         Alert.alert(
-                          'Delete task',
+                          uiText('interface.deleteTask'),
                           `Delete "${selectedTask.title}"? This cannot be undone.`,
                           [
                             { text: 'Cancel', style: 'cancel' },
@@ -1429,7 +1430,7 @@ export function ProjectDetailPage({
                       hitSlop={10}
                       style={{ padding: 4 }}
                       accessibilityRole="button"
-                      accessibilityLabel="Delete task">
+                      accessibilityLabel={uiText('interface.deleteTask')}>
                       <Trash2 size={18} color={isDark ? THEME.light.mutedForeground : THEME.dark.mutedForeground} />
                     </Pressable>
                   </View>
@@ -1499,7 +1500,7 @@ export function ProjectDetailPage({
                           }}>
                           <PlayIcon size={13} color={bg} weight="fill" />
                           <RNText style={{ fontSize: 13, fontFamily: 'Roobert-Medium', color: bg }}>
-                            {startTask.isPending ? 'Starting…' : 'Start task'}
+                            {startTask.isPending ? 'Starting…' : uiText('interface.startTask')}
                           </RNText>
                         </Pressable>
                       )}
@@ -1531,7 +1532,7 @@ export function ProjectDetailPage({
                               fontFamily: 'Roobert-Medium',
                               color: '#FFFFFF', // hex-allowlist: text on a fixed accent.green fill, never themed
                             }}>
-                            {approveTask.isPending ? 'Approving…' : 'Approve'}
+                            {approveTask.isPending ? 'Approving…' : uiText('interface.approve')}
                           </RNText>
                         </Pressable>
                       )}
@@ -1560,7 +1561,7 @@ export function ProjectDetailPage({
                       }}>
                       <ArrowSquareOutIcon size={14} color={mutedStrong} />
                       <RNText style={{ flex: 1, fontSize: 13, fontFamily: 'Roobert', color: fg }}>
-                        Open worker session
+                        {uiText('interface.openWorkerSession')}
                       </RNText>
                       <RNText
                         style={{
@@ -1585,7 +1586,7 @@ export function ProjectDetailPage({
                           textTransform: 'uppercase',
                           letterSpacing: 0.5,
                         }}>
-                        Description
+                        {uiText('interface.description')}
                       </RNText>
                       <SheetMarkdownText isDark={isDark}>
                         {selectedTask.description}
@@ -1605,7 +1606,7 @@ export function ProjectDetailPage({
                           textTransform: 'uppercase',
                           letterSpacing: 0.5,
                         }}>
-                        Verification condition
+                        {uiText('interface.verificationCondition')}
                       </RNText>
                       <SheetMarkdownText isDark={isDark}>
                         {selectedTask.verification_condition}
@@ -1640,7 +1641,7 @@ export function ProjectDetailPage({
                             textTransform: 'uppercase',
                             letterSpacing: 0.5,
                           }}>
-                          Input needed
+                          {uiText('interface.inputNeeded')}
                         </RNText>
                       </View>
                       <SheetMarkdownText isDark={isDark}>
@@ -1669,7 +1670,7 @@ export function ProjectDetailPage({
                           letterSpacing: 0.5,
                           marginBottom: 8,
                         }}>
-                        Result
+                        {uiText('interface.result')}
                       </RNText>
                       <SheetMarkdownText isDark={isDark}>
                         {selectedTask.result}
@@ -1693,7 +1694,7 @@ export function ProjectDetailPage({
                               letterSpacing: 0.5,
                               marginBottom: 4,
                             }}>
-                            Verification
+                            {uiText('interface.verification')}
                           </RNText>
                           <SheetMarkdownText isDark={isDark}>
                             {selectedTask.verification_summary}
@@ -1713,7 +1714,7 @@ export function ProjectDetailPage({
                       textTransform: 'uppercase',
                       letterSpacing: 0.5,
                     }}>
-                    Change status
+                    {uiText('interface.changeStatus')}
                   </RNText>
                   <View style={{ gap: 6, marginBottom: 16 }}>
                     {(
@@ -1783,16 +1784,16 @@ export function ProjectDetailPage({
                       flexWrap: 'wrap',
                     }}>
                     <RNText style={{ fontSize: 11, fontFamily: 'Roobert', color: muted }}>
-                      Created {ago(selectedTask.created_at)}
+                      {uiText('interface.created')} {ago(selectedTask.created_at)}
                     </RNText>
                     {!!selectedTask.started_at && (
                       <RNText style={{ fontSize: 11, fontFamily: 'Roobert', color: muted }}>
-                        Started {ago(selectedTask.started_at)}
+                        {uiText('interface.started')} {ago(selectedTask.started_at)}
                       </RNText>
                     )}
                     {!!selectedTask.completed_at && (
                       <RNText style={{ fontSize: 11, fontFamily: 'Roobert', color: muted }}>
-                        Completed {ago(selectedTask.completed_at)}
+                        {uiText('interface.completed')} {ago(selectedTask.completed_at)}
                       </RNText>
                     )}
                   </View>
@@ -1835,7 +1836,7 @@ export function ProjectDetailPage({
             </View>
             <View className="flex-1">
               <Text className="font-roobert-semibold text-lg" style={{ color: fg }}>
-                {editField === 'name' ? 'Rename' : 'Edit description'}
+                {editField === 'name' ? uiText('artifacts.rename') : uiText('interface.editDescription')}
               </Text>
               <Text
                 className="mt-0.5 font-roobert"
@@ -1852,7 +1853,7 @@ export function ProjectDetailPage({
           <SheetRawTextInput
             value={editValue}
             onChangeText={setEditValue}
-            placeholder={editField === 'name' ? 'Enter project name' : 'Enter description'}
+            placeholder={editField === 'name' ? uiText('interface.enterProjectName') : uiText('interface.enterDescription')}
             placeholderTextColor={isDark ? withAlpha(THEME.dark.foreground, 0.25) : withAlpha(THEME.light.foreground, 0.3)}
             autoFocus
             autoCapitalize="none"
@@ -1904,7 +1905,7 @@ export function ProjectDetailPage({
                         ? withAlpha(THEME.dark.foreground, 0.3)
                         : withAlpha(THEME.light.foreground, 0.3),
                   }}>
-                  {updateProject.isPending ? 'Saving...' : 'Save'}
+                  {updateProject.isPending ? 'Saving...' : uiText('common.save')}
                 </Text>
               </BottomSheetTouchable>
             );
@@ -1944,7 +1945,7 @@ export function ProjectDetailPage({
                 letterSpacing: -0.1,
               }}
               numberOfLines={1}>
-              {project?.name || 'Project'}
+              {project?.name || uiText('interface.project')}
             </RNText>
             <RNText
               style={{
@@ -1960,7 +1961,7 @@ export function ProjectDetailPage({
                 fontFamily: 'Roobert',
                 color: mutedStrong,
               }}>
-              New task
+              {uiText('interface.newTask')}
             </RNText>
           </View>
 
@@ -1969,7 +1970,7 @@ export function ProjectDetailPage({
             value={newTaskTitle}
             onChangeText={setNewTaskTitle}
             autoFocus
-            placeholder="Task title"
+            placeholder={uiText('interface.taskTitle')}
             placeholderTextColor={isDark ? withAlpha(THEME.dark.foreground, 0.25) : withAlpha(THEME.light.foreground, 0.25)}
             style={{
               fontSize: 22,
@@ -1987,7 +1988,7 @@ export function ProjectDetailPage({
             value={newTaskDescription}
             onChangeText={setNewTaskDescription}
             multiline
-            placeholder="Add description..."
+            placeholder={uiText('interface.addDescription')}
             placeholderTextColor={isDark ? withAlpha(THEME.dark.foreground, 0.25) : withAlpha(THEME.light.foreground, 0.25)}
             style={{
               fontSize: 14,
@@ -2020,7 +2021,7 @@ export function ProjectDetailPage({
                     letterSpacing: 1,
                     textTransform: 'uppercase',
                   }}>
-                  Verification condition
+                  {uiText('interface.verificationCondition')}
                 </RNText>
                 <Pressable
                   onPress={() => {
@@ -2034,7 +2035,7 @@ export function ProjectDetailPage({
                       fontFamily: 'Roobert-Medium',
                       color: mutedStrong,
                     }}>
-                    Remove
+                    {uiText('interface.remove')}
                   </RNText>
                 </Pressable>
               </View>
@@ -2042,7 +2043,7 @@ export function ProjectDetailPage({
                 value={newTaskVerification}
                 onChangeText={setNewTaskVerification}
                 multiline
-                placeholder="How will we know this task is actually done?"
+                placeholder={uiText('interface.howWillWeKnowThisTaskIsActually')}
                 placeholderTextColor={isDark ? withAlpha(THEME.dark.foreground, 0.25) : withAlpha(THEME.light.foreground, 0.25)}
                 style={{
                   fontSize: 13,
@@ -2069,7 +2070,7 @@ export function ProjectDetailPage({
                   fontFamily: 'Roobert-Medium',
                   color: mutedStrong,
                 }}>
-                + Add verification condition
+                {uiText('interface.addVerificationCondition')}
               </RNText>
             </Pressable>
           )}
@@ -2147,7 +2148,7 @@ export function ProjectDetailPage({
                       justifyContent: 'center',
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel="Remove file"
+                    accessibilityLabel={uiText('interface.removeFile')}
                   >
                     <XIcon size={10} color="#FFFFFF" /> {/* hex-allowlist: icon on a fixed near-black badge, never themed */}
                   </Pressable>
@@ -2197,7 +2198,7 @@ export function ProjectDetailPage({
                   color: mutedStrong,
                 }}
               >
-                Attach{newTaskFiles.length > 0 ? ` (${newTaskFiles.length})` : ''}
+                {uiText('interface.attach')}{newTaskFiles.length > 0 ? ` (${newTaskFiles.length})` : ''}
               </RNText>
             </Pressable>
           </View>
@@ -2217,7 +2218,7 @@ export function ProjectDetailPage({
                     fontFamily: 'Roobert-Medium',
                     color: fg,
                   }}>
-                  Auto-run
+                  {uiText('interface.autoRun')}
                 </RNText>
                 <RNText
                   style={{
@@ -2226,7 +2227,7 @@ export function ProjectDetailPage({
                     color: mutedStrong,
                     marginTop: 2,
                   }}>
-                  Start the task immediately after creating.
+                  {uiText('interface.startTheTaskImmediatelyAfterCreating')}
                 </RNText>
               </View>
               <Switch checked={autoRun} onCheckedChange={setAutoRun} />
@@ -2244,7 +2245,7 @@ export function ProjectDetailPage({
                     fontFamily: 'Roobert-Medium',
                     color: fg,
                   }}>
-                  Create more
+                  {uiText('interface.createMore')}
                 </RNText>
                 <RNText
                   style={{
@@ -2253,7 +2254,7 @@ export function ProjectDetailPage({
                     color: mutedStrong,
                     marginTop: 2,
                   }}>
-                  Keep this open to add more tasks back-to-back.
+                  {uiText('interface.keepThisOpenToAddMoreTasksBack')}
                 </RNText>
               </View>
               <Switch checked={createMore} onCheckedChange={setCreateMore} />
@@ -2306,8 +2307,8 @@ export function ProjectDetailPage({
                     : createTask.isPending || startTask.isPending
                       ? 'Creating...'
                       : autoRun
-                        ? 'Create & run'
-                        : 'Create task'}
+                        ? uiText('interface.createRun')
+                        : uiText('interface.createTask')}
                 </RNText>
               </BottomSheetTouchable>
             );
@@ -2342,13 +2343,14 @@ function ProjectTotalsCard({
   cardBg: string;
   border: string;
 }) {
+  const { t: uiText } = useTranslation();
   const labelColor = isDark ? withAlpha(THEME.dark.foreground, 0.4) : withAlpha(THEME.light.foreground, 0.4);
   const dimValue = isDark ? withAlpha(THEME.dark.foreground, 0.5) : withAlpha(THEME.light.foreground, 0.5);
   const items = [
-    { label: 'Sessions', value: String(totalSessions), dim: false },
-    { label: 'Messages', value: String(messageCount), dim: loading },
-    { label: 'Tokens', value: formatTokens(tokens), dim: loading },
-    { label: 'Cost', value: `${formatUsdAsCredits(cost)} credits`, dim: loading },
+    { label: uiText('interface.sessions'), value: String(totalSessions), dim: false },
+    { label: uiText('interface.messages'), value: String(messageCount), dim: loading },
+    { label: uiText('interface.tokens'), value: formatTokens(tokens), dim: loading },
+    { label: uiText('interface.cost'), value: `${formatUsdAsCredits(cost)} credits`, dim: loading },
   ];
   return (
     <View
@@ -2368,7 +2370,7 @@ function ProjectTotalsCard({
           color: labelColor,
           marginBottom: 10,
         }}>
-        PROJECT TOTALS
+        {uiText('interface.projectTOTALS')}
       </RNText>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
         {items.map((it) => (

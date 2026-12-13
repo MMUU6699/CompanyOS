@@ -9,6 +9,7 @@
  * folds under a `border-border/30` rule.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useMemo } from 'react';
 import { View } from 'react-native';
 import { TextShimmer } from '@/components/kortix/text-shimmer';
@@ -83,6 +84,7 @@ function TriggerStatusBadge({ status }: { status: string }) {
 }
 
 export function TriggersTool({ call, defaultOpen, forceOpen }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const input = partInput(call);
   const output = partOutput(call);
@@ -158,7 +160,7 @@ export function TriggersTool({ call, defaultOpen, forceOpen }: ToolProps) {
           </View>
         ) : (
           // Not in flight (settled, or its turn ended): nothing more will arrive.
-          <ToolEmptyState message="No output" />
+          <ToolEmptyState message={uiText('interface.noOutput')} />
         )}
 
         {/* The answer to "create a trigger" is the trigger; the prompt it runs with folds. */}

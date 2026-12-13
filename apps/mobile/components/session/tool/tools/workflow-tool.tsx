@@ -15,6 +15,7 @@
  * background run live from its runner's run list.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useContext, useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { PressableSurface } from '@/components/kortix/pressable-surface';
@@ -44,6 +45,7 @@ import { FONT_MEDIUM, TURN_TYPE, useTurnPalette } from '../shared/styles';
 import type { ToolProps } from '../shared/types';
 
 export function WorkflowTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const status = partStatus(call);
   const settled = status === 'completed' || status === 'error';
   const run = useMemo(() => parseWorkflowRun(partMetadata(call)), [call]);
@@ -56,7 +58,7 @@ export function WorkflowTool({ call, defaultOpen, forceOpen, locked }: ToolProps
     return (
       <BasicTool
         icon={TreeStructureIcon}
-        trigger={{ title: settled ? 'Workflow' : 'Starting the workflow…', subtitle: '', args: [] }}
+        trigger={{ title: settled ? uiText('interface.workflow') : uiText('interface.startingTheWorkflow'), subtitle: '', args: [] }}
         defaultOpen={defaultOpen}
         forceOpen={forceOpen}
         locked={locked}
@@ -93,17 +95,18 @@ export function WorkflowTool({ call, defaultOpen, forceOpen, locked }: ToolProps
 
 /** A background run whose rows live in its runner session: one line, how it ended, Open run. */
 function WorkflowRunLink({ run }: { run: WorkflowRun }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { enabled, openSession } = useToolNavigation();
   const handoff = useContext(ConnectorHandoffContext);
   const runner = run.background?.sessionId ?? null;
   const row = useProjectSession(handoff?.projectId ?? null, runner).data;
   const ended = runnerOutcome(row ? agentSessionDisplay(row) : null);
-  const title = run.title || run.name || 'Workflow';
+  const title = run.title || run.name || uiText('interface.workflow');
   return (
     <AgentCard
       testID="workflow-run-link"
-      label="Open the run's session"
+      label={uiText('interface.openTheRunSSession')}
       onPress={enabled && runner ? () => openSession(runner) : undefined}
       style={{ marginTop: webSpace(1.5) }}
     >
@@ -126,7 +129,7 @@ function WorkflowRunLink({ run }: { run: WorkflowRun }) {
         </Text>
       ) : null}
       <View style={{ flex: 1 }} />
-      <Text style={[TURN_TYPE.xs, { color: palette.mutedForeground }]}>Open run</Text>
+      <Text style={[TURN_TYPE.xs, { color: palette.mutedForeground }]}>{uiText('interface.openRun')}</Text>
     </AgentCard>
   );
 }
@@ -144,6 +147,7 @@ function WorkflowRunCard({
   settled: boolean;
   result: ReturnType<typeof parseWorkflowResult>;
 }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { enabled, openSession } = useToolNavigation();
   const [showResult, setShowResult] = useState(false);
@@ -184,12 +188,12 @@ function WorkflowRunCard({
             onPress={() => setShowResult((value) => !value)}
             hitSlop={webSpace(3)}
           >
-            <Text style={[TURN_TYPE.xs, { color: palette.foreground }]}>Result</Text>
+            <Text style={[TURN_TYPE.xs, { color: palette.foreground }]}>{uiText('interface.result')}</Text>
           </Pressable>
         ) : null}
         {runner && model.headerOnly ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Open the run's session" onPress={open(runner)} hitSlop={webSpace(3)}>
-            <Text style={[TURN_TYPE.xs, { color: palette.foreground }]}>Open run</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={uiText('interface.openTheRunSSession')} onPress={open(runner)} hitSlop={webSpace(3)}>
+            <Text style={[TURN_TYPE.xs, { color: palette.foreground }]}>{uiText('interface.openRun')}</Text>
           </Pressable>
         ) : null}
       </View>

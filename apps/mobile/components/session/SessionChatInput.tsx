@@ -10,6 +10,7 @@
  * The agent is chosen in the model sheet's Agent tab (`ModelPickerSheet`).
  */
 
+import { useTranslation } from 'react-i18next';
 import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import {
   View,
@@ -199,6 +200,7 @@ function SessionChatInputImpl({
   onTextChange,
   draftKey = null,
 }: SessionChatInputProps) {
+  const { t: uiText } = useTranslation();
   // `initialText` is what `onTextChange` handed out: the draft with its tiles inline.
   const [initial] = useState(() => splitPastedContent(initialText));
   const [text, setText] = useState(initial.text);
@@ -442,11 +444,11 @@ function SessionChatInputImpl({
     }
     // Both refusals keep the text and the files in the composer.
     if (plan === 'refuse-busy-files') {
-      toast.error('Wait for the reply to finish, then send your files.');
+      toast.error(uiText('interface.waitForTheReplyToFinishThenSend'));
       return;
     }
     if (plan === 'refuse-no-session') {
-      toast.error("Files can't be sent in this thread.");
+      toast.error(uiText('interface.filesCanTBeSentInThisThread'));
       return;
     }
 
@@ -542,7 +544,7 @@ function SessionChatInputImpl({
     } catch {
       restoreDraftIfEmpty(restoreSnapshot);
     }
-  }, [disabled, preparing, onSend, onStop, agent, modelKey, variant, mention, skill, isBusy, onEnqueue, canAttach, modelUnavailable, onConnectModel, toast, slashFilter, filteredCommands, slashIndex, handleSelectCommand, stagedCommand, onCommand, auto, attachments, pasted, clearInputNow, emitText]);
+  }, [uiText, disabled, preparing, onSend, onStop, agent, modelKey, variant, mention, skill, isBusy, onEnqueue, canAttach, modelUnavailable, onConnectModel, toast, slashFilter, filteredCommands, slashIndex, handleSelectCommand, stagedCommand, onCommand, auto, attachments, pasted, clearInputNow, emitText]);
 
   // One submission at a time: two taps inside one frame both read the same
   // draft (the cleared text has not rendered yet), so the second would send
@@ -606,12 +608,12 @@ function SessionChatInputImpl({
       <SettingsGroup>
         <SettingsRow
           icon={StackIcon}
-          label="Recent files"
+          label={uiText('interface.recentFiles')}
           onPress={() => attachSheetRef.current?.closeThen(() => filesSheetRef.current?.open())}
         />
       </SettingsGroup>
     ),
-    [],
+    [uiText],
   );
 
   const { addFileMention } = mention;
@@ -706,7 +708,7 @@ function SessionChatInputImpl({
             onChangeText={handleTextChange}
             onSelectionChange={handleSelectionChange}
             onSubmit={handleSubmit}
-            placeholder={stagedCommand ? 'Add details, then send' : placeholder}
+            placeholder={stagedCommand ? uiText('interface.addDetailsThenSend') : placeholder}
             // A paste must reach `handleTextChange` whole: a lower cap cuts it before the tile sees it.
             maxLength={200_000}
             disabled={disabled || preparing}

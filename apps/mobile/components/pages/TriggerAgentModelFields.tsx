@@ -12,6 +12,7 @@
  * Model options come from `/model-picker` (8 to 13 enabled models), never from
  * `/llm-catalog` (thousands): see `useProjectModelCatalogForTrigger`.
  */
+import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -68,13 +69,14 @@ export function AgentPickerField({
   /** @deprecated The field reads the theme itself. Ignored. */
   isDark?: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const contentInsets = useContentInsets();
   const { agents, isLoading } = useProjectAgentsForTrigger(projectId);
   const selected: Option = value ? { value, label: agentDisplayName(value) } : undefined;
 
   return (
     <View className={flush ? 'gap-2' : 'mt-5 gap-2'}>
-      <FieldTitle nativeID="trigger-agent">Agent</FieldTitle>
+      <FieldTitle nativeID="trigger-agent">{uiText('interface.agent')}</FieldTitle>
       <Select
         value={selected}
         onValueChange={(option) => {
@@ -83,12 +85,12 @@ export function AgentPickerField({
           onChange(option.value);
         }}>
         <SelectTrigger aria-labelledby="trigger-agent" className={TRIGGER_CLASS} disabled={disabled || isLoading}>
-          <SelectValue placeholder={isLoading ? 'Loading agents…' : 'Default agent'} className="text-base" />
+          <SelectValue placeholder={isLoading ? uiText('interface.loadingAgents') : uiText('interface.defaultAgent')} className="text-base" />
         </SelectTrigger>
         <SelectContent portalHost={OVERLAY_PORTAL_HOST} insets={contentInsets} className="w-64">
           {agents.length === 0 ? (
             <Text variant="muted" className="px-2 py-2">
-              No agents in this workspace
+              {uiText('interface.noAgentsInThisWorkspace')}
             </Text>
           ) : (
             agents.map((agent) => (

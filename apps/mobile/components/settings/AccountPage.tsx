@@ -251,7 +251,7 @@ export function AccountPage({
           {!!user && (
             <SettingsRow
               icon={Cpu}
-              label="Cloud computer"
+              label={t('interface.cloudComputer')}
               value={daytonaStatusLabel}
               onPress={() => {
                 haptics.tap();

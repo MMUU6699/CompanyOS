@@ -48,6 +48,7 @@
  * Schedules/Secrets detail sheets.
  */
 
+import { useTranslation } from 'react-i18next';
 import React, { useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -157,6 +158,7 @@ export interface EditFieldSheetRef {
  * input on the page (Jay, 2026-09-22).
  */
 const EditFieldSheet = React.forwardRef<EditFieldSheetRef, unknown>(function EditFieldSheet(_props, ref) {
+  const { t: uiText } = useTranslation();
   const modalRef = useRef<BottomSheetModal>(null);
   const insets = useSafeAreaInsets();
   const [config, setConfig] = useState<EditFieldConfig | null>(null);
@@ -185,7 +187,7 @@ const EditFieldSheet = React.forwardRef<EditFieldSheetRef, unknown>(function Edi
       modalRef.current?.dismiss();
     } catch (e: any) {
       haptics.warning();
-      toast.error(`Unable to update the ${config.title.toLowerCase()}`, { description: e?.message || 'Try again.' });
+      toast.error(`Unable to update the ${config.title.toLowerCase()}`, { description: e?.message || uiText('interface.tryAgain') });
     } finally {
       setSaving(false);
     }
@@ -210,7 +212,7 @@ const EditFieldSheet = React.forwardRef<EditFieldSheetRef, unknown>(function Edi
             accessibilityLabel={config?.title}
           />
           <Button size="lg" className="rounded-full" disabled={!canSave} onPress={save}>
-            <Text>{saving ? 'Saving…' : 'Save'}</Text>
+            <Text>{saving ? 'Saving…' : uiText('common.save')}</Text>
           </Button>
         </View>
       </SheetView>
@@ -221,6 +223,7 @@ const EditFieldSheet = React.forwardRef<EditFieldSheetRef, unknown>(function Edi
 // ─── Repository: add collaborator sheet ─────────────────────────────────────
 
 function AddCollaboratorSheet({ projectId, modalRef }: { projectId: string; modalRef: React.RefObject<BottomSheetModal | null> }) {
+  const { t: uiText } = useTranslation();
   const insets = useSafeAreaInsets();
   const theme = useThemeColors();
   const { colorScheme } = useColorScheme();
@@ -236,28 +239,27 @@ function AddCollaboratorSheet({ projectId, modalRef }: { projectId: string; moda
       haptics.success();
       setUsername('');
       modalRef.current?.dismiss();
-      toast.success(res.alreadyCollaborator ? 'Already has access' : 'Invite sent', {
+      toast.success(res.alreadyCollaborator ? uiText('interface.alreadyHasAccess') : uiText('interface.inviteSent'), {
         description: res.alreadyCollaborator
           ? `@${res.username} already has access to this repo.`
           : `@${res.username} accepts it on GitHub to get access.`,
       });
     },
-    onError: (e: any) => toast.error('Unable to add the collaborator', { description: e?.message || 'Try again.' }),
+    onError: (e: any) => toast.error(uiText('interface.unableToAddTheCollaborator'), { description: e?.message || uiText('interface.tryAgain') }),
   });
   const canSubmit = username.trim().length > 0 && !invite.isPending;
 
   return (
-    <KortixBottomSheetModal ref={modalRef} title="Add collaborator" keyboardBehavior="interactive" keyboardBlurBehavior="restore">
+    <KortixBottomSheetModal ref={modalRef} title={uiText('interface.addCollaborator')} keyboardBehavior="interactive" keyboardBlurBehavior="restore">
       <SheetView>
         <View style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 16 }}>
           <Text variant="muted">
-            Kortix owns this repo. Add a GitHub user as a collaborator so they can clone, browse, and work on it
-            directly on github.com.
+            {uiText('interface.kortixOwnsThisRepoAddAGitHubUser')}
           </Text>
           <SheetTextInput
             value={username}
             onChangeText={setUsername}
-            placeholder="GitHub username"
+            placeholder={uiText('interface.githubUsername')}
             autoCapitalize="none"
             autoCorrect={false}
             spellCheck={false}
@@ -282,7 +284,7 @@ function AddCollaboratorSheet({ projectId, modalRef }: { projectId: string; moda
                     variant="small"
                     style={{ color: active ? theme.primary : undefined }}
                     className={active ? undefined : 'text-muted-foreground'}>
-                    {p === 'write' ? 'Can edit' : 'Can view'}
+                    {p === 'write' ? uiText('interface.canEdit') : uiText('interface.canView')}
                   </Text>
                 </PressableSurface>
               );
@@ -290,7 +292,7 @@ function AddCollaboratorSheet({ projectId, modalRef }: { projectId: string; moda
           </View>
           <Button size="lg" className="rounded-full" disabled={!canSubmit} onPress={() => invite.mutate()}>
             {invite.isPending ? null : <UserPlus size={14} color={theme.primaryForeground} />}
-            <Text>{invite.isPending ? 'Sending…' : 'Add'}</Text>
+            <Text>{invite.isPending ? 'Sending…' : uiText('interface.add')}</Text>
           </Button>
         </View>
       </SheetView>
@@ -409,7 +411,7 @@ export function SettingsNavPage({
 
   const openBranchEditor = (current: KortixProject) =>
     editFieldRef.current?.open({
-      title: 'Default branch',
+      title: t('interface.defaultBranch'),
       value: current.default_branch,
       mono: true,
       onSave: async (default_branch) => {
@@ -419,7 +421,7 @@ export function SettingsNavPage({
 
   const openManifestEditor = (current: KortixProject) =>
     editFieldRef.current?.open({
-      title: 'Manifest path',
+      title: t('interface.manifestPath'),
       value: current.manifest_path,
       mono: true,
       onSave: async (manifest_path) => {
@@ -494,7 +496,7 @@ export function SettingsNavPage({
           {project ? (
             <View className="gap-6 px-4 pt-1">
               {customizeItems.length > 0 ? (
-              <SettingsGroup title="Customize">
+              <SettingsGroup title={t('interface.customize')}>
                 {customizeItems.map((item) => (
                   <SettingsRow
                     key={item.label}
@@ -507,37 +509,37 @@ export function SettingsNavPage({
                     }}
                   />
                 ))}
-                <SettingsRow icon={Globe} label="Open web app" external onPress={openCustomizeOnWeb} />
+                <SettingsRow icon={Globe} label={t('interface.openWebApp')} external onPress={openCustomizeOnWeb} />
               </SettingsGroup>
               ) : null}
 
-              <SettingsGroup title="Details">
+              <SettingsGroup title={t('interface.details')}>
                 <SettingsRow
-                  label="Name"
+                  label={t('settings.name')}
                   value={project.name}
                   onPress={canEdit ? () => openNameEditor(project) : undefined}
                 />
                 <SettingsRow
                   icon={githubUrl ? Github : GitBranch}
-                  label="Repository"
+                  label={t('interface.repository')}
                   value={repoLabel ?? '—'}
                   external={!!githubUrl}
                   onPress={githubUrl ? () => { haptics.tap(); void openLink(githubUrl).catch(() => {}); } : undefined}
                 />
                 <SettingsRow
-                  label="Default branch"
+                  label={t('interface.defaultBranch')}
                   value={project.default_branch}
                   onPress={canEdit ? () => openBranchEditor(project) : undefined}
                 />
                 <SettingsRow
-                  label="Manifest path"
+                  label={t('interface.manifestPath')}
                   value={project.manifest_path || '—'}
                   onPress={canEdit ? () => openManifestEditor(project) : undefined}
                 />
                 {managed && canAddCollaborator ? (
                   <SettingsRow
                     icon={UserPlus}
-                    label="Add collaborator"
+                    label={t('interface.addCollaborator')}
                     onPress={() => { haptics.tap(); collaboratorModalRef.current?.present(); }}
                   />
                 ) : null}
@@ -562,7 +564,7 @@ export function SettingsNavPage({
       <AddCollaboratorSheet projectId={projectId} modalRef={collaboratorModalRef} />
       <WebHandoffSheet
         ref={connectorsHandoffRef}
-        title="Customize in the web app"
+        title={t('interface.customizeInTheWebApp')}
         line="Connectors are set up in the Kortix web app."
         run={runConnectorsHandoff}
       />

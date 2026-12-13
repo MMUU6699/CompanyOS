@@ -17,6 +17,7 @@
  * Confirms use `useConfirmDialog` (never `Alert.alert`); failures use toasts.
  */
 
+import { useTranslation } from 'react-i18next';
 import { PROJECT_ACTIONS } from '@kortix/sdk';
 import { useCan } from '@kortix/sdk/react';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -176,6 +177,7 @@ const INVITE_ROLES: InviteRole[] = ['member', 'manager', 'admin'];
 const INVITE_ROLE_LABEL: Record<InviteRole, string> = { member: 'Member', manager: 'Manager', admin: 'Admin' };
 
 function InviteSheet({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+  const { t: uiText } = useTranslation();
   const toast = useToast();
   // `POST /v1/workspaces/:id/members {email, role}`: the server writes what
   // the role needs, as on web (design.md C3).
@@ -190,10 +192,10 @@ function InviteSheet({ projectId, onClose }: { projectId: string; onClose: () =>
     invite.mutate({ email: email.trim(), role }, {
       onSuccess: (result) => {
         haptics.success();
-        toast.success(result.status === 'pending' ? `Invitation sent to ${result.email}` : 'Member added');
+        toast.success(result.status === 'pending' ? `Invitation sent to ${result.email}` : uiText('interface.memberAdded'));
         onClose();
       },
-      onError: (e: any) => toast.error('Unable to invite', { description: e?.message || 'Try again.' }),
+      onError: (e: any) => toast.error(uiText('interface.unableToInvite'), { description: e?.message || uiText('interface.tryAgain') }),
     });
   };
 
@@ -205,11 +207,11 @@ function InviteSheet({ projectId, onClose }: { projectId: string; onClose: () =>
         <SearchPill
           value={email}
           onChangeText={setEmail}
-          placeholder="Email"
+          placeholder={uiText('auth.email')}
           icon={Mail}
           clearLabel="Clear email"
           inputProps={{
-            accessibilityLabel: 'Email',
+            accessibilityLabel: uiText('auth.email'),
             autoFocus: true,
             keyboardType: 'email-address',
             textContentType: 'emailAddress',
@@ -219,7 +221,7 @@ function InviteSheet({ projectId, onClose }: { projectId: string; onClose: () =>
           }}
         />
       </View>
-      <SettingsGroup title="Role">
+      <SettingsGroup title={uiText('interface.role')}>
         {INVITE_ROLES.map((r) => (
           <SettingsRow
             key={r}
@@ -231,7 +233,7 @@ function InviteSheet({ projectId, onClose }: { projectId: string; onClose: () =>
         ))}
       </SettingsGroup>
       <Button size="lg" onPress={submit} disabled={!canSubmit} className="rounded-full">
-        <Text>{invite.isPending ? 'Inviting…' : 'Invite'}</Text>
+        <Text>{invite.isPending ? 'Inviting…' : uiText('interface.invite')}</Text>
       </Button>
     </SheetBody>
   );
@@ -246,6 +248,7 @@ function PendingInviteSheet({
   invite: PendingProjectInvite;
   onClose: () => void;
 }) {
+  const { t: uiText } = useTranslation();
   const toast = useToast();
   const resend = useResendProjectInvite(projectId);
   const revoke = useRevokeProjectInvite(projectId);
@@ -254,38 +257,38 @@ function PendingInviteSheet({
   return (
     <SheetBody>
       <SettingsGroup>
-        <SettingsRow label="Role" value={roleLabel(invite.project_role)} />
+        <SettingsRow label={uiText('interface.role')} value={roleLabel(invite.project_role)} />
         <SettingsRow
-          label={invite.invite_expired ? 'Link expired' : 'Link expires'}
+          label={invite.invite_expired ? uiText('interface.linkExpired') : uiText('interface.linkExpires')}
           value={invite.invite_expired ? undefined : formatDate(invite.invite_expires_at)}
         />
       </SettingsGroup>
       <SettingsGroup>
         <SettingsRow
           icon={RefreshCw}
-          label={resend.isPending ? 'Sending…' : 'Resend invitation'}
+          label={resend.isPending ? 'Sending…' : uiText('interface.resendInvitation')}
           right={null}
           onPress={busy ? undefined : () => {
             haptics.tap();
             resend.mutate(invite.invite_id, {
               onSuccess: (res) => {
-                toast.success(res.email_sent ? 'Invitation sent' : 'Email is unavailable. Share the link yourself.');
+                toast.success(res.email_sent ? uiText('interface.invitationSent') : uiText('interface.emailIsUnavailableShareTheLinkYourself'));
                 onClose();
               },
-              onError: (e: any) => toast.error('Unable to resend', { description: e?.message || 'Try again.' }),
+              onError: (e: any) => toast.error(uiText('interface.unableToResend'), { description: e?.message || uiText('interface.tryAgain') }),
             });
           }}
         />
         <SettingsRow
           icon={X}
-          label={revoke.isPending ? 'Revoking…' : 'Revoke invitation'}
+          label={revoke.isPending ? 'Revoking…' : uiText('interface.revokeInvitation')}
           destructive
           right={null}
           onPress={busy ? undefined : () => {
             haptics.medium();
             revoke.mutate(invite.invite_id, {
               onSuccess: onClose,
-              onError: (e: any) => toast.error('Unable to revoke', { description: e?.message || 'Try again.' }),
+              onError: (e: any) => toast.error(uiText('interface.unableToRevoke'), { description: e?.message || uiText('interface.tryAgain') }),
             });
           }}
         />
@@ -305,6 +308,7 @@ function MemberSheet({
   onClose: () => void;
   confirm: Confirm;
 }) {
+  const { t: uiText } = useTranslation();
   const toast = useToast();
   const update = useUpdateProjectAccess(projectId);
   const revoke = useRevokeProjectAccess(projectId);
@@ -315,31 +319,31 @@ function MemberSheet({
     if (role === member.project_role) { onClose(); return; }
     update.mutate({ userId: member.user_id, role }, {
       onSuccess: done,
-      onError: (e: any) => toast.error('Unable to change the role', { description: e?.message || 'Try again.' }),
+      onError: (e: any) => toast.error(uiText('interface.unableToChangeTheRole'), { description: e?.message || uiText('interface.tryAgain') }),
     });
   };
   const doRevoke = () =>
     confirm({
-      title: 'Revoke access',
+      title: uiText('interface.revokeAccess'),
       description: `${userLabel(member)} loses direct access to this workspace.`,
-      confirmLabel: 'Revoke',
+      confirmLabel: uiText('interface.revoke'),
       destructive: true,
       onConfirm: () => {
         haptics.medium();
         revoke.mutate(member.user_id, {
           onSuccess: done,
-          onError: (e: any) => toast.error('Unable to revoke access', { description: e?.message || 'Try again.' }),
+          onError: (e: any) => toast.error(uiText('interface.unableToRevokeAccess'), { description: e?.message || uiText('interface.tryAgain') }),
         });
       },
     });
 
   return (
     <SheetBody>
-      <RolePicker title="Workspace role" value={member.project_role ?? 'member'} onChange={changeRole} disabled={busy} />
+      <RolePicker title={uiText('interface.workspaceRole')} value={member.project_role ?? 'member'} onChange={changeRole} disabled={busy} />
       <SettingsGroup>
         <SettingsRow
           icon={Trash2}
-          label={revoke.isPending ? 'Revoking…' : 'Revoke access'}
+          label={revoke.isPending ? 'Revoking…' : uiText('interface.revokeAccess')}
           destructive
           right={null}
           onPress={busy ? undefined : doRevoke}
@@ -363,6 +367,7 @@ export function MembersNavPage({
   onBack,
   onOpenDrawer,
 }: MembersNavPageProps) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const { confirm, dialog: confirmDialog } = useConfirmDialog();
@@ -391,7 +396,7 @@ export function MembersNavPage({
   const bgColor = isDark ? THEME.dark.background : THEME.light.background;
 
   const sheetTitle =
-    sheet?.kind === 'invite' ? 'Invite member'
+    sheet?.kind === 'invite' ? uiText('interface.inviteMember')
     : sheet?.kind === 'pending' ? sheet.invite.email
     : sheet?.kind === 'member' ? userLabel(sheet.member)
     : undefined;
@@ -409,12 +414,12 @@ export function MembersNavPage({
       <PageContent>
         <PageList
           isLoading={accessQuery.isLoading}
-          errorMessage={accessQuery.isError && members.length === 0 ? ((accessQuery.error as Error)?.message || 'Unable to load members') : null}
+          errorMessage={accessQuery.isError && members.length === 0 ? ((accessQuery.error as Error)?.message || uiText('interface.unableToLoadMembers')) : null}
           onRetry={() => void accessQuery.refetch()}
           onRefresh={() => Promise.all([accessQuery.refetch(), canManage ? invitesQuery.refetch() : null])}>
           <View className="gap-6 px-4 pt-1">
             {pending.length > 0 ? (
-              <SettingsGroup title="Pending invites">
+              <SettingsGroup title={uiText('interface.pendingInvites')}>
                 {pending.map((inv) => (
                   <SettingsRow
                     key={inv.invite_id}
@@ -427,9 +432,9 @@ export function MembersNavPage({
               </SettingsGroup>
             ) : null}
 
-            <SettingsGroup title="People">
+            <SettingsGroup title={uiText('interface.people')}>
               {canManage ? (
-                <SettingsRow leading={<LeadingIcon icon={UserPlus} />} label="Invite member" onPress={() => open({ kind: 'invite' })} />
+                <SettingsRow leading={<LeadingIcon icon={UserPlus} />} label={uiText('interface.inviteMember')} onPress={() => open({ kind: 'invite' })} />
               ) : null}
               {members.map((m) => {
                 // Only a direct project grant is editable here.

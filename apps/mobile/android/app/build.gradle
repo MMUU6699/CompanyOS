@@ -93,7 +93,7 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 14
-        versionName "1.6.57"
+        versionName "1.6.58"
 
         // `APP_VARIANT=dev` (the dev-* EAS profiles) installs the build next to the
         // store app as `com.kortix.application.dev`, labelled "Kortix (dev)" with the

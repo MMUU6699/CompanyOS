@@ -9,6 +9,7 @@
  * matched "query""; other output → `ToolOutputFallback`.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useMemo } from 'react';
 import { View } from 'react-native';
 import { Text } from '@/components/ui/text';
@@ -33,6 +34,7 @@ import { ToolScroll } from '../shared/surface';
 const NO_ARGS: string[] = [];
 
 export function SessionSearchTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const input = partInput(call);
   const output = partOutput(call);
@@ -51,7 +53,7 @@ export function SessionSearchTool({ call, defaultOpen, forceOpen, locked }: Tool
     <BasicTool
       disclosureId={disclosureKey('tool', call.id)}
       icon={MagnifyingGlassIcon}
-      trigger={{ title: 'Searched sessions', subtitle: query ? `"${query}"` : '', args }}
+      trigger={{ title: uiText('interface.searchedSessions'), subtitle: query ? `"${query}"` : '', args }}
       defaultOpen={defaultOpen}
       forceOpen={forceOpen}
       locked={locked}

@@ -27,6 +27,7 @@
  *
  */
 
+import { useTranslation } from 'react-i18next';
 import { memo } from 'react';
 import { Platform, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -77,6 +78,7 @@ function RowActions({ children }: { children: React.ReactNode }) {
 }
 
 function UsageLimitCard({ errorText, style }: { errorText: string; style?: StyleProp<ViewStyle> }) {
+  const { t: uiText } = useTranslation();
   const openUpgradeSheet = useUpgradeSheetStore((state) => state.openUpgradeSheet);
   return (
     <ErrorRow accessibilityRole="summary" style={style}>
@@ -92,7 +94,7 @@ function UsageLimitCard({ errorText, style }: { errorText: string; style?: Style
             onPress={() => openUpgradeSheet({ reason: 'subscription_required', message: errorText })}
           >
             <Icon as={LightningIcon} size={webSpace(3.5)} className="text-primary-foreground" />
-            <Text>Upgrade plan</Text>
+            <Text>{uiText('interface.upgradePlan')}</Text>
           </Button>
         </RowActions>
       ) : null}
@@ -101,6 +103,7 @@ function UsageLimitCard({ errorText, style }: { errorText: string; style?: Style
 }
 
 function InsufficientCreditsCard({ errorText, style }: { errorText: string; style?: StyleProp<ViewStyle> }) {
+  const { t: uiText } = useTranslation();
   const router = useRouter();
   const balance = parseBalance(errorText);
   // iOS never shows the button that opens web checkout (App Store
@@ -111,7 +114,7 @@ function InsufficientCreditsCard({ errorText, style }: { errorText: string; styl
     <ErrorRow accessibilityRole="summary" style={style}>
       <StatusTile tone="warning" icon={CreditCardIcon} />
       <ItemContent gap={webSpace(0.5)}>
-        <ItemTitle>You ran out of credits</ItemTitle>
+        <ItemTitle>{uiText('interface.youRanOutOfCredits')}</ItemTitle>
         {/* The balance is the one number the user needs; without one, the raw server text. */}
         <ItemDescription tabular={canPurchase}>
           {canPurchase ? (balance ? `Balance ${balance}` : errorText) : 'A workspace owner can add credits.'}
@@ -121,7 +124,7 @@ function InsufficientCreditsCard({ errorText, style }: { errorText: string; styl
         <RowActions>
           <Button size="sm" onPress={openBilling}>
             <Icon as={LightningIcon} size={webSpace(3.5)} className="text-primary-foreground" />
-            <Text>Buy credits</Text>
+            <Text>{uiText('billing.buyCredits')}</Text>
           </Button>
         </RowActions>
       ) : null}

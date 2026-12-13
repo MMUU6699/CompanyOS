@@ -15,6 +15,7 @@
  *   characters, and tool chips (success-toned when completed).
  */
 
+import { useTranslation } from 'react-i18next';
 import { useEffect, useState } from 'react';
 import { formatUsdAsCredits } from '@kortix/shared';
 import { View } from 'react-native';
@@ -81,17 +82,18 @@ function CountHeader({ children }: { children: string }) {
 }
 
 export function SessionMetadataList({ sessions }: { sessions: ParsedSessionMeta[] }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { enabled: navigationEnabled, openSession } = useToolNavigation();
 
   return (
     <View style={{ rowGap: webSpace(1), padding: webSpace(1.5) }}>
-      <CountHeader>{`${sessions.length} session${sessions.length !== 1 ? 's' : ''}`}</CountHeader>
+      <CountHeader>{uiText('sessionList.sessions', { total: sessions.length })}</CountHeader>
       {sessions.map((s) => (
         <PressableSurface
           key={s.id}
           accessibilityRole="button"
-          accessibilityLabel={s.title || 'Session'}
+          accessibilityLabel={s.title || uiText('interface.session2')}
           disabled={!navigationEnabled}
           onPress={() => openSession(s.id)}
           style={({ pressed }) => ({
@@ -121,7 +123,7 @@ export function SessionMetadataList({ sessions }: { sessions: ParsedSessionMeta[
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: TURN_SPACE.gap1_5, flexShrink: 0 }}>
                   <DiffStat additions={s.summary.additions} deletions={s.summary.deletions} />
                   <Text variant="muted" style={[TURN_TYPE.xs, { color: palette.mutedForeground }]}>
-                    {s.summary.files} file{s.summary.files !== 1 ? 's' : ''}
+                    {uiText('sessionList.files', { total: s.summary.files })}
                   </Text>
                 </View>
               ) : null}
@@ -147,10 +149,11 @@ export function SessionMetadataList({ sessions }: { sessions: ParsedSessionMeta[
 }
 
 export function InlineSessionMessagesList({ messages }: { messages: ParsedSessionMessage[] }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   return (
     <View style={{ rowGap: webSpace(1), padding: webSpace(1.5) }}>
-      <CountHeader>{`${messages.length} message${messages.length !== 1 ? 's' : ''}`}</CountHeader>
+      <CountHeader>{uiText('sessionList.messages', { total: messages.length })}</CountHeader>
       {messages.map((msg) => {
         const isUser = msg.role === 'user';
         return (
@@ -187,14 +190,14 @@ export function InlineSessionMessagesList({ messages }: { messages: ParsedSessio
               </Text>
               {msg.cost > 0 ? (
                 <Text variant="muted" style={[TURN_TYPE.xs, { color: palette.muted50 }]}>
-                  {formatUsdAsCredits(msg.cost)} credits
+                  {formatUsdAsCredits(msg.cost)} {uiText('interface.credits')}
                 </Text>
               ) : null}
             </View>
             <View style={{ paddingHorizontal: webSpace(2.5), paddingVertical: webSpace(1.5) }}>
               <Text variant="muted" selectable style={[TURN_TYPE.xsRelaxed, { color: palette.foreground90 }]}>
                 {msg.content.slice(0, 800)}
-                {msg.content.length > 800 ? <Text variant="muted" style={{ color: palette.muted50 }}> …truncated</Text> : null}
+                {msg.content.length > 800 ? <Text variant="muted" style={{ color: palette.muted50 }}> {uiText('interface.truncated')}</Text> : null}
               </Text>
               {msg.tools ? (
                 <View style={{ marginTop: webSpace(1), flexDirection: 'row', flexWrap: 'wrap', gap: webSpace(1) }}>

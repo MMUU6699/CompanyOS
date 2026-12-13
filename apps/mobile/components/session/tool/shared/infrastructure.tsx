@@ -73,6 +73,7 @@
  * `gap-3` and `text-sm leading-[1.5]`, as web's `activity-step.tsx` does.
  */
 
+import { useTranslation } from 'react-i18next';
 import {
   createContext,
   useContext,
@@ -318,6 +319,7 @@ function ToolHeaderRow({
   action?: ReactNode;
   onSubtitleClick?: () => void;
 }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { hideIcon } = useToolRowVariant();
 
@@ -326,7 +328,7 @@ function ToolHeaderRow({
       {outcome !== 'ok' ? (
         <View
           accessible
-          accessibilityLabel={outcome === 'failed' ? 'This step failed' : 'This step partly failed'}
+          accessibilityLabel={outcome === 'failed' ? uiText('interface.thisStepFailed') : uiText('interface.thisStepPartlyFailed')}
         >
           <WarningIcon weight="fill" size={TURN_SPACE.icon} color={palette.mutedForeground} />
         </View>
@@ -401,6 +403,7 @@ export function BasicTool({
   onSubtitleClick,
   triggerAction,
 }: BasicToolProps) {
+  const { t: uiText } = useTranslation();
   const running = useContext(ToolRunningContext);
   const outcome = useContext(ToolOutcomeContext);
   const activate = useContext(BoundActivateContext);
@@ -429,7 +432,7 @@ export function BasicTool({
     return (
       <ToolDetailContext.Provider value="nested">
         <ToolOpenContext.Provider value>
-          {hasBody ? children : <ToolEmptyState message="No details" />}
+          {hasBody ? children : <ToolEmptyState message={uiText('interface.noDetails')} />}
         </ToolOpenContext.Provider>
       </ToolDetailContext.Provider>
     );
@@ -615,6 +618,7 @@ const RAW_OUTPUT_MAX_CHARS = 2000;
  * everything else mono `text-xs leading-relaxed text-muted-foreground`.
  */
 export function RawOutputBlock({ output, maxChars = RAW_OUTPUT_MAX_CHARS }: { output: string; maxChars?: number }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { text, truncatedChars } = useMemo(() => formatRawOutput(output, maxChars), [output, maxChars]);
   const isMarkdown = useMemo(() => looksLikeMarkdown(text), [text]);
@@ -634,7 +638,7 @@ export function RawOutputBlock({ output, maxChars = RAW_OUTPUT_MAX_CHARS }: { ou
       )}
       {truncatedChars > 0 ? (
         <Text variant="muted" style={[TURN_TYPE.xs, { marginTop: TURN_SPACE.gap2, color: palette.muted40 }]}>
-          +{truncatedChars.toLocaleString()} more characters — copy for the full output
+          +{truncatedChars.toLocaleString()} {uiText('interface.moreCharactersCopyForTheFullOutput')}
         </Text>
       ) : null}
     </ToolOutputCard>

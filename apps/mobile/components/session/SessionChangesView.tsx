@@ -14,6 +14,7 @@
  * Data: `useSessionChanges` (`hooks/useSessionChanges.ts`),
  * rules: `lib/session/session-actions.ts`.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 import { useColorScheme } from 'nativewind';
@@ -26,7 +27,6 @@ import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import { CaretRightIcon } from '@/lib/icons';
 import {
-  changedFilesLabel,
   patchForFile,
   type ChangedFile,
   type ChangesSummary,
@@ -54,6 +54,7 @@ export function SessionChangesList({
   onRetry: () => void;
   onOpenFile: (file: ChangedFile) => void;
 }) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
 
@@ -68,10 +69,10 @@ export function SessionChangesList({
     return (
       <View className="items-center gap-4 px-4 py-6">
         <Text variant="muted" className="text-center">
-          Unable to load this session's changes.
+          {uiText('interface.unableToLoadThisSessionSChanges')}
         </Text>
         <Button variant="secondary" size="sm" className="rounded-full" onPress={onRetry}>
-          <Text>Try again</Text>
+          <Text>{uiText('common.retry')}</Text>
         </Button>
       </View>
     );
@@ -79,7 +80,7 @@ export function SessionChangesList({
   if (!summary || summary.count === 0) {
     return (
       <Text variant="muted" className="px-4 py-6 text-center">
-        No changes in this session yet.
+        {uiText('interface.noChangesInThisSessionYet')}
       </Text>
     );
   }
@@ -87,7 +88,7 @@ export function SessionChangesList({
   return (
     <View className="px-4" style={{ gap: 8 }}>
       <Text variant="muted" className="px-4">
-        {changedFilesLabel(summary.count)} changed
+        {uiText('sessionList.filesChanged', { total: summary.count })}
         {summary.additions > 0 ? ` · +${summary.additions}` : ''}
         {summary.deletions > 0 ? ` −${summary.deletions}` : ''}
       </Text>
@@ -118,6 +119,7 @@ export function SessionChangesList({
 }
 
 export function SessionChangeFileView({ file }: { file: ChangedFile }) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const patch = React.useMemo(() => patchForFile(file), [file]);
@@ -127,7 +129,7 @@ export function SessionChangeFileView({ file }: { file: ChangedFile }) {
         <PatchDiffView patch={patch} isDark={isDark} />
       ) : (
         <Text variant="muted" className="py-6 text-center">
-          {file.status === 'deleted' ? 'This file was removed.' : 'No line changes to show for this file.'}
+          {file.status === 'deleted' ? uiText('interface.thisFileWasRemoved') : uiText('interface.noLineChangesToShowForThisFile')}
         </Text>
       )}
     </View>

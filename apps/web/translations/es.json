@@ -737,7 +737,16 @@
         "members": "{count, plural, one {# miembro} other {# miembros}}",
         "nothing": "Con tu cuenta no se elimina ni se abandona ningún espacio de trabajo.",
         "blockersTitle": "Transfiérelos primero"
-      }
+      },
+      "cloudComputer": "Equipo en la nube",
+      "daytonaConnected": "Espacio de Daytona conectado",
+      "connected": "Conectado (Daytona)",
+      "reconnectRequired": "Debes volver a conectarte",
+      "notConnected": "Sin conexión",
+      "checking": "Comprobando…",
+      "daytonaWorkspace": "Tu espacio privado de Daytona ({region}).",
+      "daytonaDescription": "Conecta tu espacio personal de Daytona para ejecutar entornos aislados privados en la nube.",
+      "reconnectDaytona": "Volver a conectar Daytona"
     },
     "security": {
       "twoFactorTitle": "Autenticación de dos factores",
@@ -21445,7 +21454,17 @@
       "textf543a9f99ce7": "Barra de acciones",
       "textca4067071fcf": "Selección",
       "text4cea356a17a1": "Cambios sin guardar",
-      "text2358f7b37c07": "La barra flotante de un modo temporal: una selección, cambios sin guardar, un pegado pendiente. Un título, una descripción atenuada, acciones con atajos de teclado y un botón de cierre."
+      "text2358f7b37c07": "La barra flotante de un modo temporal: una selección, cambios sin guardar, un pegado pendiente. Un título, una descripción atenuada, acciones con atajos de teclado y un botón de cierre.",
+      "openDaytona": "Abrir el panel de Daytona",
+      "switchDaytona": "Cambiar de cuenta de Daytona",
+      "reconnectDaytona": "Volver a conectar Daytona",
+      "newDaytona": "¿Primera vez? Conecta Daytona primero (paso 1)",
+      "daytonaSuspended": "Espacio de trabajo de Daytona suspendido",
+      "connectDaytona": "Conectar Daytona",
+      "daytonaRegion": "Se requiere la región de Daytona",
+      "daytonaEmail": "Verifica tu correo de Daytona",
+      "cloudImageUnavailable": "Imagen del equipo en la nube no disponible",
+      "cloudStartFailed": "El proveedor del entorno aislado no pudo iniciar la sesión. Inténtalo de nuevo."
     },
     "publicShareConfirm": {
       "title": "¿Crear un enlace público?",
@@ -23225,7 +23244,10 @@
     "googlePlay": "Google Play",
     "scanTitle": "Escanea para obtener la app",
     "scanDescription": "Apunta la cámara del móvil al código. Abre la App Store o Google Play.",
-    "qrLabel": "Código QR de la app móvil de Kortix"
+    "qrLabel": "Código QR de la app móvil de Kortix",
+    "downloadHint": "Apunta la cámara del móvil al código para abrir las descargas móviles.",
+    "downloadApk": "Descargar APK",
+    "comingSoon": "Próximamente"
   },
   "capture": {
     "authorize": {

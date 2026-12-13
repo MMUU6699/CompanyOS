@@ -1255,7 +1255,7 @@ function AuthCardForm({
             !daytonaDone && !mobileCallbackState
               ? {
                   key: 'daytona-step',
-                  label: 'New user? Connect Daytona first (Step 1)',
+                  label: tI18nComplete('newDaytona'),
                   onClick: () => setStep('daytona'),
                 }
               : null,

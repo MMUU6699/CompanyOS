@@ -11,6 +11,7 @@
  * `lib/session/question-prompt.ts`.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useCallback, useRef, useState } from 'react';
 import { TextInput, View } from 'react-native';
 import { Text } from '@/components/ui/text';
@@ -41,6 +42,7 @@ interface QuestionPromptProps {
 }
 
 export function QuestionPrompt({ request, onReply, onReject, autoFocus }: QuestionPromptProps) {
+  const { t: uiText } = useTranslation();
   const tone = useTone();
   const colors = THEME[tone];
 
@@ -122,7 +124,7 @@ export function QuestionPrompt({ request, onReply, onReject, autoFocus }: Questi
         <View className="gap-0.5 px-2 pb-2 pt-1">
           <Text className="font-roobert-medium text-base leading-6">{question.question}</Text>
           {isMulti ? (
-            <Text className="font-roobert text-sm text-muted-foreground">Select all that apply</Text>
+            <Text className="font-roobert text-sm text-muted-foreground">{uiText('interface.selectAllThatApply')}</Text>
           ) : null}
         </View>
 
@@ -170,7 +172,7 @@ export function QuestionPrompt({ request, onReply, onReject, autoFocus }: Questi
               if (!inFlight.current) setDrafts(drafts.map((d, i) => (i === step ? t : d)));
             }}
             onSubmitEditing={send}
-            placeholder={options.length > 0 ? 'Or type your own answer' : 'Type your answer'}
+            placeholder={options.length > 0 ? uiText('interface.orTypeYourOwnAnswer') : uiText('interface.typeYourAnswer')}
             placeholderTextColor={colors.mutedForeground}
             // Never raises the keyboard on its own: a question arrives while the
             // user reads. The return key sends and keeps the focus, so the
@@ -178,7 +180,7 @@ export function QuestionPrompt({ request, onReply, onReject, autoFocus }: Questi
             autoFocus={autoFocus}
             returnKeyType="send"
             submitBehavior="submit"
-            accessibilityLabel="Your answer"
+            accessibilityLabel={uiText('interface.yourAnswer')}
             className="text-foreground"
             style={{
               fontFamily: INPUT_FONT_FAMILY,
@@ -202,7 +204,7 @@ export function QuestionPrompt({ request, onReply, onReject, autoFocus }: Questi
             disabled={replying}
             onPress={skip}
           >
-            <Text maxFontSizeMultiplier={BUTTON_LABEL_MAX_FONT_SCALE.sm}>Skip</Text>
+            <Text maxFontSizeMultiplier={BUTTON_LABEL_MAX_FONT_SCALE.sm}>{uiText('interface.skip')}</Text>
           </Button>
           {step > 0 ? (
             <Button
@@ -213,7 +215,7 @@ export function QuestionPrompt({ request, onReply, onReject, autoFocus }: Questi
               disabled={replying}
               onPress={() => { if (!inFlight.current) setStep(step - 1); }}
             >
-              <Text maxFontSizeMultiplier={BUTTON_LABEL_MAX_FONT_SCALE.sm}>Back</Text>
+              <Text maxFontSizeMultiplier={BUTTON_LABEL_MAX_FONT_SCALE.sm}>{uiText('common.back')}</Text>
             </Button>
           ) : null}
           <View className="flex-1" />
@@ -228,7 +230,7 @@ export function QuestionPrompt({ request, onReply, onReject, autoFocus }: Questi
               hitSlop={COMPOSER_CONTROL_HIT_SLOP}
               onPress={send}
               disabled={replying || !canSend}
-              accessibilityLabel={isLast ? 'Send answer' : 'Next question'}
+              accessibilityLabel={isLast ? uiText('interface.sendAnswer') : uiText('interface.nextQuestion')}
             >
               <Icon as={ArrowUpIcon} size={18} />
             </Button>

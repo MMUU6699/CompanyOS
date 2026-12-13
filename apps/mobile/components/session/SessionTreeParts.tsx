@@ -14,6 +14,7 @@
  * Layout rules: apps/mobile/design.md → Project sidebar → Nesting and starters.
  */
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { Pressable, View } from 'react-native';
 
@@ -77,6 +78,7 @@ export function ExpandControl({
   /** The parent's title, for the screen reader. */
   title: string;
 }) {
+  const { t: uiText } = useTranslation();
   return (
     <Pressable
       onPress={() => {
@@ -85,7 +87,7 @@ export function ExpandControl({
       }}
       hitSlop={8}
       accessibilityRole="button"
-      accessibilityLabel={`${expanded ? 'Collapse' : 'Expand'} ${count} sub-agent ${count === 1 ? 'session' : 'sessions'} of ${title}`}
+      accessibilityLabel={uiText('sessionList.tree', { action: expanded ? uiText('interface.collapse') : uiText('interface.expand'), total: count, title })}
       accessibilityState={{ expanded }}
       className="flex-row items-center gap-1 rounded-sm px-1 py-0.5 active:bg-foreground/5">
       <CountBadge
@@ -111,12 +113,13 @@ export interface SessionChildrenProps {
 }
 
 export function SessionChildren({ projectId, parent, q, renderChild, moreInset = 0, showLoader = true }: SessionChildrenProps) {
+  const { t: uiText } = useTranslation();
   const query = useSessionChildren(projectId, parent.session_id, { q });
   const { sessions, hasNextPage, isFetchingNextPage, isPending, isError, fetchNextPage, refetch } = query;
 
   if (isPending && !isError) {
     return (
-      <View className="items-center py-2" accessibilityLabel="Loading sub-agent sessions">
+      <View className="items-center py-2" accessibilityLabel={uiText('interface.loadingSubAgentSessions')}>
         {showLoader ? <KortixLoader size="small" /> : null}
       </View>
     );
@@ -125,7 +128,7 @@ export function SessionChildren({ projectId, parent, q, renderChild, moreInset =
     return isError ? (
       <View className="items-start px-4 py-1" style={{ marginLeft: moreInset }}>
         <Button variant="ghost" size="sm" onPress={() => void refetch()}>
-          <Text>Couldn&apos;t load. Try again</Text>
+          <Text>{uiText('interface.couldnTLoadTryAgain')}</Text>
         </Button>
       </View>
     ) : null;
@@ -146,7 +149,7 @@ export function SessionChildren({ projectId, parent, q, renderChild, moreInset =
               void fetchNextPage();
             }}
             accessibilityLabel={`Show more sub-agent sessions of ${sessionDisplayTitle(parent)}`}>
-            <Text>{isFetchingNextPage ? 'Loading…' : 'Show more'}</Text>
+            <Text>{isFetchingNextPage ? 'Loading…' : uiText('interface.showMore')}</Text>
           </Button>
         </View>
       ) : null}

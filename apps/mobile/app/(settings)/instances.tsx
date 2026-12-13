@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import {
   Alert,
@@ -61,6 +62,7 @@ function statusLabel(status: string): string {
 // ─── Main Screen ────────────────────────────────────────────────────────────
 
 export default function InstancesScreen() {
+  const { t: uiText } = useTranslation();
   const insets = useSafeAreaInsets();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -128,7 +130,7 @@ export default function InstancesScreen() {
           {((instances && instances.length > 0) || creatingProgress) && (
             <View className="px-1">
               <Text className="mb-2 text-[13px] font-roobert-medium uppercase tracking-wider text-muted-foreground/80">
-                Instances
+                {uiText('interface.instances')}
               </Text>
               <View>
                 {/* Creating row — appears at the top of the list */}
@@ -138,7 +140,7 @@ export default function InstancesScreen() {
                       <View className="flex-row items-center mb-2">
                         <View className="h-2.5 w-2.5 rounded-full mr-3" style={{ backgroundColor: THEME.accent.orange }} />
                         <View className="flex-1">
-                          <Text className="font-roobert-medium text-[15px] text-foreground">Sandbox</Text>
+                          <Text className="font-roobert-medium text-[15px] text-foreground">{uiText('interface.sandbox')}</Text>
                           <Text className="mt-0.5 font-roobert text-[13px] text-muted-foreground">
                             {creatingProgress.message}
                           </Text>
@@ -219,9 +221,9 @@ export default function InstancesScreen() {
           {!isLoading && (!instances || instances.length === 0) && !creatingProgress && (
             <View className="items-center justify-center py-12">
               <Icon as={Server} size={32} className="text-muted-foreground/40" />
-              <Text className="mt-3 font-roobert-medium text-[15px] text-foreground">No Instances</Text>
+              <Text className="mt-3 font-roobert-medium text-[15px] text-foreground">{uiText('interface.noInstances')}</Text>
               <Text className="mt-1 text-center font-roobert text-[13px] text-muted-foreground">
-                Tap the button below to add one.
+                {uiText('interface.tapTheButtonBelowToAddOne')}
               </Text>
             </View>
           )}
@@ -237,7 +239,7 @@ export default function InstancesScreen() {
         >
           <Icon as={Plus} size={16} color={themeColors.primaryForeground} />
           <Text className="ml-2 font-roobert-semibold text-[15px]" style={{ color: themeColors.primaryForeground }}>
-            New Instance
+            {uiText('interface.newInstance')}
           </Text>
         </Pressable>
       </View>
@@ -255,6 +257,7 @@ const AddInstanceSheet = React.forwardRef<
   BottomSheetModal,
   { isDark: boolean; onCreated: () => void; onProgress: (p: { percent: number; message: string } | null) => void }
 >(function AddInstanceSheet({ isDark, onCreated, onProgress }, ref) {
+  const { t: uiText } = useTranslation();
   const insets = useSafeAreaInsets();
   const toast = useToast();
   const [step, setStep] = React.useState<AddStep>('select');
@@ -291,16 +294,16 @@ const AddInstanceSheet = React.forwardRef<
 
     if (version) {
       haptics.success();
-      Alert.alert('Connected', `Instance is reachable (v${version}). Custom URL instances will be available in a future update.`);
+      Alert.alert(uiText('interface.connected'), `Instance is reachable (v${version}). Custom URL instances will be available in a future update.`);
       onCreated();
       resetState();
     } else {
       haptics.warning();
-      toast.error('Unable to reach the instance', {
-        description: 'Check the URL and try again.',
+      toast.error(uiText('interface.unableToReachTheInstance'), {
+        description: uiText('interface.checkTheURLAndTryAgain'),
       });
     }
-  }, [customUrl, onCreated, resetState, toast]);
+  }, [uiText, customUrl, onCreated, resetState, toast]);
 
   return (
     <KortixBottomSheetModal
@@ -315,13 +318,13 @@ const AddInstanceSheet = React.forwardRef<
         {isCreating && progress ? (
           <View className="px-1">
             <Text className="mb-2 text-[13px] font-roobert-medium uppercase tracking-wider text-muted-foreground/80">
-              Creating Instance
+              {uiText('interface.creatingInstance')}
             </Text>
             <View className="py-4">
               <View className="flex-row items-center mb-3">
                 <Icon as={Monitor} size={18} className="text-foreground/80" />
                 <View className="ml-4 flex-1">
-                  <Text className="font-roobert-medium text-[15px] text-foreground">Sandbox</Text>
+                  <Text className="font-roobert-medium text-[15px] text-foreground">{uiText('interface.sandbox')}</Text>
                   <Text className="mt-0.5 font-roobert text-[13px] text-muted-foreground">{progress.message}</Text>
                 </View>
                 <Text className="font-roobert text-[13px] tabular-nums text-muted-foreground">
@@ -345,10 +348,10 @@ const AddInstanceSheet = React.forwardRef<
         ) : step === 'select' ? (
           <View className="px-1">
             <Text className="mb-2 text-[13px] font-roobert-medium uppercase tracking-wider text-muted-foreground/80">
-              New Instance
+              {uiText('interface.newInstance')}
             </Text>
             <Text className="mb-3 font-roobert text-[13px] text-muted-foreground">
-              Choose how to connect.
+              {uiText('interface.chooseHowToConnect')}
             </Text>
 
             <View>
@@ -360,8 +363,8 @@ const AddInstanceSheet = React.forwardRef<
                 <View className="flex-row items-center">
                   <Icon as={Globe} size={18} className="text-foreground/80" />
                   <View className="ml-4 flex-1">
-                    <Text className="font-roobert-medium text-[15px] text-foreground">Custom URL</Text>
-                    <Text className="mt-0.5 font-roobert text-[13px] text-muted-foreground">Connect to any Kortix instance by address</Text>
+                    <Text className="font-roobert-medium text-[15px] text-foreground">{uiText('interface.customURL')}</Text>
+                    <Text className="mt-0.5 font-roobert text-[13px] text-muted-foreground">{uiText('interface.connectToAnyKortixInstanceByAddress')}</Text>
                   </View>
                 </View>
               </Pressable>
@@ -370,10 +373,10 @@ const AddInstanceSheet = React.forwardRef<
         ) : (
           <View className="px-1">
             <Text className="mb-2 text-[13px] font-roobert-medium uppercase tracking-wider text-muted-foreground/80">
-              Custom URL
+              {uiText('interface.customURL')}
             </Text>
             <Text className="mb-4 font-roobert text-[13px] text-muted-foreground">
-              Enter the address of your Kortix instance.
+              {uiText('interface.enterTheAddressOfYourKortixInstance')}
             </Text>
 
             <SheetRawTextInput
@@ -396,7 +399,7 @@ const AddInstanceSheet = React.forwardRef<
             <SheetRawTextInput
               value={customLabel}
               onChangeText={setCustomLabel}
-              placeholder="Display name (optional)"
+              placeholder={uiText('interface.displayNameOptional')}
               placeholderTextColor={isDark ? withAlpha(THEME.dark.foreground, 0.25) : withAlpha(THEME.light.foreground, 0.3)}
               autoCapitalize="words"
               autoCorrect={false}
@@ -434,13 +437,13 @@ const AddInstanceSheet = React.forwardRef<
                       : (isDark ? withAlpha(THEME.dark.foreground, 0.3) : withAlpha(THEME.light.foreground, 0.3)),
                   }}
                 >
-                  Connect
+                  {uiText('interface.connect')}
                 </Text>
               )}
             </Pressable>
 
             <Pressable onPress={() => { haptics.tap(); setStep('select'); }} className="mt-3 items-center py-2 active:opacity-70">
-              <Text className="font-roobert-medium text-sm text-muted-foreground">Back</Text>
+              <Text className="font-roobert-medium text-sm text-muted-foreground">{uiText('common.back')}</Text>
             </Pressable>
           </View>
         )}

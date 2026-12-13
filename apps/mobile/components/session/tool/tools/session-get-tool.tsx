@@ -12,6 +12,7 @@
  *   a conversation nor todos. Error payloads → `ToolOutputFallback`.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useMemo, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { PressableSurface } from '@/components/kortix/pressable-surface';
@@ -135,6 +136,7 @@ function TodoBox({ status }: { status: string }) {
 }
 
 export function SessionGetTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const input = partInput(call);
   const output = partOutput(call);
@@ -153,7 +155,7 @@ export function SessionGetTool({ call, defaultOpen, forceOpen, locked }: ToolPro
     <BasicTool
       disclosureId={disclosureKey('tool', call.id)}
       icon={BookOpenIcon}
-      trigger={{ title: parsed?.title ?? 'Session Get', subtitle: parsed?.id || sid, args: headerArgs }}
+      trigger={{ title: parsed?.title ?? uiText('interface.sessionGet'), subtitle: parsed?.id || sid, args: headerArgs }}
       defaultOpen={defaultOpen}
       forceOpen={forceOpen}
       locked={locked}
@@ -187,7 +189,7 @@ export function SessionGetTool({ call, defaultOpen, forceOpen, locked }: ToolPro
                 open={showTodos}
                 onToggle={() => setShowTodos((v) => !v)}
                 icon={ListChecksIcon}
-                label="Todos"
+                label={uiText('interface.todos')}
                 count={String(parsed.todos.length)}
               >
                 <View style={{ rowGap: webSpace(1), paddingHorizontal: TURN_SPACE.cardPad, paddingBottom: webSpace(2) }}>
@@ -218,7 +220,7 @@ export function SessionGetTool({ call, defaultOpen, forceOpen, locked }: ToolPro
                 open={showConv}
                 onToggle={() => setShowConv((v) => !v)}
                 icon={ChatCircleIcon}
-                label="Conversation"
+                label={uiText('interface.conversation')}
                 count={`${parsed.msgCount} msgs · ${parsed.toolCount} tools`}
               >
                 <View style={{ paddingHorizontal: TURN_SPACE.cardPad, paddingVertical: webSpace(2) }}>
@@ -254,7 +256,7 @@ export function SessionGetTool({ call, defaultOpen, forceOpen, locked }: ToolPro
                 variant="muted"
                 style={[TURN_TYPE.xs, { textAlign: 'center', fontStyle: 'italic', color: palette.muted40 }]}
               >
-                No messages in this session
+                {uiText('interface.noMessagesInThisSession')}
               </Text>
             </View>
           ) : null}

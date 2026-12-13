@@ -44,6 +44,7 @@
  * The page pads its list's end by `useBottomSearchInset()`, so the last row
  * clears the bar.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { Keyboard, Platform, View, type ViewProps } from 'react-native';
 import { useColorScheme } from 'nativewind';
@@ -283,6 +284,7 @@ export function GlassSearchField({
   placeholder?: string;
   searchLabel?: string;
 }) {
+  const { t: uiText } = useTranslation();
   const [focused, setFocused] = React.useState(false);
   if (!usesBottomSearch()) {
     // `SearchPill` is `flex-1` for a row: in the caller's column it would
@@ -330,7 +332,7 @@ export function GlassSearchField({
               onChangeText('');
               Keyboard.dismiss();
             }}
-            accessibilityLabel="Close search">
+            accessibilityLabel={uiText('interface.closeSearch')}>
             <Icon as={XIcon} size={HEADER_ICON_SIZE} className="text-foreground" />
           </Button>
         </GlassButtons>

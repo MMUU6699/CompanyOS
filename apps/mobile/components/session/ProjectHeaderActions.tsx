@@ -21,6 +21,7 @@
  * `-mr-2.5` pull so the visible circle sits on the padding edge. Android and
  * older iOS keep the plain ghost button.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { Keyboard, View } from 'react-native';
 
@@ -38,6 +39,7 @@ interface ProjectHeaderActionsProps {
 }
 
 export function ProjectHeaderActions({ onOpenMore, children }: ProjectHeaderActionsProps) {
+  const { t: uiText } = useTranslation();
   return (
     <View className="shrink flex-row items-center">
       {children}
@@ -51,7 +53,7 @@ export function ProjectHeaderActions({ onOpenMore, children }: ProjectHeaderActi
               Keyboard.dismiss();
               onOpenMore();
             }}
-            accessibilityLabel="Session actions"
+            accessibilityLabel={uiText('interface.sessionActions')}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
             <Icon as={DotsThreeIcon} size={HEADER_ICON_SIZE} className="text-foreground" />
           </Button>

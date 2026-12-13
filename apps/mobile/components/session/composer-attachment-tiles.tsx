@@ -15,6 +15,7 @@
  * tick re-renders one tile, and a keystroke in the composer re-renders none.
  */
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { ScrollView } from 'react-native';
 import type { PastedContent } from '@kortix/shared';
@@ -146,13 +147,14 @@ const PastedTextTile = React.memo(function PastedTextTile({
   onOpen?: (paste: PastedContent) => void;
   onRemove: (id: string) => void;
 }) {
+  const { t: uiText } = useTranslation();
   return (
     <RemovableAttachmentTile filename="pasted text" disabled={disabled} onRemove={() => onRemove(paste.id)}>
       <AttachmentTile
         filename="Pasted text"
         preview={paste.text}
         onPress={onOpen ? () => onOpen(paste) : undefined}
-        accessibilityLabel="Pasted text"
+        accessibilityLabel={uiText('interface.pastedText')}
       />
     </RemovableAttachmentTile>
   );

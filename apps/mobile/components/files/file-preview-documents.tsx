@@ -5,6 +5,7 @@
  * `FilePreview` dispatch in `./FilePreviewRenderers`.
  */
 
+import { useTranslation } from 'react-i18next';
 import React, { useState, useEffect, useRef } from 'react';
 import { useColorScheme } from 'nativewind';
 import { View, Image, ScrollView, Platform, useWindowDimensions } from 'react-native';
@@ -38,6 +39,7 @@ export function ImagePreview({
   onSourceError?: () => void;
   fileName: string;
 }) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const [isLoading, setIsLoading] = useState(!(source && initialRatio));
@@ -51,7 +53,7 @@ export function ImagePreview({
   const imageSource = source ?? (blobUrl ? { uri: blobUrl } : undefined);
   if (!imageSource) {
     return (
-      <PreviewStatus className="flex-1 items-center justify-center p-8" title="Loading image..." />
+      <PreviewStatus className="flex-1 items-center justify-center p-8" title={uiText('interface.loadingImage')} />
     );
   }
 
@@ -66,7 +68,7 @@ export function ImagePreview({
         <PreviewStatus
           className="items-center justify-center p-8"
           icon={<Icon as={AlertCircle} size={48} className="text-destructive mb-4" />}
-          title="Failed to load image"
+          title={uiText('interface.failedToLoadImage')}
         />
       ) : (
         <View className="items-center">
@@ -105,6 +107,7 @@ export function ImagePreview({
  * - Android: Uses pdf.js for rendering since Android WebView lacks native PDF support
  */
 export function PdfPreview({ blobUrl, fileName }: { blobUrl?: string; fileName: string }) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const [isLoading, setIsLoading] = useState(true);
@@ -180,7 +183,7 @@ export function PdfPreview({ blobUrl, fileName }: { blobUrl?: string; fileName: 
 
   if (!blobUrl) {
     return (
-      <PreviewStatus className="flex-1 items-center justify-center p-8" title="Loading PDF..." />
+      <PreviewStatus className="flex-1 items-center justify-center p-8" title={uiText('interface.loadingPDF')} />
     );
   }
 
@@ -189,7 +192,7 @@ export function PdfPreview({ blobUrl, fileName }: { blobUrl?: string; fileName: 
       <PreviewStatus
         className="flex-1 items-center justify-center"
         style={{ backgroundColor: isDark ? THEME.dark.background : THEME.light.background }}
-        title="Preparing PDF..."
+        title={uiText('interface.preparingPDF')}
       />
     );
   }
@@ -199,7 +202,7 @@ export function PdfPreview({ blobUrl, fileName }: { blobUrl?: string; fileName: 
       <PreviewStatus
         className="flex-1 items-center justify-center p-8"
         icon={<Icon as={AlertCircle} size={48} className="text-destructive mb-4" />}
-        title="Failed to load PDF"
+        title={uiText('interface.failedToLoadPDF')}
         detail="Try downloading the file instead"
       />
     );
@@ -219,7 +222,7 @@ export function PdfPreview({ blobUrl, fileName }: { blobUrl?: string; fileName: 
             <PreviewStatus
               className="absolute inset-0 items-center justify-center"
               style={{ backgroundColor: isDark ? THEME.dark.background : THEME.light.background }}
-              title="Rendering PDF..."
+              title={uiText('interface.renderingPDF')}
             />}
           onError={(e) => {
             log.error('WebView PDF error (Android):', e.nativeEvent);
@@ -242,7 +245,7 @@ export function PdfPreview({ blobUrl, fileName }: { blobUrl?: string; fileName: 
             <PreviewStatus
               className="absolute inset-0 items-center justify-center"
               style={{ backgroundColor: isDark ? THEME.dark.background : THEME.light.background }}
-              title="Rendering PDF..."
+              title={uiText('interface.renderingPDF')}
             />}
         onError={(e) => {
           log.error('WebView PDF error (iOS):', e.nativeEvent);
@@ -262,6 +265,7 @@ export function PdfPreview({ blobUrl, fileName }: { blobUrl?: string; fileName: 
  * Converts DOCX to HTML for rendering
  */
 export function DocxPreview({ blobUrl, fileName }: { blobUrl?: string; fileName: string }) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const [isLoading, setIsLoading] = useState(true);
@@ -302,7 +306,7 @@ export function DocxPreview({ blobUrl, fileName }: { blobUrl?: string; fileName:
 
   if (!blobUrl) {
     return (
-      <PreviewStatus className="flex-1 items-center justify-center p-8" title="Loading document..." />
+      <PreviewStatus className="flex-1 items-center justify-center p-8" title={uiText('interface.loadingDocument')} />
     );
   }
 
@@ -311,7 +315,7 @@ export function DocxPreview({ blobUrl, fileName }: { blobUrl?: string; fileName:
       <PreviewStatus
         className="flex-1 items-center justify-center"
         style={{ backgroundColor: isDark ? THEME.dark.background : THEME.light.background }}
-        title="Preparing document..."
+        title={uiText('interface.preparingDocument')}
       />
     );
   }
@@ -321,7 +325,7 @@ export function DocxPreview({ blobUrl, fileName }: { blobUrl?: string; fileName:
       <PreviewStatus
         className="flex-1 items-center justify-center p-8"
         icon={<Icon as={AlertCircle} size={48} className="text-destructive mb-4" />}
-        title="Failed to load document"
+        title={uiText('interface.failedToLoadDocument')}
         detail="Try downloading the file instead"
       />
     );
@@ -338,7 +342,7 @@ export function DocxPreview({ blobUrl, fileName }: { blobUrl?: string; fileName:
           <PreviewStatus
             className="absolute inset-0 items-center justify-center"
             style={{ backgroundColor: isDark ? THEME.dark.background : THEME.light.background }}
-            title="Rendering document..."
+            title={uiText('interface.renderingDocument')}
           />}
         onError={(e) => {
           log.error('[DocxPreview] WebView error:', e.nativeEvent);

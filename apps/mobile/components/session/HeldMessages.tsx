@@ -5,6 +5,7 @@
  * and Deny / Approve. Nothing renders while none waits.
  */
 
+import { useTranslation } from 'react-i18next';
 import { ScrollView, View } from 'react-native';
 import { peerHandleLabel } from '@kortix/shared';
 import { heldMessages, type PeerMessage } from '@kortix/sdk';
@@ -26,6 +27,7 @@ export interface HeldMessageCardProps {
 }
 
 export function HeldMessageCard({ message, pending, onApprove, onDeny }: HeldMessageCardProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const from = peerHandleLabel(message.from_handle);
   const name = from.replace(/^@/, '');
@@ -56,13 +58,13 @@ export function HeldMessageCard({ message, pending, onApprove, onDeny }: HeldMes
         </ScrollView>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: webSpace(2) }}>
           <Text numberOfLines={1} style={[TURN_TYPE.xs, { flex: 1, color: palette.mutedForeground }]}>
-            Needs your approval · expires after 5 minutes
+            {uiText('interface.needsYourApprovalExpiresAfter5Minutes')}
           </Text>
           <Button variant="secondary" size="sm" disabled={pending !== null} onPress={onDeny} accessibilityLabel={`Deny the message from ${from}`}>
-            <Text>Deny</Text>
+            <Text>{uiText('interface.deny')}</Text>
           </Button>
           <Button size="sm" disabled={pending !== null} onPress={onApprove} accessibilityLabel={`Approve the message from ${from}`}>
-            <Text>Approve</Text>
+            <Text>{uiText('interface.approve')}</Text>
           </Button>
         </View>
       </View>
@@ -83,6 +85,7 @@ export function HeldMessages({
   sessionId: string | null | undefined;
   live?: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const toast = useToast();
   const { data, approve, deny } = usePeerMessages(projectId, sessionId, 'in', { live });
   const held = heldMessages(data);
@@ -92,7 +95,7 @@ export function HeldMessages({
   const fail = (message: string) => (error: unknown) =>
     toast.error(message, { description: error instanceof Error ? error.message : undefined });
   return (
-    <View testID="held-messages" accessibilityLabel="Messages waiting for you" style={{ gap: webSpace(1.5), marginTop: webSpace(4) }}>
+    <View testID="held-messages" accessibilityLabel={uiText('interface.messagesWaitingForYou')} style={{ gap: webSpace(1.5), marginTop: webSpace(4) }}>
       {held.map((message) => (
         <HeldMessageCard
           key={message.id}

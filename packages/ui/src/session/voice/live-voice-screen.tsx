@@ -20,6 +20,7 @@ import {
 } from '@phosphor-icons/react';
 import { useEffect, useState } from 'react';
 import { AgentMark, agentDisplayName } from '../../internal/components/agent-mark';
+import { useLocale } from '../../i18n';
 import { cn } from '../../lib/utils';
 import { Button } from '../../primitives/button';
 import { callTime } from './call-ring';
@@ -112,10 +113,7 @@ export function LiveVoiceScreen({ projectId, sessionId, agent, onClose }: LiveVo
   const [orbSize, setOrbSize] = useState<number>(() => computeResponsiveOrbSize());
   const isDark =
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true;
-  const docIsAr =
-    typeof document !== 'undefined' &&
-    (document.documentElement.dir === 'rtl' || document.documentElement.lang.toLowerCase().startsWith('ar'));
-  const uiAr = docIsAr || voice.language === 'ar';
+  const uiAr = useLocale() === 'ar' || voice.language === 'ar';
 
   useEffect(() => {
     const onResize = () => setOrbSize(computeResponsiveOrbSize());

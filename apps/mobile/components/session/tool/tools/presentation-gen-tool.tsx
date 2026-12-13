@@ -14,6 +14,7 @@
  * so the open control opens the in-app Browser tab (web opens a new tab).
  */
 
+import { useTranslation } from 'react-i18next';
 import { useContext, useMemo } from 'react';
 import { View } from 'react-native';
 import { parsePresentationOutput } from '@kortix/sdk';
@@ -62,6 +63,7 @@ function SuccessLine({ children, trailing }: { children: string; trailing?: stri
 }
 
 export function PresentationGenTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { chain } = useToolRowVariant();
   const input = partInput(call);
@@ -127,7 +129,7 @@ export function PresentationGenTool({ call, defaultOpen, forceOpen, locked }: To
               size="icon"
               disabled={!viewer.navigationEnabled}
               onPress={viewer.openInBrowser}
-              accessibilityLabel="Open presentation viewer"
+              accessibilityLabel={uiText('interface.openPresentationViewer')}
             >
               <Icon as={ArrowSquareOutIcon} size={TURN_SPACE.statusIcon} color={palette.muted60} />
             </Button>
@@ -161,7 +163,7 @@ export function PresentationGenTool({ call, defaultOpen, forceOpen, locked }: To
           {(action === 'preview' || action === 'serve') && parsed.viewer_url ? (
             <InlineServicePreview
               url={parsed.viewer_url}
-              label={`Presentation: ${parsed.presentation_name || presentationName || 'Viewer'}`}
+              label={`Presentation: ${parsed.presentation_name || presentationName || uiText('interface.viewer')}`}
             />
           ) : null}
 

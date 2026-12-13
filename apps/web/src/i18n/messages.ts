@@ -25,6 +25,7 @@ const LOADERS: Record<Locale, () => Promise<{ default: unknown }>> = {
   pt: () => import('../../translations/pt.json'),
   fr: () => import('../../translations/fr.json'),
   es: () => import('../../translations/es.json'),
+  ar: () => import('../../translations/ar.json'),
   sr: () => import('../../translations/sr.json'),
 };
 

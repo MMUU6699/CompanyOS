@@ -143,7 +143,7 @@ export function EmojiPicker({
           }
         </Frimousse.ActiveEmoji>
         <Hint label="Change skin tone" side="top">
-          <Frimousse.SkinToneSelector className="hover:bg-muted ml-auto flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-base transition-[background-color,scale] duration-fast active:scale-[0.96]" />
+          <Frimousse.SkinToneSelector className="hover:bg-muted ms-auto flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-base transition-[background-color,scale] duration-fast active:scale-[0.96]" />
         </Hint>
       </div>
     </Frimousse.Root>

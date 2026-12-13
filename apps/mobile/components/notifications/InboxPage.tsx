@@ -13,6 +13,7 @@
  *           view (useCoveringRoute); another project replaces this one.
  */
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { RefreshControl, View } from 'react-native';
 import { useColorScheme } from 'nativewind';
@@ -45,6 +46,13 @@ function UnreadDot({ unread }: { unread: boolean }) {
 }
 
 export function InboxPage() {
+  const { t: uiText, i18n } = useTranslation();
+  const copy = {
+    kind: (kind: string) => uiText(`notifications.kind.${kind}`, uiText('notifications.unknown')),
+    untitled: uiText('interface.newSession'),
+    unread: uiText('notifications.unread'),
+    locale: i18n.language,
+  };
   const { openDrawer, isDrawerOpen } = useProjectRoute();
   // A session opened from the drawer or from a row replaces this page with the view.
   useCoveringRoute();
@@ -67,7 +75,7 @@ export function InboxPage() {
 
   const markAllRead = () => {
     haptics.tap();
-    inbox.markAllRead().catch(() => toast.error('Unable to mark notifications as read. Try again.'));
+    inbox.markAllRead().catch(() => toast.error(uiText('interface.unableToMarkNotificationsAsReadTryAgain')));
   };
 
   const open = (row: InboxNotification) => {
@@ -85,12 +93,12 @@ export function InboxPage() {
   return (
     <View className="flex-1 bg-background">
       <SettingsHeader
-        title="Notifications"
+        title={uiText('notifications.title')}
         onOpenMenu={openDrawer}
         right={
           inbox.unreadCount > 0 ? (
             <Button variant="ghost" size="sm" className="rounded-full" onPress={markAllRead}>
-              <Text>Mark all as read</Text>
+              <Text>{uiText('interface.markAllAsRead')}</Text>
             </Button>
           ) : null
         }
@@ -109,13 +117,13 @@ export function InboxPage() {
               <SettingsRow
                 key={row.id}
                 leading={<UnreadDot unread={!row.read} />}
-                label={inboxRowTitle(row)}
-                description={inboxRowDetail(row)}
-                value={shortRelative(Date.parse(row.created_at), now)}
+                label={inboxRowTitle(row, copy)}
+                description={inboxRowDetail(row, copy)}
+                value={shortRelative(Date.parse(row.created_at), now, copy.locale)}
                 right={null}
                 onPress={() => open(row)}
-                accessibilityLabel={inboxRowLabel(row, now)}
-                accessibilityHint={row.session_id ? 'Opens the session' : 'Opens the workspace'}
+                accessibilityLabel={inboxRowLabel(row, now, copy)}
+                accessibilityHint={row.session_id ? uiText('interface.opensTheSession') : uiText('interface.opensTheWorkspace')}
               />
             ))}
           </SettingsGroup>
@@ -128,15 +136,15 @@ export function InboxPage() {
           ) : inbox.isError ? (
             <>
               <Text variant="muted" className="text-center">
-                Unable to load notifications.
+                {uiText('interface.unableToLoadNotifications')}
               </Text>
               <Button variant="secondary" size="sm" className="rounded-full" onPress={() => void refetch()}>
-                <Text>Try again</Text>
+                <Text>{uiText('common.retry')}</Text>
               </Button>
             </>
           ) : (
             <Text variant="muted" className="text-center">
-              No notifications yet
+              {uiText('interface.noNotificationsYet')}
             </Text>
           )}
         </View>

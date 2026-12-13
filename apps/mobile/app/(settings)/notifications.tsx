@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { Linking, View } from 'react-native';
 import { hiddenNotificationKinds, INBOX_NOTIFICATION_KINDS, type InboxNotificationKind } from '@kortix/sdk';
@@ -63,6 +64,7 @@ const KIND_ICON: Record<InboxNotificationKind, AppIcon> = {
  * plumbing, not a setting.
  */
 export default function NotificationsScreen() {
+  const { t: uiText } = useTranslation();
   const preferences = useNotificationStore((s) => s.preferences);
   const setPreference = useNotificationStore((s) => s.setPreference);
   const toggleEnabled = useNotificationStore((s) => s.toggleEnabled);
@@ -96,9 +98,9 @@ export default function NotificationsScreen() {
       haptics.selection();
       const deviceKey = DEVICE_KIND_SWITCH[kind];
       if (deviceKey) setPreference(deviceKey, push);
-      update({ kinds: { [kind]: { push } } }).catch(() => toast.error('Unable to save the setting. Try again.'));
+      update({ kinds: { [kind]: { push } } }).catch(() => toast.error(uiText('interface.unableToSaveTheSettingTryAgain')));
     },
-    [setPreference, update, toast]
+    [uiText, setPreference, update, toast]
   );
 
   const kinds = record.data?.kinds;
@@ -118,7 +120,7 @@ export default function NotificationsScreen() {
 
       {preferences.enabled &&
         (kinds ? (
-          <SettingsGroup title="Push">
+          <SettingsGroup title={uiText('interface.push')}>
             {INBOX_NOTIFICATION_KINDS.filter((kind) => !hiddenKinds.includes(kind)).map((kind) => {
               const deviceKey = DEVICE_KIND_SWITCH[kind];
               const checked = (kinds[kind]?.push ?? true) && (!deviceKey || preferences[deviceKey]);
@@ -126,12 +128,12 @@ export default function NotificationsScreen() {
                 <SettingsRow
                   key={kind}
                   icon={KIND_ICON[kind]}
-                  label={KIND_LABEL[kind]}
+                  label={uiText(`notifications.kind.${kind}`, KIND_LABEL[kind])}
                   right={
                     <Switch
                       checked={checked}
                       onCheckedChange={(push) => handleTogglePush(kind, push)}
-                      accessibilityLabel={KIND_LABEL[kind]}
+                      accessibilityLabel={uiText(`notifications.kind.${kind}`, KIND_LABEL[kind])}
                     />
                   }
                 />
@@ -143,10 +145,10 @@ export default function NotificationsScreen() {
             {record.isError ? (
               <>
                 <Text variant="muted" className="text-center">
-                  Unable to load your push settings.
+                  {uiText('interface.unableToLoadYourPushSettings')}
                 </Text>
                 <Button variant="secondary" size="sm" className="rounded-full" onPress={() => void record.refetch()}>
-                  <Text>Try again</Text>
+                  <Text>{uiText('common.retry')}</Text>
                 </Button>
               </>
             ) : (
@@ -155,8 +157,8 @@ export default function NotificationsScreen() {
           </View>
         ))}
 
-      <SettingsGroup title="This device">
-        <SettingsRow icon={SlidersHorizontalIcon} label="Device settings" external onPress={openDeviceSettings} />
+      <SettingsGroup title={uiText('interface.thisDevice')}>
+        <SettingsRow icon={SlidersHorizontalIcon} label={uiText('interface.deviceSettings')} external onPress={openDeviceSettings} />
       </SettingsGroup>
     </SettingsPage>
   );
@@ -174,17 +176,18 @@ function GeneralRows({
   onToggleEnabled: () => void;
   onTogglePlaySound: (playSound: boolean) => void;
 }) {
+  const { t: uiText } = useTranslation();
   return (
-    <SettingsGroup title="General">
+    <SettingsGroup title={uiText('interface.general')}>
       <SettingsRow
         icon={BellIcon}
-        label="Notifications"
+        label={uiText('notifications.title')}
         right={<Switch checked={preferences.enabled} onCheckedChange={onToggleEnabled} />}
       />
       {preferences.enabled && (
         <SettingsRow
           icon={SpeakerHighIcon}
-          label="Play sound"
+          label={uiText('interface.playSound')}
           right={<Switch checked={preferences.playSound} onCheckedChange={onTogglePlaySound} />}
         />
       )}

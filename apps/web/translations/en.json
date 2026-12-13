@@ -557,7 +557,16 @@
         "members": "{count, plural, one {# member} other {# members}}",
         "nothing": "No workspace is deleted or left with your account.",
         "blockersTitle": "Hand these over first"
-      }
+      },
+      "cloudComputer": "Cloud computer",
+      "daytonaConnected": "Daytona workspace connected",
+      "connected": "Connected (Daytona)",
+      "reconnectRequired": "Reconnect required",
+      "notConnected": "Not connected",
+      "checking": "Checking…",
+      "daytonaWorkspace": "Your private Daytona workspace ({region}).",
+      "daytonaDescription": "Connect your personal Daytona workspace to run private cloud sandboxes.",
+      "reconnectDaytona": "Reconnect Daytona"
     },
     "security": {
       "twoFactorTitle": "Two-factor authentication",
@@ -21490,7 +21499,17 @@
       "textf543a9f99ce7": "Action Bar",
       "textca4067071fcf": "Selection",
       "text4cea356a17a1": "Unsaved edits",
-      "text2358f7b37c07": "The floating bar for a temporary mode: a selection, unsaved edits, a pending paste. A title, a muted description, actions with key hints, and a close button."
+      "text2358f7b37c07": "The floating bar for a temporary mode: a selection, unsaved edits, a pending paste. A title, a muted description, actions with key hints, and a close button.",
+      "openDaytona": "Open Daytona dashboard",
+      "switchDaytona": "Switch Daytona account",
+      "reconnectDaytona": "Reconnect Daytona",
+      "newDaytona": "New user? Connect Daytona first (Step 1)",
+      "daytonaSuspended": "Daytona workspace suspended",
+      "connectDaytona": "Connect Daytona",
+      "daytonaRegion": "Daytona region required",
+      "daytonaEmail": "Verify your Daytona email",
+      "cloudImageUnavailable": "Cloud computer image unavailable",
+      "cloudStartFailed": "The sandbox provider could not start this session. Try again."
     },
     "publicShareConfirm": {
       "title": "Create a public link?",
@@ -23225,7 +23244,10 @@
     "googlePlay": "Google Play",
     "scanTitle": "Scan to get the app",
     "scanDescription": "Point your phone's camera at the code. It opens the App Store or Google Play.",
-    "qrLabel": "QR code for the Kortix mobile app"
+    "qrLabel": "QR code for the Kortix mobile app",
+    "downloadHint": "Point your phone's camera at the code to open mobile downloads.",
+    "downloadApk": "Download APK",
+    "comingSoon": "Coming Soon"
   },
   "capture": {
     "authorize": {

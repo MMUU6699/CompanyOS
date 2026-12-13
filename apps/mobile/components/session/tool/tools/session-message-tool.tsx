@@ -5,6 +5,7 @@
  * 500 characters in an `OutputBlock` (`px-3 py-2`).
  */
 
+import { useTranslation } from 'react-i18next';
 import { useMemo } from 'react';
 import { View } from 'react-native';
 import { ChatCircleIcon } from '@/lib/icons';
@@ -18,6 +19,7 @@ import { TURN_SPACE } from '../shared/styles';
 import type { ToolProps } from '../shared/types';
 
 export function SessionMessageTool({ call, forceOpen }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const input = partInput(call);
   const status = partStatus(call);
   const sessionId = (input.session_id as string) || '';
@@ -28,13 +30,13 @@ export function SessionMessageTool({ call, forceOpen }: ToolProps) {
     <BasicTool
       disclosureId={disclosureKey('tool', call.id)}
       icon={ChatCircleIcon}
-      trigger={{ title: 'Messaged a session', subtitle: shortSessionId(sessionId), args }}
+      trigger={{ title: uiText('interface.messagedASession'), subtitle: shortSessionId(sessionId), args }}
       defaultOpen={false}
       forceOpen={forceOpen}
     >
       {message ? (
         <View style={{ paddingHorizontal: TURN_SPACE.cardPad, paddingVertical: webSpace(2) }}>
-          <ToolSection label="Message">
+          <ToolSection label={uiText('interface.message')}>
             <OutputBlock text={message.slice(0, 500)} />
           </ToolSection>
         </View>

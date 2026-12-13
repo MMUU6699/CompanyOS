@@ -1629,3 +1629,23 @@ html {
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
 }
+
+/* Match the selected UI language even when the operating system is LTR. */
+@layer base {
+  html[lang='ar'] {
+    letter-spacing: normal;
+  }
+
+  html[dir='rtl'] :where(pre, code, kbd, samp, .monaco-editor, .cm-editor, .xterm,
+    input[type='email'], input[type='tel'], input[type='url'], input[type='number'],
+    input[autocomplete='one-time-code']) {
+    direction: ltr;
+    unicode-bidi: isolate;
+    text-align: left;
+  }
+
+  html[dir='rtl'] :where(textarea, [contenteditable='true'], [data-streamdown='paragraph']):not([dir]) {
+    unicode-bidi: plaintext;
+    text-align: start;
+  }
+}

@@ -737,7 +737,16 @@
         "members": "{count, plural, one {# Mitglied} other {# Mitglieder}}",
         "nothing": "Mit deinem Konto wird kein Workspace gelöscht oder verlassen.",
         "blockersTitle": "Übergib diese zuerst"
-      }
+      },
+      "cloudComputer": "Cloud-Computer",
+      "daytonaConnected": "Daytona-Arbeitsbereich verbunden",
+      "connected": "Verbunden (Daytona)",
+      "reconnectRequired": "Erneute Verbindung erforderlich",
+      "notConnected": "Nicht verbunden",
+      "checking": "Wird geprüft…",
+      "daytonaWorkspace": "Dein privater Daytona-Arbeitsbereich ({region}).",
+      "daytonaDescription": "Verbinde deinen Daytona-Arbeitsbereich für private Cloud-Sandboxes.",
+      "reconnectDaytona": "Daytona erneut verbinden"
     },
     "security": {
       "twoFactorTitle": "Zwei-Faktor-Authentifizierung",
@@ -21445,7 +21454,17 @@
       "textf543a9f99ce7": "Aktionsleiste",
       "textca4067071fcf": "Auswahl",
       "text4cea356a17a1": "Ungespeicherte Änderungen",
-      "text2358f7b37c07": "Die schwebende Leiste für einen vorübergehenden Modus: eine Auswahl, ungespeicherte Änderungen, ein ausstehendes Einfügen. Ein Titel, eine gedämpfte Beschreibung, Aktionen mit Tastenhinweisen und eine Schließen-Schaltfläche."
+      "text2358f7b37c07": "Die schwebende Leiste für einen vorübergehenden Modus: eine Auswahl, ungespeicherte Änderungen, ein ausstehendes Einfügen. Ein Titel, eine gedämpfte Beschreibung, Aktionen mit Tastenhinweisen und eine Schließen-Schaltfläche.",
+      "openDaytona": "Daytona-Dashboard öffnen",
+      "switchDaytona": "Daytona-Konto wechseln",
+      "reconnectDaytona": "Daytona erneut verbinden",
+      "newDaytona": "Neu hier? Zuerst Daytona verbinden (Schritt 1)",
+      "daytonaSuspended": "Daytona-Arbeitsbereich gesperrt",
+      "connectDaytona": "Daytona verbinden",
+      "daytonaRegion": "Daytona-Region erforderlich",
+      "daytonaEmail": "Bestätige deine Daytona-E-Mail-Adresse",
+      "cloudImageUnavailable": "Cloud-Computer-Image nicht verfügbar",
+      "cloudStartFailed": "Der Sandbox-Anbieter konnte diese Sitzung nicht starten. Versuche es erneut."
     },
     "publicShareConfirm": {
       "title": "Öffentlichen Link erstellen?",
@@ -23225,7 +23244,10 @@
     "googlePlay": "Google Play",
     "scanTitle": "Scannen und App laden",
     "scanDescription": "Richte die Kamera deines Handys auf den Code. Er öffnet den App Store oder Google Play.",
-    "qrLabel": "QR-Code für die Kortix-App"
+    "qrLabel": "QR-Code für die Kortix-App",
+    "downloadHint": "Scanne den Code mit deinem Smartphone, um die mobilen Downloads zu öffnen.",
+    "downloadApk": "APK herunterladen",
+    "comingSoon": "Demnächst"
   },
   "capture": {
     "authorize": {

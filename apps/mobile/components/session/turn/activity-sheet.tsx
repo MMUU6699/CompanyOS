@@ -19,6 +19,7 @@
  * permission prompt on one of its calls and for any tab navigation.
  */
 
+import { useTranslation } from 'react-i18next';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, View } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -122,6 +123,7 @@ function TimelineEntry({
   next?: ActivitySheetEntry;
   onOpen: (key: string) => void;
 }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   // The row layout lives on a plain View. NativeWind's css-interop drops a
   // function `style` on `Pressable`, which stacked the marker above the title
@@ -129,7 +131,7 @@ function TimelineEntry({
   return (
     <Pressable
       accessibilityRole={entry.openable ? 'button' : undefined}
-      accessibilityHint={entry.openable ? 'Opens the details' : undefined}
+      accessibilityHint={entry.openable ? uiText('interface.opensTheDetails') : undefined}
       disabled={!entry.openable}
       onPress={() => onOpen(entry.key)}
       className="active:opacity-60"
@@ -220,6 +222,7 @@ function ActivitySheetImpl({
   dismissRequested,
   onDismiss,
 }: ActivitySheetProps) {
+  const { t: uiText } = useTranslation();
   const ref = useRef<BottomSheetModal>(null);
   // A Connect tapped inside this sheet: held until the sheet has dismissed.
   const pendingConnectRef = useRef<ConnectorHandoffRequest | null>(null);
@@ -302,7 +305,7 @@ function ActivitySheetImpl({
           </Animated.View>
         ) : (
           <Animated.View key="list" entering={returning ? POP_IN : undefined} style={{ flex: 1 }}>
-            <ActivitySheetHeader title="Activity" onClose={close} />
+            <ActivitySheetHeader title={uiText('interface.activity')} onClose={close} />
             <SheetScrollView contentContainerStyle={contentStyle}>
               {entries.map((entry, index) => (
                 // Parallel calls run together: only the last running entry sweeps.

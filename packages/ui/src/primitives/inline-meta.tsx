@@ -71,7 +71,7 @@ export function InlineMetaHint({
             if (event.detail === 0) setOpen(true);
           }}
           aria-expanded={open}
-          className="hover:text-foreground focus-visible:ring-ring rounded-sm text-left focus-visible:ring-2 focus-visible:outline-none"
+          className="hover:text-foreground focus-visible:ring-ring rounded-sm text-start focus-visible:ring-2 focus-visible:outline-none"
         >
           {label}
         </button>

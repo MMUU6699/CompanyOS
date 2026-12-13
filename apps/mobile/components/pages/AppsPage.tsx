@@ -17,6 +17,7 @@
  * next pull to refresh.
  */
 
+import { useTranslation } from 'react-i18next';
 import { type App, createAppAccessSession, listApps } from '@kortix/sdk';
 import { useAppAccess } from '@kortix/sdk/react';
 import { useQuery } from '@tanstack/react-query';
@@ -67,6 +68,7 @@ const VIEWABILITY = { itemVisiblePercentThreshold: 10 };
 const previewKey = (app: App) => `${app.app_id}:${app.active_deployment_id ?? 'none'}`;
 
 export function AppsPage({ page, projectId, onOpenDrawer }: AppsPageProps) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const bgColor = colorScheme === 'dark' ? THEME.dark.background : THEME.light.background;
   const toast = useToast();
@@ -129,12 +131,12 @@ export function AppsPage({ page, projectId, onOpenDrawer }: AppsPageProps) {
               ? openError.message
               : openError instanceof Error
                 ? openError.message
-                : 'Could not open this app',
+                : uiText('interface.couldNotOpenThisApp'),
           );
         })
         .finally(() => setBrowsing(false));
     },
-    [projectId, toast],
+    [uiText, projectId, toast],
   );
 
   return (
@@ -142,18 +144,18 @@ export function AppsPage({ page, projectId, onOpenDrawer }: AppsPageProps) {
       <PageHeader title={page.label} onOpenDrawer={onOpenDrawer} />
 
       <PageContent>
-        {bottomSearch ? null : <SearchListHeader value={search} onChangeText={setSearch} placeholder="Search apps" />}
+        {bottomSearch ? null : <SearchListHeader value={search} onChangeText={setSearch} placeholder={uiText('interface.searchApps')} />}
 
         <PageList<App>
           isLoading={isLoading}
           errorMessage={
             isError && apps.length === 0
-              ? ((error as Error)?.message ?? 'Unable to load apps')
+              ? ((error as Error)?.message ?? uiText('interface.unableToLoadApps'))
               : null
           }
           onRetry={() => void refetch()}
           onRefresh={refresh}
-          emptyLabel={apps.length === 0 ? 'No apps yet' : filtered.length === 0 ? noResultsLabel(search) : null}
+          emptyLabel={apps.length === 0 ? uiText('interface.noAppsYet') : filtered.length === 0 ? noResultsLabel(search) : null}
           header={<View className="h-1" />}
           bottomInset={bottomSearch ? bottomInset : undefined}
           data={filtered}
@@ -175,7 +177,7 @@ export function AppsPage({ page, projectId, onOpenDrawer }: AppsPageProps) {
         />
       </PageContent>
 
-      <BottomSearchBar value={search} onChangeText={setSearch} placeholder="Search apps" fieldAtRest background={bgColor} />
+      <BottomSearchBar value={search} onChangeText={setSearch} placeholder={uiText('interface.searchApps')} fieldAtRest background={bgColor} />
     </View>
   );
 }

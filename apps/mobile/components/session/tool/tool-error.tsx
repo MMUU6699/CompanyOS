@@ -15,6 +15,7 @@
  * sections). Such errors render through the plain branch.
  */
 
+import { useTranslation } from 'react-i18next';
 import { memo, useMemo } from 'react';
 import { View } from 'react-native';
 import { PressableSurface } from '@/components/kortix/pressable-surface';
@@ -33,6 +34,7 @@ function ValidationErrorCard({ errorType, toolName, validationIssues }: {
   toolName?: string;
   validationIssues: ValidationIssue[];
 }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   return (
     // The seam rides on the call site: `ToolResultCard` gates it on the inline
@@ -51,7 +53,7 @@ function ValidationErrorCard({ errorType, toolName, validationIssues }: {
       >
         <ProhibitIcon size={TURN_SPACE.caret} color={palette.muted70} />
         <Text variant="small" style={[TURN_TYPE.xs, { fontFamily: FONT_MEDIUM, color: palette.mutedForeground }]}>
-          {errorType || 'Error'}
+          {errorType || uiText('common.error')}
         </Text>
         {toolName ? (
           <Text variant="muted"
@@ -88,7 +90,7 @@ function ValidationErrorCard({ errorType, toolName, validationIssues }: {
             {issue.values && issue.values.length > 0 ? (
               <View style={{ marginLeft: webSpace(5.5) }}>
                 <Text variant="muted" style={[TURN_TYPE.xs, { marginBottom: webSpace(1), color: palette.muted50 }]}>
-                  Expected one of:
+                  {uiText('interface.expectedOneOf')}
                 </Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: webSpace(1) }}>
                   {issue.values.map((value, i) => (
@@ -116,6 +118,7 @@ function ToolErrorImpl({
   /** Keys the stack-trace toggle in the disclosure store so it survives list recycling. */
   partId?: string;
 }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { summary, traceback, errorType, validationIssues } = useMemo(
     () => parseErrorContent(error),
@@ -163,7 +166,7 @@ function ToolErrorImpl({
           >
             <DisclosureCaret open={showTrace} color={palette.muted60} />
             <Text variant="small" style={[TURN_TYPE.xs, { fontFamily: FONT_MEDIUM, color: palette.muted60 }]}>
-              Stack trace
+              {uiText('interface.stackTrace')}
             </Text>
           </PressableSurface>
           {showTrace ? (

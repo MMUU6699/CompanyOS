@@ -40,34 +40,41 @@ export const KIND_LABEL: Record<InboxNotificationKind, string> = {
 /** A kind a newer server sends that this app does not know yet. */
 const UNKNOWN_KIND_LABEL = 'Notification';
 
-function kindLabel(kind: InboxNotificationKind): string {
-  return KIND_LABEL[kind] ?? UNKNOWN_KIND_LABEL;
+interface InboxCopy {
+  kind: (kind: InboxNotificationKind) => string;
+  untitled: string;
+  unread: string;
+  locale: string;
+}
+
+function kindLabel(kind: InboxNotificationKind, copy?: InboxCopy): string {
+  return copy?.kind(kind) ?? KIND_LABEL[kind] ?? UNKNOWN_KIND_LABEL;
 }
 
 /** The row's title: the session or automation name, else the session's untitled label or the trigger. */
-export function inboxRowTitle(row: InboxNotification): string {
+export function inboxRowTitle(row: InboxNotification, copy?: InboxCopy): string {
   const title = row.title.trim();
   if (title) return title;
-  return row.session_id || !row.trigger_slug ? UNTITLED_SESSION_LABEL : row.trigger_slug;
+  return row.session_id || !row.trigger_slug ? (copy?.untitled ?? UNTITLED_SESSION_LABEL) : row.trigger_slug;
 }
 
 /** The muted line under the title: the kind, then the project ("Question · Website"). */
-export function inboxRowDetail(row: InboxNotification): string {
-  const kind = kindLabel(row.kind);
+export function inboxRowDetail(row: InboxNotification, copy?: InboxCopy): string {
+  const kind = kindLabel(row.kind, copy);
   return row.project_name ? `${kind} · ${row.project_name}` : kind;
 }
 
 /** The row's spoken label: "Question, Fix the login page, Website, 5 minutes ago, unread". */
-export function inboxRowLabel(row: InboxNotification, now: number): string {
+export function inboxRowLabel(row: InboxNotification, now: number, copy?: InboxCopy): string {
   return [
-    kindLabel(row.kind),
-    inboxRowTitle(row),
+    kindLabel(row.kind, copy),
+    inboxRowTitle(row, copy),
     row.project_name,
-    spokenRelative(Date.parse(row.created_at), now),
-    row.read ? null : 'unread',
+    spokenRelative(Date.parse(row.created_at), now, copy?.locale),
+    row.read ? null : (copy?.unread ?? 'unread'),
   ]
     .filter(Boolean)
-    .join(', ');
+    .join(copy?.locale === 'ar' ? '، ' : ', ');
 }
 
 /** Where a row opens: its session, else its project (an automation alert), else nowhere. */

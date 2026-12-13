@@ -12,6 +12,7 @@
  *   `mt-1.5` seam, the row indent and the capped scrollable body around it.
  */
 
+import { useTranslation } from 'react-i18next';
 import {
   createContext,
   isValidElement,
@@ -128,6 +129,7 @@ export function useToolCardPad(): number {
 }
 
 export function ToolCopyButton({ text }: { text: string }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -147,7 +149,7 @@ export function ToolCopyButton({ text }: { text: string }) {
     <Button
       variant="ghost"
       size="icon"
-      accessibilityLabel={copied ? 'Copied' : 'Copy output'}
+      accessibilityLabel={copied ? uiText('interface.copied') : uiText('interface.copyOutput')}
       onPress={onPress}
       style={{ position: 'absolute', top: TURN_SPACE.copyInset, right: TURN_SPACE.copyInset, zIndex: 10 }}
     >

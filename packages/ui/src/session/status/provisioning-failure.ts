@@ -26,25 +26,25 @@ export function provisioningFailurePresentation(
       : undefined;
   const message =
     (typeof metadata.errorMessage === 'string' && metadata.errorMessage) ||
-    'The sandbox provider could not start this session. Try again.';
+    tI18nComplete.raw('cloudStartFailed');
 
   if (code === 'DAYTONA_ORG_SUSPENDED') {
-    return { title: 'Daytona workspace suspended', message, retryable: false, code };
+    return { title: tI18nComplete.raw('daytonaSuspended'), message, retryable: false, code };
   }
   if (code === 'DAYTONA_RECONNECT_REQUIRED') {
-    return { title: 'Reconnect Daytona', message, retryable: false, code };
+    return { title: tI18nComplete.raw('reconnectDaytona'), message, retryable: false, code };
   }
   if (code === 'DAYTONA_NOT_CONNECTED') {
-    return { title: 'Connect Daytona', message, retryable: false, code };
+    return { title: tI18nComplete.raw('connectDaytona'), message, retryable: false, code };
   }
   if (code === 'DAYTONA_REGION_REQUIRED') {
-    return { title: 'Daytona region required', message, retryable: false, code };
+    return { title: tI18nComplete.raw('daytonaRegion'), message, retryable: false, code };
   }
   if (code === 'DAYTONA_EMAIL_UNVERIFIED') {
-    return { title: 'Verify your Daytona email', message, retryable: false, code };
+    return { title: tI18nComplete.raw('daytonaEmail'), message, retryable: false, code };
   }
   if (code === 'DAYTONA_SNAPSHOT_FAILED' || code === 'DAYTONA_SNAPSHOT_CONFIG_INVALID') {
-    return { title: 'Cloud computer image unavailable', message, retryable: false, code };
+    return { title: tI18nComplete.raw('cloudImageUnavailable'), message, retryable: false, code };
   }
 
   if (category === 'provider-capacity') {

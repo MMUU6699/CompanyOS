@@ -8,6 +8,7 @@
  * detail / shared & personal value forms, design-system typography + colors.
  */
 
+import { useTranslation } from 'react-i18next';
 import React, { useMemo, useState } from 'react';
 import {
   View,
@@ -147,6 +148,7 @@ function SharingField({
   onChange: (v: ConnectorSharing) => void;
   isDark: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const theme = useThemeColors();
   const access = useProjectAccess(value.mode === 'members' ? projectId : null);
   const fg = isDark ? THEME.dark.foreground : THEME.light.foreground;
@@ -195,7 +197,7 @@ function SharingField({
           {access.isLoading ? (
             <View style={{ padding: 18, alignItems: 'center' }}><KortixLoader size="small" /></View>
           ) : members.length === 0 ? (
-            <View style={{ padding: 18, alignItems: 'center' }}><Text style={{ fontSize: 13, color: muted }}>No members.</Text></View>
+            <View style={{ padding: 18, alignItems: 'center' }}><Text style={{ fontSize: 13, color: muted }}>{uiText('interface.noMembers')}</Text></View>
           ) : (
             members.map((m, i) => {
               const on = selectedSet.has(m.user_id);
@@ -247,6 +249,7 @@ function SharedSecretForm({
   pushed?: boolean;
   isDark: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const theme = useThemeColors();
   const insets = useSafeAreaInsets();
   const upsert = useUpsertProjectSecret(projectId);
@@ -273,54 +276,54 @@ function SharedSecretForm({
       { name, ...(value.trim() ? { value } : {}), sharing },
       {
         onSuccess: onClose,
-        onError: (err: any) => toast.error('Unable to save the secret', { description: err?.message || 'Try again.' }),
+        onError: (err: any) => toast.error(uiText('interface.unableToSaveTheSecret'), { description: err?.message || uiText('interface.tryAgain') }),
       },
     );
   };
 
   return (
     <View style={{ flex: 1 }}>
-      <SheetTitleRow title={nameEditable ? 'Add a secret' : configured ? 'Edit shared value' : 'Set shared value'} onClose={() => { haptics.tap(); onClose(); }} leading={pushed ? <SheetBackButton onPress={() => { haptics.tap(); onClose(); }} /> : undefined} />
+      <SheetTitleRow title={nameEditable ? uiText('interface.addASecret') : configured ? uiText('interface.editSharedValue') : uiText('interface.setSharedValue')} onClose={() => { haptics.tap(); onClose(); }} leading={pushed ? <SheetBackButton onPress={() => { haptics.tap(); onClose(); }} /> : undefined} />
 
       <SheetScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 16, gap: 8 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        <Label>Name</Label>
+        <Label>{uiText('settings.name')}</Label>
         <SheetTextInput mono
           value={name}
           onChangeText={(t) => setName(sanitizeName(t))}
           editable={nameEditable}
-          placeholder="STRIPE_API_KEY"
+          placeholder={uiText('interface.stripeAPIKEY')}
           autoCapitalize="characters"
           autoCorrect={false}
           style={FIELD_STYLE}
         />
         {nameEditable && name.length > 0 && !nameValid && (
           <Text style={{ fontSize: 12, color: (isDark ? THEME.dark.destructive : THEME.light.destructive), marginBottom: 8 }}>
-            Use A–Z, 0–9 and _, starting with a letter. KORTIX_ is reserved.
+            {uiText('interface.useAZ09AndStartingWith')}
           </Text>
         )}
 
         <Label>
-          {configured ? 'New value' : 'Value'}
+          {configured ? uiText('interface.newValue') : uiText('interface.value')}
         </Label>
         <SheetTextInput
           value={value}
           onChangeText={setValue}
-          placeholder={configured ? 'Leave blank to keep current' : 'Paste the secret value…'}
+          placeholder={configured ? uiText('interface.leaveBlankToKeepCurrent') : uiText('interface.pasteTheSecretValue')}
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
           style={FIELD_STYLE}
         />
-        <Text variant="muted">Encrypted at rest and never shown again.</Text>
+        <Text variant="muted">{uiText('interface.encryptedAtRestAndNeverShownAgain')}</Text>
 
-        <Label>Who can use it</Label>
+        <Label>{uiText('interface.whoCanUseIt')}</Label>
         <SharingField projectId={projectId} value={sharing} onChange={setSharing} isDark={isDark} />
       </SheetScrollView>
 
       {/* Pinned under the form: always reachable above the keyboard. */}
       <View className="px-4 pt-3" style={{ paddingBottom: insets.bottom + 16 }}>
         <Button size="lg" className="rounded-full" onPress={handleSave} disabled={!canSave}>
-          <Text>{upsert.isPending ? 'Saving…' : 'Save shared value'}</Text>
+          <Text>{upsert.isPending ? 'Saving…' : uiText('interface.saveSharedValue')}</Text>
         </Button>
       </View>
     </View>
@@ -345,6 +348,7 @@ function PersonalSecretForm({
   pushed?: boolean;
   isDark: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const theme = useThemeColors();
   const insets = useSafeAreaInsets();
   const setPersonal = useSetPersonalProjectSecret(projectId);
@@ -368,46 +372,46 @@ function PersonalSecretForm({
       { name, value, active: true },
       {
         onSuccess: onClose,
-        onError: (err: any) => toast.error('Unable to save your value', { description: err?.message || 'Try again.' }),
+        onError: (err: any) => toast.error(uiText('interface.unableToSaveYourValue'), { description: err?.message || uiText('interface.tryAgain') }),
       },
     );
   };
 
   return (
     <View style={{ flex: 1 }}>
-      <SheetTitleRow title={nameEditable ? 'Add your value' : 'Your value'} onClose={() => { haptics.tap(); onClose(); }} leading={pushed ? <SheetBackButton onPress={() => { haptics.tap(); onClose(); }} /> : undefined} />
+      <SheetTitleRow title={nameEditable ? uiText('interface.addYourValue') : uiText('interface.yourValue')} onClose={() => { haptics.tap(); onClose(); }} leading={pushed ? <SheetBackButton onPress={() => { haptics.tap(); onClose(); }} /> : undefined} />
 
       <SheetScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 16, gap: 8 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        <Label>Name</Label>
+        <Label>{uiText('settings.name')}</Label>
         <SheetTextInput mono
           value={name}
           onChangeText={(t) => setName(sanitizeName(t))}
           editable={nameEditable}
-          placeholder="STRIPE_API_KEY"
+          placeholder={uiText('interface.stripeAPIKEY')}
           autoCapitalize="characters"
           autoCorrect={false}
           style={FIELD_STYLE}
         />
 
-        <Label>Your value</Label>
+        <Label>{uiText('interface.yourValue')}</Label>
         <SheetTextInput
           value={value}
           onChangeText={setValue}
-          placeholder="Paste your value…"
+          placeholder={uiText('interface.pasteYourValue')}
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
           style={FIELD_STYLE}
         />
         <Text variant="muted">
-          Only used in your own sessions. Other members never see it.
+          {uiText('interface.onlyUsedInYourOwnSessionsOtherMembers')}
         </Text>
       </SheetScrollView>
 
       {/* Pinned under the form: always reachable above the keyboard. */}
       <View className="px-4 pt-3" style={{ paddingBottom: insets.bottom + 16 }}>
         <Button size="lg" className="rounded-full" onPress={handleSave} disabled={!canSave}>
-          <Text>{setPersonal.isPending ? 'Saving…' : 'Use my own value'}</Text>
+          <Text>{setPersonal.isPending ? 'Saving…' : uiText('interface.useMyOwnValue')}</Text>
         </Button>
       </View>
     </View>
@@ -429,6 +433,7 @@ function SecretDetailSheet({
   onClose: () => void;
   isDark: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const theme = useThemeColors();
   const insets = useSafeAreaInsets();
   const [view, setView] = useState<'detail' | 'shared' | 'personal'>('detail');
@@ -474,28 +479,28 @@ function SecretDetailSheet({
 
   const confirmRemovePersonal = () => {
     confirm({
-      title: 'Remove your value',
+      title: uiText('interface.removeYourValue'),
       description: `Remove your personal value for ${row.name}?`,
-      confirmLabel: 'Remove',
+      confirmLabel: uiText('interface.remove'),
       destructive: true,
       onConfirm: () => {
         haptics.medium();
         deletePersonal.mutate(row.name, {
-          onError: (e: any) => toast.error('Unable to remove your value', { description: e?.message || 'Try again.' }),
+          onError: (e: any) => toast.error(uiText('interface.unableToRemoveYourValue'), { description: e?.message || uiText('interface.tryAgain') }),
         });
       },
     });
   };
   const confirmDeleteShared = () => {
     confirm({
-      title: 'Delete shared value',
+      title: uiText('interface.deleteSharedValue'),
       description: `Delete the shared value for ${row.name}? Members' own values stay.`,
-      confirmLabel: 'Delete',
+      confirmLabel: uiText('common.delete'),
       destructive: true,
       onConfirm: () => {
         haptics.medium();
         deleteShared.mutate(row.name, {
-          onError: (e: any) => toast.error('Unable to delete the shared value', { description: e?.message || 'Try again.' }),
+          onError: (e: any) => toast.error(uiText('interface.unableToDeleteTheSharedValue'), { description: e?.message || uiText('interface.tryAgain') }),
         });
       },
     });
@@ -541,26 +546,26 @@ function SecretDetailSheet({
         showsVerticalScrollIndicator={false}>
         {/* Which value my sessions use: only when there is a choice to make. */}
         {s?.mine || sharedSelectable ? (
-          <SettingsGroup title="Use in my sessions">
+          <SettingsGroup title={uiText('interface.useInMySessions')}>
             <SettingsRow
               icon={Users}
-              label="Shared value"
+              label={uiText('interface.sharedValue')}
               checked={s?.effective_source === 'shared'}
               right={null}
               onPress={sharedSelectable ? chooseShared : undefined}
             />
-            <SettingsRow icon={User} label="My value" checked={mineActive} right={null} onPress={chooseMine} />
+            <SettingsRow icon={User} label={uiText('interface.myValue')} checked={mineActive} right={null} onPress={chooseMine} />
           </SettingsGroup>
         ) : null}
 
-        <SettingsGroup title="My value">
+        <SettingsGroup title={uiText('interface.myValue')}>
           <SettingsRow
-            label={s?.mine ? 'Edit my value' : 'Set my value'}
+            label={s?.mine ? uiText('interface.editMyValue') : uiText('interface.setMyValue')}
             onPress={() => { haptics.tap(); setView('personal'); }}
           />
           {s?.mine ? (
             <SettingsRow
-              label={deletePersonal.isPending ? 'Removing…' : 'Remove my value'}
+              label={deletePersonal.isPending ? 'Removing…' : uiText('interface.removeMyValue')}
               destructive
               right={null}
               onPress={deletePersonal.isPending ? undefined : confirmRemovePersonal}
@@ -569,14 +574,14 @@ function SecretDetailSheet({
         </SettingsGroup>
 
         {canManageShared ? (
-          <SettingsGroup title={scope ? `Shared value · ${scope}` : 'Shared value'}>
+          <SettingsGroup title={scope ? `Shared value · ${scope}` : uiText('interface.sharedValue')}>
             <SettingsRow
-              label={s?.configured ? 'Edit shared value' : 'Set shared value'}
+              label={s?.configured ? uiText('interface.editSharedValue') : uiText('interface.setSharedValue')}
               onPress={() => { haptics.tap(); setView('shared'); }}
             />
             {s?.configured ? (
               <SettingsRow
-                label={deleteShared.isPending ? 'Deleting…' : 'Delete shared value'}
+                label={deleteShared.isPending ? 'Deleting…' : uiText('interface.deleteSharedValue')}
                 destructive
                 right={null}
                 onPress={deleteShared.isPending ? undefined : confirmDeleteShared}
@@ -593,6 +598,7 @@ function SecretDetailSheet({
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 function ManifestBanner({ status, path, error, isDark }: { status?: string; path?: string; error?: string; isDark: boolean }) {
+  const { t: uiText } = useTranslation();
   const muted = isDark ? THEME.dark.mutedForeground : THEME.light.mutedForeground;
   if (!status || status === 'loaded') return null;
   const warn = status === 'error';
@@ -600,8 +606,8 @@ function ManifestBanner({ status, path, error, isDark }: { status?: string; path
   const bg = warn ? withAlpha(THEME.accent.orange, 0.08) : (isDark ? withAlpha(THEME.dark.foreground, 0.04) : withAlpha(THEME.light.foreground, 0.03));
   const text =
     status === 'missing'
-      ? 'No kortix.yaml manifest — declare required env keys to track them here.'
-      : error || 'Manifest could not be read.';
+      ? uiText('interface.noKortixYamlManifestDeclareRequiredEnvKeys')
+      : error || uiText('interface.manifestCouldNotBeRead');
   return (
     <View style={{ marginHorizontal: 16, marginTop: 12, padding: 12, borderRadius: 12, backgroundColor: bg, flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
       <ShieldAlert size={16} color={color} style={{ marginTop: 1 }} />
@@ -616,6 +622,7 @@ export function SecretsNavPage({
   onBack,
   onOpenDrawer,
 }: SecretsNavPageProps) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const insets = useSafeAreaInsets();
@@ -676,7 +683,7 @@ export function SecretsNavPage({
           <View style={{ marginHorizontal: 16, marginTop: 12, padding: 12, borderRadius: 12, backgroundColor: withAlpha(THEME.accent.orange, 0.08), flexDirection: 'row', gap: 10, alignItems: 'center' }}>
             <ShieldAlert size={16} color={THEME.accent.orange} />
             <Text style={{ flex: 1, fontSize: 12.5, color: THEME.accent.orange }}>
-              {missingRequired} required {missingRequired === 1 ? 'secret is' : 'secrets are'} not set.
+              {uiText('sessionList.missing', { total: missingRequired })}
             </Text>
           </View>
         )}
@@ -685,16 +692,16 @@ export function SecretsNavPage({
           <SearchListHeader
             value={search}
             onChangeText={setSearch}
-            placeholder="Search secrets"
+            placeholder={uiText('interface.searchSecrets')}
           />
         )}
 
         <PageList<Row>
           isLoading={isLoading}
-          errorMessage={isError && rows.length === 0 ? ((error as Error)?.message ?? 'Unable to load secrets') : null}
+          errorMessage={isError && rows.length === 0 ? ((error as Error)?.message ?? uiText('interface.unableToLoadSecrets')) : null}
           onRetry={() => void refetch()}
           onRefresh={() => refetch()}
-          emptyLabel={filtered.length === 0 ? (rows.length === 0 ? 'No secrets yet' : noResultsLabel(search)) : null}
+          emptyLabel={filtered.length === 0 ? (rows.length === 0 ? uiText('interface.noSecretsYet') : noResultsLabel(search)) : null}
           // Settings rows in a group (Jay, 2026-09-22), the Agents list's
           // layout; virtualised, one `SettingsGroupItem` per row (COR-155).
           header={<View className="h-1" />}
@@ -704,7 +711,7 @@ export function SecretsNavPage({
           renderItem={(row, index) => {
             const s = row.secret;
             const scope = sharingScopeLabel(s?.sharing);
-            const need = row.required ? 'Required' : row.optional ? 'Optional' : null;
+            const need = row.required ? uiText('interface.required2') : row.optional ? uiText('interface.optional') : null;
             return (
               <View className="px-4">
                 <SettingsGroupItem index={index} count={filtered.length}>
@@ -716,10 +723,10 @@ export function SecretsNavPage({
                       <View className="flex-row items-center gap-3">
                         {/* A required secret with no value: the one state that blocks a run. */}
                         {row.required && (s?.effective_source ?? 'none') === 'none' ? (
-                          <View accessibilityLabel="Not set" className="size-1.5 rounded-full bg-kortix-orange" />
+                          <View accessibilityLabel={uiText('interface.notSet2')} className="size-1.5 rounded-full bg-kortix-orange" />
                         ) : secretUndecryptable(s) ? (
                           // A value the server cannot decrypt blocks a run the same way (KRTX-1719).
-                          <View accessibilityLabel="Cannot be decrypted" className="size-1.5 rounded-full bg-kortix-orange" />
+                          <View accessibilityLabel={uiText('interface.cannotBeDecrypted')} className="size-1.5 rounded-full bg-kortix-orange" />
                         ) : null}
                         <Icon as={ChevronRight} size={16} className="text-muted-foreground/70" />
                       </View>
@@ -735,8 +742,8 @@ export function SecretsNavPage({
       <BottomSearchBar
         value={search}
         onChangeText={setSearch}
-        placeholder="Search secrets"
-        action={{ label: 'New secret', icon: PlusIcon, onPress: () => addSheetRef.current?.present() }}
+        placeholder={uiText('interface.searchSecrets')}
+        action={{ label: uiText('interface.newSecret'), icon: PlusIcon, onPress: () => addSheetRef.current?.present() }}
         background={bgColor}
       />
 

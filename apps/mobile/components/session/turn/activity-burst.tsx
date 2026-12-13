@@ -22,6 +22,7 @@
  *   work instead ("Ran 9 commands, read 2 files · 1 failed", `sessionLogBurstWorkLabel`).
  */
 
+import { useTranslation } from 'react-i18next';
 import { memo, useCallback, useEffect, useMemo } from 'react';
 import { Pressable } from 'react-native';
 import { sessionLogBurstWorkLabel, type SessionLogBlock } from '@kortix/sdk';
@@ -61,6 +62,7 @@ function ActivityBurstImpl({
   onPermissionReply,
   inFold = false,
 }: ActivityBurstProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { blocks } = segment;
   const view = useMemo(() => burstView(blocks, turnLive, isTrailing), [blocks, turnLive, isTrailing]);
@@ -84,7 +86,7 @@ function ActivityBurstImpl({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityHint="Opens the activity"
+      accessibilityHint={uiText('interface.opensTheActivity')}
       onPress={openSheet}
       style={{ flexDirection: 'row', alignItems: 'center', gap: TURN_SPACE.gap2 }}
     >

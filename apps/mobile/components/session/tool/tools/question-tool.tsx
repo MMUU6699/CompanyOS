@@ -19,6 +19,7 @@
  * the session's pending questions from the sync store by `callID`.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useMemo } from 'react';
 import { View } from 'react-native';
 import { toToolView, type ParsedQuestion } from '@kortix/sdk';
@@ -91,6 +92,7 @@ function QuestionAnswerBlock({ question, index, answers }: { question: ParsedQue
 }
 
 export function QuestionTool({ call, sessionId, defaultOpen, forceOpen, locked, hasActiveQuestion }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { colorScheme } = useColorScheme();
   const primary = colorScheme === 'dark' ? THEME.dark.primary : THEME.light.primary;
@@ -119,7 +121,7 @@ export function QuestionTool({ call, sessionId, defaultOpen, forceOpen, locked, 
           </Text>
           {trigger.waiting ? (
             <TextShimmer duration={1} spread={2} numberOfLines={1} style={[type, { fontStyle: 'italic' }]}>
-              Waiting for your answer
+              {uiText('interface.waitingForYourAnswer')}
             </TextShimmer>
           ) : null}
           {trigger.subtitle ? (
@@ -170,7 +172,7 @@ export function QuestionTool({ call, sessionId, defaultOpen, forceOpen, locked, 
           ))}
         </ToolScroll>
       ) : (
-        <ToolEmptyState message="No questions" />
+        <ToolEmptyState message={uiText('interface.noQuestions')} />
       )}
     </BasicTool>
   );

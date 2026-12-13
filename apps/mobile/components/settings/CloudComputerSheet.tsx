@@ -8,6 +8,7 @@
  * (`DELETE /v1/onboarding/daytona/disconnect`).
  */
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { Linking, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -60,6 +61,7 @@ export function CloudComputerSheet({
   onRefresh,
   onStatusUpdated,
 }: CloudComputerSheetProps) {
+  const { t: uiText } = useTranslation();
   const insets = useSafeAreaInsets();
   const { currentLanguage } = useLanguage();
   const isOnline = useOnlineStatus();
@@ -99,12 +101,12 @@ export function CloudComputerSheet({
       onStatusUpdated(updated);
       haptics.success();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not retry snapshot setup.');
+      setActionError(err instanceof Error ? err.message : uiText('interface.couldNotRetrySnapshotSetup'));
       haptics.warning();
     } finally {
       setRetryingSnapshot(false);
     }
-  }, [retryingSnapshot, onStatusUpdated]);
+  }, [uiText, retryingSnapshot, onStatusUpdated]);
 
   const handleDisconnect = React.useCallback(async () => {
     if (disconnecting) return;
@@ -125,12 +127,12 @@ export function CloudComputerSheet({
       haptics.success();
       sheetRef.current?.close();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not disconnect Daytona.');
+      setActionError(err instanceof Error ? err.message : uiText('interface.couldNotDisconnectDaytona'));
       haptics.warning();
     } finally {
       setDisconnecting(false);
     }
-  }, [disconnecting, onStatusUpdated, sheetRef]);
+  }, [uiText, disconnecting, onStatusUpdated, sheetRef]);
 
   return (
     <Sheet ref={sheetRef} enablePanDownToClose>

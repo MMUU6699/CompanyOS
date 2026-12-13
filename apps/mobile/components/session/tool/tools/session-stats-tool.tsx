@@ -3,6 +3,7 @@
  * `Stack` · "Session Stats"; body is the error fallback or the output as markdown.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useMemo } from 'react';
 import { StackIcon } from '@/lib/icons';
 import { disclosureKey } from '@/lib/session/disclosure-store';
@@ -14,6 +15,7 @@ import type { ToolProps } from '../shared/types';
 const NO_ARGS: string[] = [];
 
 export function SessionStatsTool({ call, defaultOpen, forceOpen }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const output = partOutput(call);
   const outputIsError = useMemo(() => isErrorOutput(output), [output]);
 
@@ -21,7 +23,7 @@ export function SessionStatsTool({ call, defaultOpen, forceOpen }: ToolProps) {
     <BasicTool
       disclosureId={disclosureKey('tool', call.id)}
       icon={StackIcon}
-      trigger={{ title: 'Session Stats', subtitle: '', args: NO_ARGS }}
+      trigger={{ title: uiText('interface.sessionStats'), subtitle: '', args: NO_ARGS }}
       defaultOpen={defaultOpen}
       forceOpen={forceOpen}
     >

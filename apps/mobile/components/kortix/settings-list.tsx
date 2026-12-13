@@ -328,12 +328,14 @@ export function SettingsRow({
   multiline = false,
   dense = false,
 }: SettingsRowProps) {
+  const { i18n } = useTranslation();
   const trailing =
     right !== undefined ? (
       right
     ) : onPress ? (
       <Icon
         as={external ? ArrowUpRight : ChevronRight}
+        style={!external && i18n.language === 'ar' ? { transform: [{ scaleX: -1 }] } : undefined}
         className="text-muted-foreground/70"
         size={TRAILING_ICON_SIZE}
       />

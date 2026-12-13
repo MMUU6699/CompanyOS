@@ -5,6 +5,7 @@
  * never disturbs the navigator layout; non-interactive (taps pass through).
  */
 
+import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,6 +18,7 @@ import { useOnlineStatus } from '@/lib/network/use-online-status';
 type Mode = 'hidden' | 'offline' | 'reconnected';
 
 export function OfflineBanner() {
+  const { t: uiText } = useTranslation();
   const online = useOnlineStatus();
   const insets = useSafeAreaInsets();
   const { colorScheme } = useColorScheme();
@@ -82,7 +84,7 @@ export function OfflineBanner() {
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }}>
           {offline ? <WifiOff size={14} color={fg} /> : <Wifi size={14} color={fg} />}
           <Text style={{ fontSize: 13, fontFamily: 'Roobert-Medium', color: fg }}>
-            {offline ? 'No internet connection' : 'Back online'}
+            {offline ? uiText('interface.noInternetConnection') : uiText('interface.backOnline')}
           </Text>
         </View>
       </View>

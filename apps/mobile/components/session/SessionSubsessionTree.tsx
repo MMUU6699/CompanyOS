@@ -68,11 +68,6 @@ export function SubsessionTreeMemory({ children }: { children: React.ReactNode }
   return <ExpandedTreesContext.Provider value={expanded}>{children}</ExpandedTreesContext.Provider>;
 }
 
-/** Spoken count for a parent row's accessibility label: "1 sub-session", "3 sub-sessions". */
-export function subsessionCountLabel(count: number): string {
-  return `${count} sub-session${count === 1 ? '' : 's'}`;
-}
-
 /**
  * The count after a session title, only above 4 sub-sessions
  * (`showSubsessionCountBadge`). Hidden from screen readers: the row label
@@ -101,14 +96,15 @@ function SubsessionRow({
   textInset: number;
   onPress: (childId: string) => void;
 }) {
-  const title = subsessionTitle(child);
-  const relative = now !== undefined && child.updated_at ? shortRelative(child.updated_at, now) : '';
-  const spoken = relative && child.updated_at && now !== undefined ? `, ${spokenRelative(child.updated_at, now)}` : '';
+  const { t, i18n } = useTranslation();
+  const title = subsessionTitle(child, t('sessionList.subSession'));
+  const relative = now !== undefined && child.updated_at ? shortRelative(child.updated_at, now, i18n?.language) : '';
+  const spoken = relative && child.updated_at && now !== undefined ? `, ${spokenRelative(child.updated_at, now, i18n?.language)}` : '';
   return (
     <Pressable
       onPress={() => onPress(child.id)}
       accessibilityRole="button"
-      accessibilityLabel={`${title}, sub-session of ${parentTitle}${spoken}`}
+      accessibilityLabel={t('sessionList.subOf', { title, parent: parentTitle }) + spoken}
       accessibilityState={{ selected: active }}
       style={{ height: SUBSESSION_ROW_HEIGHT, marginLeft: CONNECTOR_RUN, paddingLeft: textInset }}
       className={cn(

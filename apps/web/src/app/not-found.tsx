@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { NextIntlClientProvider } from 'next-intl';
 
+import { localeDirection } from '@/i18n/config';
 import { getLocale, getMessages, getTranslations } from '@/i18n/get-translations';
 import { siteMetadata } from '@kortix/ui/internal/lib/site-metadata';
 
@@ -39,7 +40,7 @@ const NotFound = async () => {
   const locale = await getLocale();
   const messages = await getMessages();
   return (
-    <html lang={locale} translate="no" suppressHydrationWarning>
+    <html lang={locale} dir={localeDirection(locale)} translate="no" suppressHydrationWarning>
       <body className="notranslate text-foreground bg-background flex min-h-dvh w-full scroll-smooth flex-col font-sans font-medium tracking-normal antialiased">
         <NextIntlClientProvider locale={locale} messages={notFoundMessages(messages)} timeZone="UTC">
           <NotFoundBoundary />

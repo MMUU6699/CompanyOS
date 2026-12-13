@@ -14,6 +14,7 @@
  * Mobile rows use the registered tool renderer, or a raw-output fallback.
  */
 
+import { useTranslation } from 'react-i18next';
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { getChildSessionId, getToolInfo, kortixPlatformTool, parseKortixToolResult, parseWorkflowRun, partOutcome, sessionLogOpenCall, stripAnsi, toolKind, type ToolCallBlock } from '@kortix/sdk';
@@ -58,6 +59,7 @@ export type PermissionReply = 'once' | 'always' | 'reject';
  * Appears 50ms after mount, matching the previous inline prompt's timing.
  */
 function PermissionPromptInline({ permission }: { permission: PermissionRequest }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const [visible, setVisible] = useState(false);
 
@@ -75,7 +77,7 @@ function PermissionPromptInline({ permission }: { permission: PermissionRequest 
         paddingVertical: TURN_SPACE.gap2,
       }}
     >
-      <Text style={[TURN_TYPE.xs, { color: palette.mutedForeground }]}>Waiting for your permission</Text>
+      <Text style={[TURN_TYPE.xs, { color: palette.mutedForeground }]}>{uiText('interface.waitingForYourPermission')}</Text>
     </View>
   );
 }
@@ -148,6 +150,7 @@ function ToolPartRendererImpl({
   onPermissionReply,
   defaultOpen,
 }: ToolPartRendererProps) {
+  const { t: uiText } = useTranslation();
   const ambientTurnLive = React.useContext(TurnLiveContext);
   const turnLive = turnLiveProp ?? ambientTurnLive;
   // One open block per call object (`sessionLogOpenCall` caches it), so the
@@ -233,7 +236,7 @@ function ToolPartRendererImpl({
       <RowAmbient running={false} stale={false} turnLive={turnLive} outcome={outcome} durationMs={durationMs}>
           <BasicTool
             disclosureId={rowKey}
-            trigger={{ title: display, subtitle: 'failed', args: server ? [server] : undefined }}
+            trigger={{ title: display, subtitle: uiText('interface.failed'), args: server ? [server] : undefined }}
             defaultOpen={defaultOpen}
             forceOpen={forceOpen}
             locked={forceOpen}

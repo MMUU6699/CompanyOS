@@ -45,6 +45,7 @@
  * (`sheet-push`) and a checkpoint pushes its diff in after it.
  */
 
+import { useTranslation } from 'react-i18next';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BackHandler, Platform, Pressable, RefreshControl, ScrollView, View, type ListRenderItem } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -229,6 +230,7 @@ function VersionSheet({
   isLoading: boolean;
   onSelect: (ref: string) => void;
 }) {
+  const { t: uiText } = useTranslation();
   const insets = useSafeAreaInsets();
   const sorted = useMemo(() => orderVersions(branches, defaultBranch), [branches, defaultBranch]);
   return (
@@ -242,7 +244,7 @@ function VersionSheet({
         </View>
       ) : sorted.length === 0 ? (
         <Text variant="muted" className="px-2 py-6">
-          No versions yet
+          {uiText('interface.noVersionsYet')}
         </Text>
       ) : (
         <SettingsGroup>
@@ -282,6 +284,7 @@ function FileSheetBody({
   /** The file's text once it has loaded, else ''. */
   onCopyTextChange: (text: string) => void;
 }) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const pageBackground = THEME[isDark ? 'dark' : 'light'].background;
@@ -316,7 +319,7 @@ function FileSheetBody({
       }
     } catch (e: any) {
       haptics.warning();
-      toast.error(e?.message || 'Unable to download the file. Try again.');
+      toast.error(e?.message || uiText('interface.unableToDownloadTheFileTryAgain'));
     } finally {
       setDownloading(false);
     }
@@ -333,7 +336,7 @@ function FileSheetBody({
           <View className="gap-1 px-2">
             <Text numberOfLines={3}>{view.commit.subject || '(no message)'}</Text>
             <Text variant="muted" numberOfLines={1}>
-              {view.commit.author_name || 'Unknown'} · {relativeTime(view.commit.committed_at || view.commit.authored_at)}
+              {view.commit.author_name || uiText('interface.unknown')} · {relativeTime(view.commit.committed_at || view.commit.authored_at)}
             </Text>
           </View>
           <CommitDiff projectId={projectId} sha={view.commit.hash} path={file.path} isDark={isDark} />
@@ -346,7 +349,7 @@ function FileSheetBody({
     const commits = history.data?.commits ?? [];
     return (
       <Animated.View key="history" entering={returning ? POP_IN : PUSH_IN} style={{ flex: 1 }}>
-        <SheetTitleRow title="History" leading={<SheetBackButton onPress={() => goTo({ kind: 'preview' }, true)} />} />
+        <SheetTitleRow title={uiText('interface.history')} leading={<SheetBackButton onPress={() => goTo({ kind: 'preview' }, true)} />} />
         <SheetScrollView
           style={{ flex: 1 }}
           contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: contentInset }}
@@ -359,11 +362,11 @@ function FileSheetBody({
             </View>
           ) : history.isError ? (
             <Text variant="muted" className="px-2 py-6 text-center">
-              Unable to load the history
+              {uiText('interface.unableToLoadTheHistory')}
             </Text>
           ) : commits.length === 0 ? (
             <Text variant="muted" className="px-2 py-6 text-center">
-              No checkpoints for this file yet
+              {uiText('interface.noCheckpointsForThisFileYet')}
             </Text>
           ) : (
             <SettingsGroup>
@@ -396,7 +399,7 @@ function FileSheetBody({
         ) : content.isError ? (
           <View className="flex-1 items-center justify-center gap-3 px-8" style={{ paddingBottom: contentInset }}>
             <Text variant="muted" className="text-center">
-              This file cannot be shown as text. Download it to view.
+              {uiText('interface.thisFileCannotBeShownAsTextDownload')}
             </Text>
           </View>
         ) : (
@@ -413,11 +416,11 @@ function FileSheetBody({
           onPress={() => void download()}
           disabled={downloading || content.isLoading}>
           <Icon as={DownloadSimpleIcon} size={18} className="text-foreground" />
-          <Text>{downloading ? 'Downloading…' : 'Download'}</Text>
+          <Text>{downloading ? 'Downloading…' : uiText('interface.download')}</Text>
         </Button>
         <Button variant="secondary" className="flex-1 rounded-full" onPress={() => goTo({ kind: 'history' }, false)}>
           <Icon as={ClockCounterClockwiseIcon} size={18} className="text-foreground" />
-          <Text>History</Text>
+          <Text>{uiText('interface.history')}</Text>
         </Button>
       </PinnedBar>
     </Animated.View>
@@ -425,12 +428,13 @@ function FileSheetBody({
 }
 
 function CommitDiff({ projectId, sha, path, isDark }: { projectId: string; sha: string; path: string; isDark: boolean }) {
+  const { t: uiText } = useTranslation();
   const diff = useProjectCommitDiff(projectId, sha, path);
   if (diff.isLoading) return <Skeleton className="h-24 w-full rounded-xl" />;
   if (diff.isError || !diff.data) {
     return (
       <Text variant="muted" className="px-2">
-        Unable to load this checkpoint's changes
+        {uiText('interface.unableToLoadThisCheckpointSChanges')}
       </Text>
     );
   }
@@ -487,6 +491,7 @@ export function FilesNavPage({
   onBack,
   onOpenDrawer,
 }: FilesNavPageProps) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const pageBackground = THEME[isDark ? 'dark' : 'light'].background;
@@ -693,7 +698,7 @@ export function FilesNavPage({
       }
     } catch (e: any) {
       haptics.warning();
-      toast.error(e?.message || 'Unable to download the folder. Try again.');
+      toast.error(e?.message || uiText('interface.unableToDownloadTheFolderTryAgain'));
     } finally {
       setDownloadingDir(false);
     }
@@ -708,13 +713,13 @@ export function FilesNavPage({
   const emptyLabel = listLoading
     ? null
     : listQuery.isError && !nextPageFailed
-      ? ((listQuery.error as Error)?.message ?? 'Unable to load the files')
+      ? ((listQuery.error as Error)?.message ?? uiText('interface.unableToLoadTheFiles'))
       : visible.length === 0 && !moreEntries
         ? query
           ? noResultsLabel(query)
           : path
-            ? 'This folder is empty'
-            : 'No files in this version'
+            ? uiText('files.folderEmpty')
+            : uiText('interface.noFilesInThisVersion')
         : null;
 
   const currentVersion = ref_ ? versionLabel(ref_, branchesQuery.data?.branches) : null;
@@ -749,11 +754,11 @@ export function FilesNavPage({
             // submenus with the active choice checked, then Download.
             <NativeMenuButton
               systemImage="slider.horizontal.3"
-              accessibilityLabel="View options"
+              accessibilityLabel={uiText('interface.viewOptions')}
               items={[
                 {
                   type: 'submenu',
-                  title: 'Sort',
+                  title: uiText('interface.sort'),
                   systemImage: 'arrow.up.arrow.down',
                   disabled: sortDisabled,
                   items: SORT_OPTIONS.map((option) => ({
@@ -765,7 +770,7 @@ export function FilesNavPage({
                 },
                 {
                   type: 'submenu',
-                  title: 'View',
+                  title: uiText('interface.view'),
                   systemImage: viewMode === 'grid' ? 'square.grid.2x2' : 'list.bullet',
                   items: VIEW_OPTIONS.map((option) => ({
                     type: 'action' as const,
@@ -780,7 +785,7 @@ export function FilesNavPage({
                 },
                 {
                   type: 'action',
-                  title: downloadingDir ? 'Downloading…' : path ? 'Download this folder' : 'Download all files',
+                  title: downloadingDir ? 'Downloading…' : path ? uiText('interface.downloadThisFolder') : uiText('interface.downloadAllFiles'),
                   systemImage: 'arrow.down.circle',
                   disabled: downloadingDir || !ref_,
                   onPress: () => void downloadDir(),
@@ -796,8 +801,8 @@ export function FilesNavPage({
               haptics.tap();
               optionsSheetRef.current?.present();
             }}
-            accessibilityLabel="View options"
-            accessibilityHint="Sort, grid or list, and download"
+            accessibilityLabel={uiText('interface.viewOptions')}
+            accessibilityHint={uiText('interface.sortGridOrListAndDownload')}
             hitSlop={{ top: 10, bottom: 10 }}>
             <Icon as={SlidersHorizontalIcon} size={HEADER_ICON_SIZE} className="text-foreground" />
           </Button>
@@ -806,7 +811,7 @@ export function FilesNavPage({
       />
 
       <PageContent>
-        {bottomSearch ? null : <SearchListHeader value={search} onChangeText={setSearch} placeholder="Search files" />}
+        {bottomSearch ? null : <SearchListHeader value={search} onChangeText={setSearch} placeholder={uiText('interface.searchFiles')} />}
 
         {/* Breadcrumb: chips on one 40pt line, never clipped. The current
             folder is the last chip; every earlier chip goes back to it. */}
@@ -822,7 +827,7 @@ export function FilesNavPage({
                 setPath('');
               }}
               className="flex-row items-center gap-1.5 rounded-full px-2 py-1.5 active:bg-accent">
-              <Text variant="muted">Files</Text>
+              <Text variant="muted">{uiText('files.title')}</Text>
             </Pressable>
             {segments.map((seg, i) => {
               const segPath = segments.slice(0, i + 1).join('/');
@@ -882,7 +887,7 @@ export function FilesNavPage({
                   </Text>
                   {listQuery.isError && !nextPageFailed ? (
                     <Button variant="secondary" size="lg" className="rounded-full" onPress={refresh}>
-                      <Text>Try again</Text>
+                      <Text>{uiText('common.retry')}</Text>
                     </Button>
                   ) : null}
                 </View>
@@ -893,7 +898,7 @@ export function FilesNavPage({
                 <View className="items-center gap-2 pt-4">
                   {nextPageFailed && !dirQuery.isFetchingNextPage ? (
                     <Text variant="small" className="text-center leading-5" accessibilityRole="alert">
-                      Could not load more items. Try again.
+                      {uiText('interface.couldNotLoadMoreItemsTryAgain')}
                     </Text>
                   ) : null}
                   <Button
@@ -905,7 +910,7 @@ export function FilesNavPage({
                       haptics.tap();
                       void dirQuery.fetchNextPage();
                     }}>
-                    <Text>{dirQuery.isFetchingNextPage ? 'Loading…' : 'Load more items'}</Text>
+                    <Text>{dirQuery.isFetchingNextPage ? 'Loading…' : uiText('interface.loadMoreItems')}</Text>
                   </Button>
                   <Text variant="muted" className="text-center">
                     {`Showing ${visible.length} items. Sorting applies once every item is loaded.`}
@@ -932,7 +937,7 @@ export function FilesNavPage({
             <BottomSearchBar
               value={search}
               onChangeText={setSearch}
-              placeholder="Search files"
+              placeholder={uiText('interface.searchFiles')}
               trailing={versionSwitcher}
               background={pageBackground}
             />
@@ -947,12 +952,12 @@ export function FilesNavPage({
       {/* View options: Sort · View · Download (the header's sliders button).
           Sort and View apply at once and keep the sheet open; Download
           closes it first, so the result toast is not under the sheet. */}
-      <KortixBottomSheetModal ref={optionsSheetRef} title="View options" enableDynamicSizing enablePanDownToClose>
+      <KortixBottomSheetModal ref={optionsSheetRef} title={uiText('interface.viewOptions')} enableDynamicSizing enablePanDownToClose>
         {/* A sheet scroll view, not a plain View: gorhom's dynamic sizing
             needs its measured content height, and in landscape or at large
             text the seven rows outgrow the capped sheet, so they must scroll. */}
         <SheetScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: Math.max(sheetBottomInset, 16) + 8, gap: OPTIONS_GROUP_GAP }}>
-          <SettingsGroup title="Sort">
+          <SettingsGroup title={uiText('interface.sort')}>
             {SORT_OPTIONS.map((option) => (
               <SettingsRow
                 key={`${option.by}-${option.order}`}
@@ -966,10 +971,10 @@ export function FilesNavPage({
           </SettingsGroup>
           {sortDisabled ? (
             <Text variant="muted" className="-mt-2 px-2">
-              Sorting applies once every item is loaded.
+              {uiText('interface.sortingAppliesOnceEveryItemIsLoaded')}
             </Text>
           ) : null}
-          <SettingsGroup title="View">
+          <SettingsGroup title={uiText('interface.view')}>
             {VIEW_OPTIONS.map((option) => (
               <SettingsRow
                 key={option.mode}
@@ -987,7 +992,7 @@ export function FilesNavPage({
           <SettingsGroup>
             <SettingsRow
               icon={DownloadSimpleIcon}
-              label={path ? 'Download this folder' : 'Download all files'}
+              label={path ? uiText('interface.downloadThisFolder') : uiText('interface.downloadAllFiles')}
               value={downloadingDir ? 'Downloading…' : undefined}
               disabled={downloadingDir || !ref_}
               right={null}
@@ -1001,7 +1006,7 @@ export function FilesNavPage({
       </KortixBottomSheetModal>
 
       {/* Version picker */}
-      <KortixBottomSheetModal ref={versionSheetRef} title="Version" enableDynamicSizing maxDynamicContentSize={Math.floor(insets.top + 600)} enablePanDownToClose>
+      <KortixBottomSheetModal ref={versionSheetRef} title={uiText('interface.version')} enableDynamicSizing maxDynamicContentSize={Math.floor(insets.top + 600)} enablePanDownToClose>
         <VersionSheet
           branches={branchesQuery.data?.branches ?? []}
           defaultBranch={defaultBranch}

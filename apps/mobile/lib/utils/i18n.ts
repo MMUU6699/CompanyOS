@@ -48,20 +48,22 @@ function ensureLocaleBundle(locale: SupportedLocale): void {
   i18n.addResourceBundle(locale, 'translation', loadLocaleBundle(locale));
 }
 
+// Signed-out visitors can read onboarding before a profile is available.
+// This choice is local to the sign-in flow and never writes another account.
+export async function setSignInLanguage(locale: 'ar' | 'en') {
+  ensureLocaleBundle(locale);
+  await i18n.changeLanguage(locale);
+}
+
 /**
  * Switch to the signed-in user's profile locale. Reads the restored session's
- * user object, so it makes no network call. A user without a profile locale
- * keeps the current language.
+ * user object, so it makes no network call. Reset on logout or account change.
  */
 export const applyProfileLocale = async (
   user: { user_metadata?: { locale?: unknown } } | null | undefined
 ) => {
-  if (!user) return;
-  // Picker off: English whatever the profile says (see LANGUAGE_PICKER_ENABLED).
   const locale = resolveUiLocale(user, LANGUAGE_PICKER_ENABLED);
   if (locale === i18n.language) return;
-  // resolveBootLocale falls back to English; only a valid profile value switches.
-  if (LANGUAGE_PICKER_ENABLED && locale !== user.user_metadata?.locale) return;
   try {
     ensureLocaleBundle(locale);
     await i18n.changeLanguage(locale);
@@ -140,6 +142,7 @@ export const getCurrentLanguage = () => {
 export const getAvailableLanguages = () => {
   return [
     { code: 'en', name: 'English', nativeName: 'English' },
+    { code: 'ar', name: 'Arabic', nativeName: 'العربية' },
     { code: 'es', name: 'Spanish', nativeName: 'Español' },
     { code: 'fr', name: 'French', nativeName: 'Français' },
     { code: 'de', name: 'German', nativeName: 'Deutsch' },

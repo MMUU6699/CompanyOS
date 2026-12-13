@@ -1,13 +1,14 @@
 'use client';
 
+import { DirectionProvider } from '@base-ui/react/direction-provider';
 import { KortixUiProvider } from '@/components/kortix-ui-provider';
 import { useAuth } from '@/features/providers/auth-provider';
 import { loadClientCatalog, type MessageTree } from '@/i18n/client-catalog';
-import { defaultLocale, locales, type Locale } from '@/i18n/config';
+import { defaultLocale, localeDirection, locales, type Locale } from '@/i18n/config';
 import { getUserLocale, LOCALE_CHANGE_EVENT } from '@/i18n/locale';
 import { serverMessagesRegistry } from '@/i18n/server-registry';
 import { NextIntlClientProvider, type AbstractIntlMessages } from 'next-intl';
-import { ReactNode, Suspense, use, useCallback, useEffect, useRef, useState } from 'react';
+import { ReactNode, Suspense, use, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 /**
  * Message delivery. No string ever renders from a partial catalog.
@@ -87,23 +88,27 @@ function CatalogProvider({
   const { user } = useAuth();
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const [messages, setMessages] = useState<MessageTree>(initialCatalog);
-  const localeRef = useRef(locale);
+  const requestedLocale = useRef<Locale | null>(locale);
 
   // Keep <html lang> in sync with the active locale. Chrome offers
   // auto-translate on a page whose lang does not match its text, and its DOM
   // mutations crash React's reconciler ("insertBefore on Node").
-  useEffect(() => {
-    localeRef.current = locale;
+  useLayoutEffect(() => {
     document.documentElement.lang = locale;
+    document.documentElement.dir = localeDirection(locale);
   }, [locale]);
 
   const loadTranslations = useCallback(async (targetLocale: Locale) => {
+    if (targetLocale === requestedLocale.current) return;
+    requestedLocale.current = targetLocale;
     try {
       const translations = await loadClientCatalog(targetLocale);
+      // A slower language chunk must never reverse a newer selection.
+      if (requestedLocale.current !== targetLocale) return;
       setMessages(translations);
       setLocale(targetLocale);
-      localeRef.current = targetLocale;
     } catch (error) {
+      if (requestedLocale.current === targetLocale) requestedLocale.current = null;
       // Keep the current catalog: every string stays rendered.
       console.error(`Failed to load translations for ${targetLocale}:`, error);
     }
@@ -113,14 +118,14 @@ function CatalogProvider({
   // Signing out returns to the locale the page rendered in.
   useEffect(() => {
     const target = getUserLocale(user) ?? initialLocale;
-    if (target !== localeRef.current) void loadTranslations(target);
+    void loadTranslations(target);
   }, [initialLocale, loadTranslations, user]);
 
   // Locale change events from the useLanguage hook.
   useEffect(() => {
     const handleLocaleChange = (e: CustomEvent<Locale>) => {
       const newLocale = e.detail;
-      if (newLocale !== localeRef.current && locales.includes(newLocale)) {
+      if (locales.includes(newLocale)) {
         void loadTranslations(newLocale);
       }
     };
@@ -138,7 +143,9 @@ function CatalogProvider({
       messages={messages as AbstractIntlMessages}
       timeZone="UTC"
     >
-      <KortixUiProvider>{children}</KortixUiProvider>
+      <DirectionProvider direction={localeDirection(locale)}>
+        <KortixUiProvider>{children}</KortixUiProvider>
+      </DirectionProvider>
     </NextIntlClientProvider>
   );
 }

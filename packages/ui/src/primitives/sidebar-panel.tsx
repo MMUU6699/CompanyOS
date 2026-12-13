@@ -1,5 +1,6 @@
 'use client';
 
+import { useDirection } from '@base-ui/react/direction-provider';
 import * as React from 'react';
 
 import { Button } from './button';
@@ -44,6 +45,7 @@ function Sidebar({
 }) {
   const { isMobile, state, openMobile, setOpenMobile, peek, peekEnter, peekLeave, instantToggle } =
     useSidebar();
+  const rtl = useDirection() === 'rtl';
   const slides = collapsible === 'offcanvas' && side === 'left';
   const peekable = slides && state === 'collapsed';
   const peeking = peekable && peek;
@@ -105,7 +107,7 @@ function Sidebar({
               '--sidebar-width': SIDEBAR_WIDTH_MOBILE,
             } as React.CSSProperties
           }
-          side={side}
+          side={rtl ? (side === 'left' ? 'right' : 'left') : side}
         >
           <SheetHeader className="sr-only">
             <SheetTitle>Sidebar</SheetTitle>
@@ -207,7 +209,7 @@ function Sidebar({
                 // past the arc. Matching the radius clips that paint to the
                 // same shape. No `overflow-hidden` — that would eat the card's
                 // `shadow-xl`.
-                flyout ? 'top-13 bottom-2 left-2 h-auto rounded-lg' : 'inset-y-0 left-0 h-svh',
+                flyout ? 'top-13 bottom-2 start-2 h-auto rounded-lg' : 'inset-y-0 start-0 h-svh',
                 state === 'expanded'
                   ? 'translate-x-0'
                   : cn(
@@ -215,7 +217,7 @@ function Sidebar({
                       offscreen
                         ? cn(
                             // The extra 2rem parks the card's shadow off-screen too.
-                            '-translate-x-[calc(100%+2rem)]',
+                            '-translate-x-[calc(100%+2rem)] rtl:translate-x-[calc(100%+2rem)]',
                             undocking ? 'duration-[240ms]' : 'duration-[200ms]',
                           )
                         : 'translate-x-0 duration-[260ms]',
@@ -227,12 +229,12 @@ function Sidebar({
                     ),
               )
             : side === 'left'
-              ? 'inset-y-0 left-0 h-svh group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]'
-              : 'inset-y-0 right-0 h-svh group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]',
+              ? 'inset-y-0 start-0 h-svh group-data-[collapsible=offcanvas]:start-[calc(var(--sidebar-width)*-1)]'
+              : 'inset-y-0 end-0 h-svh group-data-[collapsible=offcanvas]:end-[calc(var(--sidebar-width)*-1)]',
           // Adjust the padding for floating and inset variants.
           variant === 'floating' || variant === 'inset'
             ? 'p-00 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]'
-            : 'group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l',
+            : 'group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-e group-data-[side=right]:border-s',
           className,
         )}
         {...props}
@@ -301,7 +303,7 @@ function SidebarEdgePeek({ className, ...props }: React.ComponentProps<'div'>) {
       data-slot="sidebar-edge-peek"
       onPointerEnter={peekEnter}
       onPointerLeave={peekLeave}
-      className={cn('fixed inset-y-0 left-0 z-60 hidden w-2 md:block', className)}
+      className={cn('fixed inset-y-0 start-0 z-60 hidden w-2 md:block', className)}
       {...props}
     />
   );
@@ -327,6 +329,7 @@ function SidebarEdgePeek({ className, ...props }: React.ComponentProps<'div'>) {
  * place in this file where per-frame layout is correct.
  */
 function SidebarRail({ className, ...props }: React.ComponentProps<'div'>) {
+  const sign = useDirection() === 'rtl' ? -1 : 1;
   const { state, width, setWidth, previewWidth } = useSidebar();
   const [resizing, setResizing] = React.useState(false);
   const drag = React.useRef<{ startX: number; startWidth: number; next: number } | null>(null);
@@ -398,7 +401,7 @@ function SidebarRail({ className, ...props }: React.ComponentProps<'div'>) {
         const active = drag.current;
         if (!active) return;
         active.next = clampSidebarWidth(
-          active.startWidth + (event.clientX - active.startX),
+          active.startWidth + sign * (event.clientX - active.startX),
           window.innerWidth,
         );
         // One paint per frame, whatever rate the pointer reports at.
@@ -416,17 +419,17 @@ function SidebarRail({ className, ...props }: React.ComponentProps<'div'>) {
         const step = event.shiftKey ? SIDEBAR_RESIZE_STEP_COARSE_PX : SIDEBAR_RESIZE_STEP_PX;
         if (event.key === 'ArrowLeft') {
           event.preventDefault();
-          nudge(-step);
+          nudge(-step * sign);
         } else if (event.key === 'ArrowRight') {
           event.preventDefault();
-          nudge(step);
+          nudge(step * sign);
         } else if (event.key === 'Home') {
           event.preventDefault();
           setWidth(SIDEBAR_WIDTH_PX);
         }
       }}
       className={cn(
-        'absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 cursor-col-resize touch-none outline-none select-none group-data-[side=left]:-right-4 group-data-[side=right]:left-0 sm:flex',
+        'absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 rtl:translate-x-1/2 cursor-col-resize touch-none outline-none select-none group-data-[side=left]:-end-4 group-data-[side=right]:start-0 sm:flex',
         // The seam is a pseudo-element so the 16px hit area stays 16px (well
         // over the 8px a pointer needs) while the visible line stays 2px.
         RESIZE_SEAM_CLASS,

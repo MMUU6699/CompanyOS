@@ -5,6 +5,7 @@
  * output, batch and change bodies; the change's Files rows push their diff in
  * the sheet itself (`ReviewFileDiff`).
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 import type { ReviewItem, ReviewVerdict } from '@kortix/sdk';
@@ -46,10 +47,11 @@ function Lines({ lines }: { lines: string[] }) {
  *  warning accent leads it (an accent paints a glyph, never text). The reason
  *  once it expired. Nothing for a call with no expiry. */
 function ApprovalExpiry({ item }: { item: ReviewItem }) {
+  const { t: uiText } = useTranslation();
   if (item.status === 'expired') {
     return (
       <Section>
-        <Text variant="muted">This approval expired. Ask the agent to request it again.</Text>
+        <Text variant="muted">{uiText('interface.thisApprovalExpiredAskTheAgentToRequest')}</Text>
       </Section>
     );
   }
@@ -62,7 +64,7 @@ function ApprovalExpiry({ item }: { item: ReviewItem }) {
     <Section>
       <View className="flex-row items-center gap-1.5">
         {left.soon ? <Icon as={ClockIcon} size={14} className="text-kortix-orange" /> : null}
-        <Text variant="muted">Expires in {left.time}</Text>
+        <Text variant="muted">{uiText('interface.expiresIn')} {left.time}</Text>
       </View>
     </Section>
   );
@@ -89,6 +91,7 @@ export function ReviewBody({
   onAnswer: (item: ReviewItem, verdict: ReviewVerdict, text?: string) => void;
   actionable: boolean;
 } & ChangeFilesProps) {
+  const { t: uiText } = useTranslation();
   switch (item.kind) {
     case 'change':
       return <ChangeBody projectId={projectId} item={item} {...files} />;
@@ -101,9 +104,9 @@ export function ReviewBody({
             <Section key={action.id} title={action.title === item.title ? undefined : action.title}>
               <Text variant="muted">{action.consequence}</Text>
               {action.previewAuthorized === false ? (
-                <Text variant="muted">You do not have access to this call's arguments.</Text>
+                <Text variant="muted">{uiText('interface.youDoNotHaveAccessToThisCall')}</Text>
               ) : action.argsPreview.length === 0 ? (
-                <Text variant="muted">No arguments.</Text>
+                <Text variant="muted">{uiText('interface.noArguments')}</Text>
               ) : (
                 <View className="gap-2">
                   {action.argsPreview.map((arg) => (
@@ -159,7 +162,7 @@ export function ReviewBody({
           {item.detail.previewUrl ? (
             <SettingsGroup>
               <SettingsRow
-                label="Open preview"
+                label={uiText('interface.openPreview')}
                 external
                 onPress={() => void openLink(item.detail.previewUrl!).catch(() => {})}
               />
@@ -170,7 +173,7 @@ export function ReviewBody({
     case 'batch':
       return (
         <>
-          <Section title="Summary">
+          <Section title={uiText('interface.summary')}>
             <Text>{item.detail.note}</Text>
           </Section>
           <SettingsGroup>
@@ -201,33 +204,34 @@ function ChangeBody({
   projectId: string;
   item: Extract<ReviewItem, { kind: 'change' }>;
 } & ChangeFilesProps) {
+  const { t: uiText } = useTranslation();
   const { detail } = item;
   const files = diff?.files ?? [];
   const shown = files.slice(0, MAX_FILE_ROWS);
   return (
     <>
       {detail.whatChanged.length > 0 ? (
-        <Section title="What changed">
+        <Section title={uiText('interface.whatChanged')}>
           <Lines lines={detail.whatChanged} />
         </Section>
       ) : null}
       {detail.impact ? (
-        <Section title="Impact">
+        <Section title={uiText('interface.impact')}>
           <Text>{detail.impact}</Text>
         </Section>
       ) : null}
       {detail.conflicts && detail.conflicts.length > 0 ? (
-        <Section title="Conflicts">
+        <Section title={uiText('interface.conflicts')}>
           <Lines lines={detail.conflicts} />
         </Section>
       ) : null}
       {detail.verification.length > 0 ? (
-        <Section title="Checks">
+        <Section title={uiText('interface.checks')}>
           <Lines lines={detail.verification.map((check) => check.label)} />
         </Section>
       ) : null}
       {detail.requestedChanges && detail.requestedChanges.length > 0 ? (
-        <Section title="Requested changes">
+        <Section title={uiText('interface.requestedChanges')}>
           <Lines lines={detail.requestedChanges.map((change) => change.text)} />
         </Section>
       ) : null}
@@ -239,11 +243,11 @@ function ChangeBody({
             <Skeleton className="h-12 w-full rounded-xl" />
           </View>
         ) : diffFailed ? (
-          <SettingsGroup title="Files">
-            <SettingsRow label="The changes did not load" value="Retry" right={null} onPress={onRetryDiff} />
+          <SettingsGroup title={uiText('files.title')}>
+            <SettingsRow label={uiText('interface.theChangesDidNotLoad')} value="Retry" right={null} onPress={onRetryDiff} />
           </SettingsGroup>
         ) : files.length > 0 ? (
-          <SettingsGroup title="Files">
+          <SettingsGroup title={uiText('files.title')}>
             {shown.map((file) => {
               const { name, dir } = splitFilePath(file.path);
               const meta = fileStatusMeta(file.status, isDark);

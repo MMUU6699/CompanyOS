@@ -215,8 +215,8 @@ export function ReviewPage({
               setVersionsOpened(true);
               versionsSheetRef.current?.present();
             }}
-            accessibilityLabel="Versions"
-            accessibilityHint="Opens the workspace's versions">
+            accessibilityLabel={t('interface.versions')}
+            accessibilityHint={t('interface.opensTheWorkspaceSVersions')}>
             <Icon as={ClockCounterClockwiseIcon} size={HEADER_ICON_SIZE} className="text-foreground" />
           </Button>
         }
@@ -239,10 +239,10 @@ export function ReviewPage({
             ) : isError && !data ? (
               <View className="items-center gap-4 px-6 pt-16">
                 <Text variant="muted" className="text-center">
-                  {(error as Error)?.message ?? 'The review items did not load'}
+                  {(error as Error)?.message ?? t('interface.theReviewItemsDidNotLoad')}
                 </Text>
                 <Button variant="secondary" size="lg" className="rounded-full" onPress={() => void refetch()}>
-                  <Text>Try again</Text>
+                  <Text>{t('common.retry')}</Text>
                 </Button>
               </View>
             ) : visible.length === 0 && !hasNextPage ? (
@@ -333,7 +333,7 @@ export function ReviewPage({
           there's no leading git-branch icon — the ref name carries it. */}
       <KortixBottomSheetModal
         ref={versionsSheetRef}
-        title="Versions"
+        title={t('interface.versions')}
         enableDynamicSizing
         maxDynamicContentSize={Math.floor(height * 0.8)}
         enablePanDownToClose
@@ -348,11 +348,11 @@ export function ReviewPage({
             </View>
           ) : branchesQuery.isError ? (
             <Text variant="muted" className="px-6 py-6">
-              The versions did not load.
+              {t('interface.theVersionsDidNotLoad')}
             </Text>
           ) : (branchesQuery.data?.branches ?? []).length === 0 ? (
             <Text variant="muted" className="px-6 py-6">
-              No versions yet
+              {t('interface.noVersionsYet')}
             </Text>
           ) : (
             <View className="px-4">
@@ -369,7 +369,7 @@ export function ReviewPage({
                       label={shortRef(branch.name)}
                       labelClassName="font-semibold"
                       description={
-                        (branch.subject || 'No commits') +
+                        (branch.subject || t('interface.noCommits')) +
                         (branch.committed_at ? ` · ${relativeTime(branch.committed_at)}` : '')
                       }
                       value={delta || undefined}

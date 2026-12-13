@@ -14,6 +14,7 @@
  * on web: each scraped domain is sent to Google when the row renders.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { resolveScrapeResults, wsDomain, type ScrapeResult } from '@kortix/sdk';
@@ -97,6 +98,7 @@ function ScrapeResultItem({ result, first }: { result: ScrapeResult; first: bool
 }
 
 export function ScrapeWebpageTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { chain } = useToolRowVariant();
   const input = partInput(call);
@@ -116,7 +118,7 @@ export function ScrapeWebpageTool({ call, defaultOpen, forceOpen, locked }: Tool
           numberOfLines={1}
           style={[chain ? TURN_TYPE.rowSm : TURN_TYPE.xs, { flexShrink: 0, fontFamily: FONT_MEDIUM, color: palette.foreground }]}
         >
-          Scraping Website
+          {uiText('interface.scrapingWebsite')}
         </Text>
       }
       defaultOpen={defaultOpen}

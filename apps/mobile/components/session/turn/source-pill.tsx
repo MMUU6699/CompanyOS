@@ -9,6 +9,7 @@
  * Telegram message, a prompt another Kortix session sent, a reminder fire and
  * a trigger fire.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -59,6 +60,7 @@ export function SourcePill({
   /** One primary pill under the rows (Open session). */
   action?: { label: string; onPress: () => void };
 }) {
+  const { t: uiText } = useTranslation();
   const tone = useTone();
   const colors = THEME[tone];
   const insets = useSafeAreaInsets();
@@ -72,7 +74,7 @@ export function SourcePill({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${source}, ${sender}`}
-        accessibilityHint="Shows where this message came from"
+        accessibilityHint={uiText('interface.showsWhereThisMessageCameFrom')}
         hitSlop={{ top: 10, bottom: 10, left: 4, right: 4 }}
         onPress={() => {
           haptics.selection();

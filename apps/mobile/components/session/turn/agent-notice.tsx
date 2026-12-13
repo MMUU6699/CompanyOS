@@ -9,6 +9,7 @@
  * A batch is the same rows, stacked. A failure says so in one sentence.
  */
 
+import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
 import { Text } from '@/components/ui/text';
 import { NOTICE_GLYPH, noticeExcerpt, noticeName, noticeReport, type AgentNoticePrompt } from '@/lib/session/agent-notice';
@@ -49,6 +50,7 @@ export function AgentNotice({ prompt, onOpenSession }: { prompt: AgentNoticeProm
 }
 
 function NoticeRow({ notice, onOpenSession }: { notice: SubagentNotice; onOpenSession?: (sessionId: string) => void }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const report = noticeReport(notice.result);
   const failed = notice.status === 'failed';
@@ -65,7 +67,7 @@ function NoticeRow({ notice, onOpenSession }: { notice: SubagentNotice; onOpenSe
       body={
         <AgentRowBody>
           {failed ? (
-            <Text style={[TURN_TYPE.sm, { color: palette.foreground }]}>The agent stopped before it finished.</Text>
+            <Text style={[TURN_TYPE.sm, { color: palette.foreground }]}>{uiText('interface.theAgentStoppedBeforeItFinished')}</Text>
           ) : report ? (
             <OutputBlock text={report} markdown />
           ) : null}

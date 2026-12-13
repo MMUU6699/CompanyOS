@@ -6,6 +6,7 @@
  * DOCX) in `./file-preview-documents`.
  */
 
+import { useTranslation } from 'react-i18next';
 import React, { useMemo } from 'react';
 import { View, ScrollView, Platform } from 'react-native';
 import { MermaidBlock } from '@/components/markdown/mermaid/MermaidBlock';
@@ -141,6 +142,7 @@ function HtmlPreview({
   filePath?: string;
   sandboxUrl?: string;
 }) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
 
@@ -176,7 +178,7 @@ function HtmlPreview({
                 className="text-sm mt-4 font-roobert"
                 style={{ color: isDark ? withAlpha(THEME.dark.foreground, 0.5) : withAlpha(THEME.light.foreground, 0.5) }}
               >
-                Loading preview...
+                {uiText('interface.loadingPreview')}
               </Text>
             </View>
           }
@@ -223,6 +225,7 @@ export function TextPreview({ content }: { content: string }) {
  * CSV Preview Component (Simple Table View)
  */
 function CsvPreview({ content }: { content: string }) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const bottomInset = React.useContext(FilePreviewBottomInsetContext);
@@ -296,7 +299,7 @@ function CsvPreview({ content }: { content: string }) {
 
         {dataRows.length > 100 && (
           <Text className="text-xs text-muted-foreground text-center mt-4">
-            Showing first 100 rows of {dataRows.length}
+            {uiText('interface.showingFirst100RowsOf')} {dataRows.length}
           </Text>
         )}
         </View>
@@ -349,6 +352,7 @@ function FallbackPreview({
  * Notice above a text preview that shows only the start of the file.
  */
 function TruncationNotice() {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
 
@@ -358,7 +362,7 @@ function TruncationNotice() {
       style={{ backgroundColor: isDark ? THEME.dark.background : THEME.light.background }}
     >
       <Text variant="muted" className="text-center">
-        Showing the first {Math.round(TEXT_TRUNCATE_DISPLAY_BYTES / 1024)} KB. Download the file to see all of it.
+        {uiText('interface.showingTheFirst')} {Math.round(TEXT_TRUNCATE_DISPLAY_BYTES / 1024)} {uiText('interface.kbDownloadTheFileToSeeAllOf')}
       </Text>
     </View>
   );

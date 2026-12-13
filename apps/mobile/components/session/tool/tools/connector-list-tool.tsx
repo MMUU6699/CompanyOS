@@ -7,6 +7,7 @@
  * `hover:bg-muted/30` has no touch equivalent and is not drawn.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useMemo } from 'react';
 import { View } from 'react-native';
 import { Badge } from '@/components/ui/badge';
@@ -30,6 +31,7 @@ import { FONT_MEDIUM, TURN_SPACE, TURN_TYPE, useTurnPalette } from '../shared/st
 import type { ToolProps } from '../shared/types';
 
 export function ConnectorListTool({ call, defaultOpen, forceOpen }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const input = partInput(call);
   const output = partOutput(call);
@@ -84,11 +86,11 @@ export function ConnectorListTool({ call, defaultOpen, forceOpen }: ToolProps) {
         <ToolOutputFallback output={output} toolName="connector_list" />
       ) : output ? (
         <ToolResultCard>
-          <ToolEmptyState message="No connectors found." />
+          <ToolEmptyState message={uiText('interface.noConnectorsFound')} />
         </ToolResultCard>
       ) : (
         <ToolResultCard>
-          <ToolEmptyState message="Loading connectors…" />
+          <ToolEmptyState message={uiText('interface.loadingConnectors')} />
         </ToolResultCard>
       )}
     </BasicTool>

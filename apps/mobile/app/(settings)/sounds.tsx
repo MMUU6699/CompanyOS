@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 import {
@@ -32,6 +33,7 @@ const EVENTS: { id: SoundEvent; label: string; icon: typeof Volume2 }[] = [
 ];
 
 export default function SoundsScreen() {
+  const { t: uiText } = useTranslation();
   const preferences = useSoundStore((s) => s.preferences);
   const setPack = useSoundStore((s) => s.setPack);
   const setEventEnabled = useSoundStore((s) => s.setEventEnabled);
@@ -75,7 +77,7 @@ export default function SoundsScreen() {
 
   return (
     <SettingsPage>
-      <SettingsGroup title="Sound pack">
+      <SettingsGroup title={uiText('interface.soundPack')}>
         {PACKS.map((pack) => (
           <SettingsRow
             key={pack.id}
@@ -89,7 +91,7 @@ export default function SoundsScreen() {
       </SettingsGroup>
 
       {!isOff && (
-        <SettingsGroup title="Sound events">
+        <SettingsGroup title={uiText('interface.soundEvents')}>
           {EVENTS.map((event) => (
             <SettingsRow
               key={event.id}
@@ -116,10 +118,10 @@ export default function SoundsScreen() {
         </SettingsGroup>
       )}
 
-      <SettingsGroup title="Feedback">
+      <SettingsGroup title={uiText('interface.feedback')}>
         <SettingsRow
           icon={Vibrate}
-          label="Haptic feedback"
+          label={uiText('interface.hapticFeedback')}
           right={
             <Switch checked={preferences.hapticsEnabled} onCheckedChange={handleHapticsToggle} />
           }

@@ -1,4 +1,5 @@
 // apps/mobile/components/kortix/sheet.tsx
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { Keyboard, Platform, View, useWindowDimensions, type ViewStyle } from 'react-native';
 import {
@@ -294,6 +295,7 @@ export function SheetTitleRow({
   /** Replaces the centred title text (e.g. a tab list). */
   center?: React.ReactNode;
 }) {
+  const { t: uiText } = useTranslation();
   const glass = LIQUID_GLASS_AVAILABLE;
   return (
     // `gap-3`: 12pt between the close button, the title (or `center`) and the
@@ -317,7 +319,7 @@ export function SheetTitleRow({
             size="icon"
             className="rounded-full"
             onPress={onClose}
-            accessibilityLabel="Close"
+            accessibilityLabel={uiText('common.close')}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
             <Icon as={XIcon} size={20} className="text-foreground" />
           </Button>
@@ -714,6 +716,7 @@ export function CopyContentButton({
   text: string;
   label?: string;
 }) {
+  const { t: uiText } = useTranslation();
   const [copied, setCopied] = React.useState(false);
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   React.useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
@@ -723,7 +726,7 @@ export function CopyContentButton({
       size="icon"
       className="rounded-full"
       hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-      accessibilityLabel={copied ? 'Copied' : label}
+      accessibilityLabel={copied ? uiText('interface.copied') : label}
       onPress={async () => {
         await Clipboard.setStringAsync(text);
         haptics.success();

@@ -12,6 +12,7 @@
  * a phone); pills are `Button`s (`secondary` active, `ghost` otherwise).
  */
 
+import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { ScrollView, View, type LayoutRectangle, type ScrollViewInstance } from 'react-native';
 import { Button } from '@/components/ui/button';
@@ -49,6 +50,7 @@ export function ShowCarousel({
   toolbarActions,
   refreshKey = 0,
 }: ShowCarouselProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const [currentIndex, setCurrentIndex] = useState(0);
   const count = items.length;
@@ -116,7 +118,7 @@ export function ShowCarousel({
               size="icon"
               disabled={currentIndex === 0}
               onPress={() => goTo(currentIndex - 1)}
-              accessibilityLabel="Previous item"
+              accessibilityLabel={uiText('interface.previousItem')}
             >
               <Icon as={CaretLeftIcon} size={TURN_SPACE.icon} color={palette.foreground} />
             </Button>
@@ -125,7 +127,7 @@ export function ShowCarousel({
               size="icon"
               disabled={currentIndex >= count - 1}
               onPress={() => goTo(currentIndex + 1)}
-              accessibilityLabel="Next item"
+              accessibilityLabel={uiText('interface.nextItem')}
             >
               <Icon as={CaretRightIcon} size={TURN_SPACE.icon} color={palette.foreground} />
             </Button>
@@ -143,7 +145,7 @@ export function ShowCarousel({
             }}
           >
             {items.map((item, i) => {
-              const label = labels[i] ?? 'Item';
+              const label = labels[i] ?? uiText('interface.item');
               const active = i === currentIndex;
               return (
                 <View

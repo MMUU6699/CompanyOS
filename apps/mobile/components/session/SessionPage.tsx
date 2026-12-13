@@ -727,7 +727,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
     delivery: SessionPromptDelivery = 'steer',
   ) => {
     if (!projectId || !projectSessionId) {
-      toast.error('No session to queue a prompt');
+      toast.error(t('interface.noSessionToQueueAPrompt'));
       throw new Error('No project session to queue a prompt');
     }
     const nowMs = Date.now();
@@ -751,10 +751,10 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
       void refreshQueue();
     } catch (error) {
       log.error('[SessionPage] Could not queue prompt:', error);
-      toast.error('Could not queue the message. Try again.');
+      toast.error(t('interface.couldNotQueueTheMessageTryAgain'));
       throw error;
     }
-  }, [projectId, projectSessionId, sessionId, refreshQueue, toast]);
+  }, [t, projectId, projectSessionId, sessionId, refreshQueue, toast]);
 
   // Queue expanded/collapsed state
   const [queueExpanded, setQueueExpanded] = useState(false);
@@ -864,7 +864,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
         removeOptimisticMessage(sessionId, messageId);
         const hasAttachments = Boolean(attachments?.files?.length || attachments?.fileParts?.length);
         if (!retryIds && !hasAttachments) {
-          toast.error(extractSendErrorMessage(err) || 'Could not send message. Your draft was restored.');
+          toast.error(extractSendErrorMessage(err) || t('interface.couldNotSendMessageYourDraftWasRestored'));
           return false;
         }
         useFailedSendStore.getState().markFailed(sessionId, messageId, {
@@ -908,7 +908,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
             setLocalSessionStatus(sessionId, { type: 'idle' });
             removeOptimisticMessage(sessionId, messageId);
             setSubThreadReadOnly(true);
-            toast.error(extractSendErrorMessage(err) || 'This sub-agent takes no messages.');
+            toast.error(extractSendErrorMessage(err) || t('interface.thisSubAgentTakesNoMessages'));
             return false;
           }
           return rollbackPreAcceptance(err);
@@ -951,7 +951,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
         return rollbackPreAcceptance(err);
       }
     },
-    [sessionId, projectId, projectSessionId, isSubThread, toast],
+    [t, sessionId, projectId, projectSessionId, isSubThread, toast],
   );
 
   // "Try again" on a failed send: the failed copy leaves the thread and the
@@ -998,7 +998,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
       if (previousStatus) setLocalSessionStatus(sessionId, previousStatus);
       setIsBusy(true);
       // A refused stop (403 `not_turn_prompter`) says who may stop the run.
-      toast.error(stopRefusalMessage(reason, t('sessions.stopNotAllowed')) ?? "Couldn't stop. Kortix is still working.");
+      toast.error(stopRefusalMessage(reason, t('sessions.stopNotAllowed')) ?? t('interface.couldnTStopKortixIsStillWorking'));
     };
     try {
       const current = runtimeRef.current;
@@ -1026,9 +1026,9 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
       await refreshQueue();
     } catch (error) {
       log.error('[SessionPage] Could not prioritize prompt:', error);
-      toast.error('Could not send this message now. Try again.');
+      toast.error(t('interface.couldNotSendThisMessageNowTryAgain'));
     }
-  }, [projectId, projectSessionId, refreshQueue, toast]);
+  }, [t, projectId, projectSessionId, refreshQueue, toast]);
 
   // Agent/model/variant config — web's inputs, `@kortix/sdk`'s rules.
   // Agents: the project's own, from the Kortix project config (`threadAgents`,
@@ -1204,7 +1204,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
         // The editor stays open with the draft, so Send can be tried again.
         log.error('[SessionPage] Rewind failed:', err?.message || err);
         // A runtime without rewind answers in its own words.
-        toast.error(unsupportedFeatureMessage(err) ?? "Couldn't edit the message. Try again.");
+        toast.error(unsupportedFeatureMessage(err) ?? t('interface.couldnTEditTheMessageTryAgain'));
         editPendingRef.current = false;
         setEditPending(false);
         return;
@@ -1226,7 +1226,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
       const { fileParts, text: sendText } = editResendAttachments(kept, text);
       await handleSend(sendText, options, undefined, { fileParts, files: [] });
     },
-    [runtimeReady, sessionId, handleSend, toast],
+    [t, runtimeReady, sessionId, handleSend, toast],
   );
 
   // The thread's turns (`sessionLogTurns`): `live` marks the working turn
@@ -2091,10 +2091,10 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
         await answerPermission(requestId, reply);
       } catch (err: any) {
         log.error('[SessionPage] Permission reply failed:', err?.message || err);
-        toast.error("Couldn't send the permission reply. Try again.");
+        toast.error(t('interface.couldnTSendThePermissionReplyTryAgain'));
       }
     },
-    [runtimeReady, toast],
+    [t, runtimeReady, toast],
   );
 
   // Inline-code file paths in the transcript open the file viewer.
@@ -2238,9 +2238,9 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
     try {
       const removed = await deleteSessionPrompt(projectId, projectSessionId, promptId);
       await refreshQueue();
-      toast.info('Removed from queue', {
+      toast.info(t('interface.removedFromQueue'), {
         action: {
-          label: 'Undo',
+          label: t('sessions.undo'),
           kind: 'undo',
           onPress: () => void createSessionPrompt(projectId, projectSessionId, {
             clientMessageId: removed.client_message_id,
@@ -2249,14 +2249,14 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
             ...(removed.placement ? { placement: removed.placement } : {}),
             ...(removed.overrides ? { overrides: removed.overrides } : {}),
             remintOnDelivery: true,
-          }).then(refreshQueue).catch(() => toast.error('Could not restore message. Try again.')),
+          }).then(refreshQueue).catch(() => toast.error(t('interface.couldNotRestoreMessageTryAgain'))),
         },
       });
     } catch (error) {
       log.error('[SessionPage] Could not remove prompt:', error);
-      toast.error('Could not remove message. Try again.');
+      toast.error(t('interface.couldNotRemoveMessageTryAgain'));
     }
-  }, [projectId, projectSessionId, refreshQueue, toast]);
+  }, [t, projectId, projectSessionId, refreshQueue, toast]);
   // The oldest pending permission, pinned above the composer (COR-137 Task 7)
   // — above the queue panel in the same top slot, so it is never missed
   // off-screen while a tool call waits on it.
@@ -2320,7 +2320,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
     void loadOlderRef.current()
       .catch((error: unknown) => {
         log.warn('[SessionPage] Loading older messages failed:', error instanceof Error ? error.message : error);
-        toast.error('Could not load earlier messages');
+        toast.error(t('interface.couldNotLoadEarlierMessages'));
       })
       .finally(() => {
         // The native position fix scrolls the list: not the reader's scroll.
@@ -2330,7 +2330,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
           setHoldPosition(false);
         }, OLDER_HOLD_POSITION_MS);
       });
-  }, [markOwnScroll, toast]);
+  }, [t, markOwnScroll, toast]);
   const olderControl = olderHistoryControl({ hasOlder, isLoadingOlder, turnCount: turns.length });
   const olderHistoryHeader = useMemo(
     () =>
@@ -2349,7 +2349,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
     [olderControl?.label, olderControl?.disabled, handleLoadOlder],
   );
 
-  const title = sessionTitle ?? (session?.title || 'New Session');
+  const title = sessionTitle ?? (session?.title || t('interface.newSession2'));
 
   // ── Sub-agent relationship (COR-162) ────────────────────────────────────
   // The same relation as the session list (`metadata.spawned_by_session`,
@@ -2590,7 +2590,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
             // session's root: a sub-agent's thread sends text only.
             canAttach={Boolean(projectId && projectSessionId) && !isSubThread}
             disabled={subThreadReadOnly}
-            placeholder={subThreadReadOnly ? 'This sub-agent takes no messages' : undefined}
+            placeholder={subThreadReadOnly ? t('interface.thisSubAgentTakesNoMessages2') : undefined}
             onEnqueue={handleEnqueue}
             commands={composerCommands}
             onCommand={handleCommand}
@@ -2709,6 +2709,7 @@ const SCROLL_BUTTON_EASING = ReanimatedEasing.bezier(0.23, 1, 0.32, 1);
  * scrolling under it.
  */
 function ScrollToBottomButton({ visible, onPress }: { visible: boolean; onPress: () => void }) {
+  const { t: uiText } = useTranslation();
   const progress = useSharedValue(visible ? 1 : 0);
 
   useEffect(() => {
@@ -2738,7 +2739,7 @@ function ScrollToBottomButton({ visible, onPress }: { visible: boolean; onPress:
           variant={LIQUID_GLASS_AVAILABLE ? 'ghost' : 'secondary'}
           size="icon"
           className={LIQUID_GLASS_AVAILABLE ? 'rounded-full' : 'rounded-full border border-border'}
-          accessibilityLabel="Scroll to bottom"
+          accessibilityLabel={uiText('interface.scrollToBottom')}
           onPress={onPress}
         >
           <Icon as={CaretDownIcon} size={20} className="text-foreground" />
@@ -2826,6 +2827,7 @@ function QueuePanel({
   onSendNow: (id: string) => void;
   isDark: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const bgColor = isDark ? withAlpha(THEME.dark.foreground, 0.04) : withAlpha(THEME.light.foreground, 0.03);
   const borderColor = isDark ? withAlpha(THEME.dark.foreground, 0.08) : withAlpha(THEME.light.foreground, 0.06);
   const mutedText = isDark ? THEME.dark.mutedForeground : THEME.light.mutedForeground;
@@ -2847,7 +2849,7 @@ function QueuePanel({
           variant="ghost"
           onPress={onToggle}
           accessibilityState={{ expanded }}
-          accessibilityLabel={`${queueHeaderLabel(messages.length)}. ${expanded ? 'Hide' : 'Show'} queued messages`}
+          accessibilityLabel={`${queueHeaderLabel(messages.length)}. ${expanded ? uiText('interface.hide') : uiText('interface.show')} queued messages`}
           className="h-auto w-auto flex-1 flex-row items-center justify-start gap-2 rounded-none active:opacity-70"
           style={{ minHeight: 44, paddingLeft: 12, paddingRight: 4, paddingVertical: 10 }}
         >
@@ -2905,10 +2907,10 @@ function QueuePanel({
                     size="sm"
                     className="rounded-full"
                     onPress={() => onSendNow(qm.prompt_id)}
-                    accessibilityLabel="Send now"
-                    accessibilityHint={busy ? 'Stops the current reply and sends this message' : undefined}
+                    accessibilityLabel={uiText('interface.sendNow')}
+                    accessibilityHint={busy ? uiText('interface.stopsTheCurrentReplyAndSendsThisMessage') : undefined}
                   >
-                    <Text>Send now</Text>
+                    <Text>{uiText('interface.sendNow')}</Text>
                   </Button>
                 )}
                 {/* 40pt box + the Button's default 2pt hit slop = 44pt target. */}
@@ -2918,7 +2920,7 @@ function QueuePanel({
                     size="icon"
                     className="rounded-full"
                     onPress={() => onRemove(qm.prompt_id)}
-                    accessibilityLabel="Remove from queue"
+                    accessibilityLabel={uiText('interface.removeFromQueue')}
                   >
                     <XIcon size={16} color={mutedText} />
                   </Button>

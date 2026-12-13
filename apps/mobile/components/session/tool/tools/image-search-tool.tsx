@@ -12,6 +12,7 @@
  * title is the tile's accessibility label.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useMemo, useState } from 'react';
 import { Image, View } from 'react-native';
 import { humanizeSearchQuery } from '@kortix/sdk';
@@ -39,6 +40,7 @@ import type { ToolProps } from '../shared/types';
 const GRID_GAP = webSpace(1.5);
 
 function ImageTile({ url, title, size }: { url: string; title: string; size: number }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { openExternal } = useToolNavigation();
   const [failed, setFailed] = useState(false);
@@ -46,7 +48,7 @@ function ImageTile({ url, title, size }: { url: string; title: string; size: num
   return (
     <PressableSurface
       accessibilityRole="imagebutton"
-      accessibilityLabel={title || 'Image result'}
+      accessibilityLabel={title || uiText('interface.imageResult')}
       onPress={() => openExternal(url)}
       style={({ pressed }) => ({
         width: size,
@@ -76,6 +78,7 @@ function ImageGrid({ tiles }: { tiles: Array<{ url: string; title: string }> }) 
 }
 
 export function ImageSearchTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { chain } = useToolRowVariant();
   const input = partInput(call);
@@ -95,7 +98,7 @@ export function ImageSearchTool({ call, defaultOpen, forceOpen, locked }: ToolPr
       trigger={
         <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: TURN_SPACE.gap1_5 }}>
           <Text variant="muted" style={[type, { flexShrink: 0, fontFamily: FONT_MEDIUM, color: palette.foreground }]}>
-            Image Search
+            {uiText('interface.imageSearch')}
           </Text>
           <Text
             variant="muted"

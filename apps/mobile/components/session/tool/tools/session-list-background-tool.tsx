@@ -9,6 +9,7 @@
  * "No background sessions".
  */
 
+import { useTranslation } from 'react-i18next';
 import { useMemo } from 'react';
 import { View } from 'react-native';
 import { Text } from '@/components/ui/text';
@@ -32,6 +33,7 @@ import type { ToolProps } from '../shared/types';
 import { ToolScroll } from '../shared/surface';
 
 export function SessionListBackgroundTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const input = partInput(call);
   const output = partOutput(call);
@@ -48,7 +50,7 @@ export function SessionListBackgroundTool({ call, defaultOpen, forceOpen, locked
     <BasicTool
       disclosureId={disclosureKey('tool', call.id)}
       icon={StackIcon}
-      trigger={{ title: 'Background work', subtitle: project || 'all workspaces', args }}
+      trigger={{ title: uiText('interface.backgroundWork'), subtitle: project || 'all workspaces', args }}
       defaultOpen={defaultOpen}
       forceOpen={forceOpen}
       locked={locked}
@@ -99,7 +101,7 @@ export function SessionListBackgroundTool({ call, defaultOpen, forceOpen, locked
       ) : output ? (
         <OutputBlock text={output} markdown />
       ) : noWorkers ? (
-        <ToolEmptyState message="No background sessions" />
+        <ToolEmptyState message={uiText('interface.noBackgroundSessions')} />
       ) : null}
     </BasicTool>
   );

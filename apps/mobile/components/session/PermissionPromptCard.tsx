@@ -12,6 +12,7 @@
  * line — this card is the one place with controls.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 import { Text } from '@/components/ui/text';
@@ -29,6 +30,7 @@ interface PermissionPromptCardProps {
 }
 
 export function PermissionPromptCard({ permission, onReply }: PermissionPromptCardProps) {
+  const { t: uiText } = useTranslation();
   const [replying, setReplying] = useState(false);
 
   const reply = useCallback(
@@ -51,7 +53,7 @@ export function PermissionPromptCard({ permission, onReply }: PermissionPromptCa
       <View className="flex-row items-center gap-1.5">
         <Icon as={ShieldWarningIcon} size={14} className="text-kortix-orange" />
         <Text variant="small" className="text-kortix-orange">
-          Permission needed
+          {uiText('interface.permissionNeeded')}
         </Text>
       </View>
       <Text variant="small" className="leading-5">
@@ -73,7 +75,7 @@ export function PermissionPromptCard({ permission, onReply }: PermissionPromptCa
             disabled={replying}
             onPress={() => reply('reject')}
           >
-            <Text maxFontSizeMultiplier={BUTTON_LABEL_MAX_FONT_SCALE.lg}>Deny</Text>
+            <Text maxFontSizeMultiplier={BUTTON_LABEL_MAX_FONT_SCALE.lg}>{uiText('interface.deny')}</Text>
           </Button>
         </View>
         <View className="flex-1">
@@ -84,7 +86,7 @@ export function PermissionPromptCard({ permission, onReply }: PermissionPromptCa
             disabled={replying}
             onPress={() => reply('once')}
           >
-            <Text maxFontSizeMultiplier={BUTTON_LABEL_MAX_FONT_SCALE.lg}>Allow once</Text>
+            <Text maxFontSizeMultiplier={BUTTON_LABEL_MAX_FONT_SCALE.lg}>{uiText('interface.allowOnce')}</Text>
           </Button>
         </View>
       </View>
@@ -96,7 +98,7 @@ export function PermissionPromptCard({ permission, onReply }: PermissionPromptCa
           onPress={() => reply('always')}
         >
           <Text maxFontSizeMultiplier={BUTTON_LABEL_MAX_FONT_SCALE.sm} className="text-muted-foreground">
-            Always allow
+            {uiText('interface.alwaysAllow')}
           </Text>
         </Button>
       </View>

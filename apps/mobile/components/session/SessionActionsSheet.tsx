@@ -289,7 +289,7 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
       const status = readSessionStatus(target.sessionId);
       if (status?.type === 'busy' || status?.type === 'retry') {
         haptics.warning();
-        toast.error('The session is working. Compact it when it stops.');
+        toast.error(t('interface.theSessionIsWorkingCompactItWhenIt'));
         return;
       }
       haptics.medium();
@@ -299,10 +299,10 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
       compactSession.mutate(target, {
         onError: (error) => {
           haptics.warning();
-          toast.error(error instanceof Error && error.message ? error.message : 'Unable to compact the session. Try again.');
+          toast.error(error instanceof Error && error.message ? error.message : t('interface.unableToCompactTheSessionTryAgain'));
         },
       });
-    }, [compactSession, toast]);
+    }, [t, compactSession, toast]);
 
     const handleSheetDismiss = React.useCallback(() => {
       const session = menuSession;
@@ -322,20 +322,20 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
           .getState()
           .requestSend(liveSessionId, openChangeRequestPrompt(changeRequestBaseRef(session)));
         haptics.success();
-        toast.success('Asked your agent to propose these changes for review.');
+        toast.success(t('interface.askedYourAgentToProposeTheseChangesFor'));
       } else if (next === 'files') {
         // Pushed only now, so the page animates over the thread, not under the sheet.
         onOpenFiles?.();
       } else if (next === 'compact') {
         confirm({
-          title: 'Compact session',
+          title: t('interface.compactSession'),
           description:
-            'Older messages are summarized into a short recap to free up context. Recent messages stay as they are.',
-          confirmLabel: 'Compact',
+            t('interface.olderMessagesAreSummarizedIntoAShortRecap'),
+          confirmLabel: t('interface.compact'),
           onConfirm: runCompact,
         });
       }
-    }, [menuSession, confirm, runCompact, liveSessionId, toast, takeAfterClose, onOpenFiles]);
+    }, [t, menuSession, confirm, runCompact, liveSessionId, toast, takeAfterClose, onOpenFiles]);
 
     const pushView = React.useCallback((view: Exclude<SheetView, 'options'>) => {
       haptics.tap();
@@ -518,7 +518,7 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
           tabs.navigateToSession(null);
         }
         haptics.success();
-        toast.success('Session deleted');
+        toast.success(t('interface.sessionDeleted'));
         setConfirmDelete(null);
       } catch {
         undo();
@@ -528,7 +528,7 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
         deletingRef.current = false;
         void invalidateSessions();
       }
-    }, [confirmDelete, deleteSession, projectId, queryClient, toast, invalidateSessions]);
+    }, [t, confirmDelete, deleteSession, projectId, queryClient, toast, invalidateSessions]);
 
     const menuStatus = menuSession ? sessionDisplayStatus(menuSession) : null;
     const canManageLifecycle = menuSession?.can_manage_lifecycle !== false;
@@ -570,7 +570,7 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
                 : PUSHED_VIEW_TITLE[sheetView]
               : menuSession
                 ? sessionDisplayTitle(menuSession)
-                : 'Session'
+                : t('interface.session2')
           }
           titleLeading={sheetView !== 'options' ? <SheetBackButton onPress={popView} /> : undefined}
           enableDynamicSizing
@@ -598,7 +598,7 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
                       {topRows.openChangeRequest.visible ? (
                         <SettingsRow
                           icon={GitPullRequestIcon}
-                          label="Open change request"
+                          label={t('interface.openChangeRequest')}
                           onPress={() => {
                             haptics.tap();
                             closeThen('open-cr');
@@ -608,7 +608,7 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
                       {topRows.viewChanges.visible ? (
                         <SettingsRow
                           icon={GitDiffIcon}
-                          label="View changes"
+                          label={t('interface.viewChanges')}
                           value={topRows.viewChanges.value}
                           disabled={!topRows.viewChanges.enabled}
                           right={topRows.viewChanges.enabled ? undefined : null}
@@ -618,7 +618,7 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
                       {topRows.files.visible ? (
                         <SettingsRow
                           icon={FolderOpenIcon}
-                          label="Files"
+                          label={t('files.title')}
                           right={null}
                           onPress={() => {
                             haptics.tap();
@@ -629,7 +629,7 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
                       {topRows.compact.visible ? (
                         <SettingsRow
                           icon={StackIcon}
-                          label="Compact"
+                          label={t('interface.compact')}
                           value={topRows.compact.value}
                           disabled={!topRows.compact.enabled}
                           right={null}
@@ -644,9 +644,9 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
                     </SettingsGroup>
                   ) : null}
                   <SettingsGroup>
-                    <SettingsRow icon={Pencil} label="Rename" onPress={() => pushView('rename')} />
+                    <SettingsRow icon={Pencil} label={t('artifacts.rename')} onPress={() => pushView('rename')} />
                     {canManageSharing ? (
-                      <SettingsRow icon={ShareNetworkIcon} label="Share" onPress={() => pushView('share')} />
+                      <SettingsRow icon={ShareNetworkIcon} label={t('interface.share')} onPress={() => pushView('share')} />
                     ) : null}
                     {/* KRTX-2418: the viewer's own list, so no permission gate. */}
                     {listActions ? (
@@ -668,20 +668,20 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
                     {canManageLifecycle ? (
                       <SettingsRow
                         icon={RotateCcw}
-                        label="Restart sandbox"
+                        label={t('interface.restartSandbox')}
                         right={null}
                         onPress={handleRestart}
                       />
                     ) : null}
                     {canManageLifecycle && menuStatus === 'running' ? (
-                      <SettingsRow icon={Square} label="Stop" right={null} onPress={handleStop} />
+                      <SettingsRow icon={Square} label={t('interface.stop')} right={null} onPress={handleStop} />
                     ) : null}
                   </SettingsGroup>
                   {canManageLifecycle ? (
                     <SettingsGroup>
                       <SettingsRow
                         icon={Trash2}
-                        label="Delete session"
+                        label={t('interface.deleteSession')}
                         destructive
                         right={null}
                         onPress={() => {
@@ -748,17 +748,17 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
           }}>
           <AlertDialogContent className="rounded-3xl">
             <AlertDialogHeader>
-              <AlertDialogTitle>Delete session</AlertDialogTitle>
+              <AlertDialogTitle>{t('interface.deleteSession')}</AlertDialogTitle>
               <AlertDialogDescription className={deleteFailed ? 'text-destructive' : undefined}>
                 {deleteFailed
-                  ? 'Unable to delete. Check your connection and try again.'
+                  ? t('interface.unableToDeleteCheckYourConnectionAndTry')
                   : `Delete “${deleteTitle}”? Its sandbox is removed. You can restore the session for 30 days. After that, its messages, files and branch are deleted.`}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel asChild disabled={deleteSession.isPending}>
                 <Button variant="secondary" size="lg" className="rounded-full">
-                  <Text>Cancel</Text>
+                  <Text>{t('common.cancel')}</Text>
                 </Button>
               </AlertDialogCancel>
               <Button
@@ -767,7 +767,7 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
                 className="rounded-full"
                 disabled={deleteSession.isPending}
                 onPress={confirmDeleteSession}>
-                <Text>{deleteSession.isPending ? 'Deleting…' : 'Delete session'}</Text>
+                <Text>{deleteSession.isPending ? 'Deleting…' : t('interface.deleteSession')}</Text>
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>

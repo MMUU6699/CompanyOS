@@ -10,6 +10,7 @@
  * - Zero emojis, zero raw JSON, full Light/Dark mode + English & Arabic copy
  */
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { AppState, Pressable, TextInput, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
@@ -189,7 +190,7 @@ export function MobileOnboardingStepper({
   activeStep: 1 | 2;
   step1Complete?: boolean;
 }) {
-  const { copy, isAr } = useMobileOnboardingLocale();
+  const { copy } = useMobileOnboardingLocale();
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
   const colors = THEME[scheme];
@@ -197,10 +198,10 @@ export function MobileOnboardingStepper({
   return (
     <View
       className="mb-1 flex-row items-center gap-2.5"
-      style={{ flexDirection: isAr ? 'row-reverse' : 'row' }}>
+      style={{ flexDirection: 'row' }}>
       <View
         className="flex-row items-center gap-2"
-        style={{ flexDirection: isAr ? 'row-reverse' : 'row' }}>
+        style={{ flexDirection: 'row' }}>
         <View
           className="size-5 items-center justify-center rounded-full border border-border"
           style={{
@@ -237,7 +238,7 @@ export function MobileOnboardingStepper({
 
       <View
         className="flex-row items-center gap-2"
-        style={{ flexDirection: isAr ? 'row-reverse' : 'row' }}>
+        style={{ flexDirection: 'row' }}>
         <View
           className="size-5 items-center justify-center rounded-full"
           style={{
@@ -285,6 +286,7 @@ export function DaytonaStepView({
   onSkipToSignIn,
   onCancel,
 }: DaytonaStepViewProps) {
+  const { t: uiText } = useTranslation();
   const { copy, isAr } = useMobileOnboardingLocale();
   const { colorScheme } = useColorScheme();
   const scheme = colorScheme === 'dark' ? 'dark' : 'light';
@@ -557,7 +559,7 @@ export function DaytonaStepView({
                 key={item.title}
                 className={idx > 0 ? 'border-t border-border px-4 py-3.5' : 'px-4 py-3.5'}
                 style={{
-                  flexDirection: isAr ? 'row-reverse' : 'row',
+                  flexDirection: 'row',
                   alignItems: 'flex-start',
                   gap: 12,
                 }}>
@@ -609,7 +611,7 @@ export function DaytonaStepView({
         <View className="gap-3.5 rounded-2xl border border-border bg-card p-4">
           <View
             className="flex-row items-center justify-between"
-            style={{ flexDirection: isAr ? 'row-reverse' : 'row' }}>
+            style={{ flexDirection: 'row' }}>
             <View className="gap-0.5">
               <Text variant="small" className="text-muted-foreground">
                 {copy.confirmationCode}
@@ -696,10 +698,10 @@ export function DaytonaStepView({
           }}
           accessibilityRole="button"
           className="flex-row items-center justify-between py-1.5"
-          style={{ flexDirection: isAr ? 'row-reverse' : 'row' }}>
+          style={{ flexDirection: 'row' }}>
           <View
             className="flex-row items-center gap-2"
-            style={{ flexDirection: isAr ? 'row-reverse' : 'row' }}>
+            style={{ flexDirection: 'row' }}>
             <Icon as={KeyIcon} size={15} className="text-muted-foreground" />
             <Text variant="small" className="font-roobert-medium text-muted-foreground">
               {copy.manualToggle}
@@ -720,7 +722,7 @@ export function DaytonaStepView({
                 setErrorMessage(null);
                 setManualKey(text);
               }}
-              placeholder="dtn_..."
+              placeholder={uiText('interface.dtn')}
               placeholderTextColor={colors.mutedForeground}
               secureTextEntry
               autoCapitalize="none"

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { defaultLocale, localeNames, locales } from './config';
+import { defaultLocale, localeDirection, localeNames, locales } from './config';
 import {
   getExplicitLocale,
   getRouteLocale,
@@ -29,6 +29,14 @@ describe('explicit locale resolution', () => {
     expect(normalizeLocale('ja_JP')).toBe('ja');
     expect(normalizeLocale('Europe/Berlin')).toBeNull();
     expect(normalizeLocale(undefined)).toBeNull();
+  });
+
+  test('Arabic tags resolve to the RTL catalog and English restores LTR', () => {
+    expect(getExplicitLocale({ user_metadata: { locale: 'ar_SA' } })).toBe('ar');
+    expect(getRouteLocale('en', 'ar-EG')).toBe('ar');
+    expect(localeNames.ar).toBe('العربية');
+    expect(localeDirection('ar')).toBe('rtl');
+    expect(localeDirection('en')).toBe('ltr');
   });
 
   test('ships Serbian and normalizes both Serbian script tags', () => {

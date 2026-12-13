@@ -188,6 +188,9 @@ export function LiveVoiceScreen({
       <View
         className="relative flex-1 bg-background"
         style={{
+          // Speech mode can differ from the app locale. The rows below
+          // already choose their own order using uiAr.
+          direction: 'ltr',
           paddingTop: topPad,
           paddingBottom: bottomPad,
           paddingHorizontal: 20,

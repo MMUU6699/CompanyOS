@@ -1,8 +1,19 @@
+import i18next from 'i18next';
 import { afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import React from 'react';
 // @ts-ignore -- this app has no @types/react-test-renderer
 import { act, create } from 'react-test-renderer';
 import { readFileSync } from 'node:fs';
+
+const translations = i18next.createInstance();
+void translations.init({
+  lng: 'en',
+  initAsync: false,
+  resources: {
+    en: { translation: require('../../locales/en.json') },
+    ar: { translation: require('../../locales/ar.json') },
+  },
+});
 
 // The project drawer re-renders on every open, close and poll. Its session
 // rows, the children blocks and Previous chats must not re-render with it
@@ -114,8 +125,7 @@ for (const [name, keys] of named) {
   for (const key of keys) if (!(key in values)) values[key] = Empty;
   mock.module(name, () => values);
 }
-// The drawer's Pinned title and SessionSubsessionTree (real): the key, or the plural default.
-mock.module('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, o?: any) => o?.defaultValue_other ?? key }) }));
+mock.module('react-i18next', () => ({ useTranslation: () => ({ t: translations.t, i18n: translations }) }));
 
 let Drawer: typeof import('./ProjectLeftDrawer');
 beforeAll(async () => {
@@ -248,6 +258,18 @@ describe('ProjectLeftDrawer renders', () => {
     expect(selected[0]).toStartWith('Child 6, sub-session of ');
   });
 
+  test('Arabic drawer translates navigation actions and preserves their order', async () => {
+    await translations.changeLanguage('ar');
+    try {
+      await act(async () => {
+        tree = create(React.createElement(Drawer.ProjectLeftDrawer, { projectId: 'proj', ...handlers, open: true }));
+      });
+      expect([...new Set(navPills.map((props) => props.label))]).toEqual(['بحث', 'الملفات', 'المراجعة', 'التطبيقات']);
+    } finally {
+      await translations.changeLanguage('en');
+    }
+  });
+
   test('the nav pills are Search, Files, Review and Apps: Notifications is the home bell', async () => {
     await act(async () => {
       tree = create(React.createElement(Drawer.ProjectLeftDrawer, { projectId: 'proj', ...handlers, open: true }));
@@ -275,7 +297,7 @@ describe('ProjectLeftDrawer renders', () => {
     await act(async () => {
       tree = create(React.createElement(Drawer.ProjectLeftDrawer, { projectId: 'proj', ...handlers, open: true }));
     });
-    expect([...new Set(navPills.map((props) => props.label))]).toEqual(['Search', 'Files', 'artifacts.title', 'Review', 'Apps']);
+    expect([...new Set(navPills.map((props) => props.label))]).toEqual(['Search', 'Files', 'Artifacts', 'Review', 'Apps']);
   });
 
   test('no Drive, or no read leaf, hides Artifacts', async () => {
@@ -284,7 +306,7 @@ describe('ProjectLeftDrawer renders', () => {
     await act(async () => {
       tree = create(React.createElement(Drawer.ProjectLeftDrawer, { projectId: 'proj', ...handlers, open: true }));
     });
-    expect(navPills.map((props) => props.label)).not.toContain('artifacts.title');
+    expect(navPills.map((props) => props.label)).not.toContain('Artifacts');
     held = ['project.artifact.read'];
     artifactsAvailable = false;
     navPills = [];
@@ -292,7 +314,7 @@ describe('ProjectLeftDrawer renders', () => {
       tree.unmount();
       tree = create(React.createElement(Drawer.ProjectLeftDrawer, { projectId: 'proj', ...handlers, open: true }));
     });
-    expect(navPills.map((props) => props.label)).not.toContain('artifacts.title');
+    expect(navPills.map((props) => props.label)).not.toContain('Artifacts');
   });
 
 });
@@ -336,7 +358,7 @@ describe('ProjectLeftDrawer closes before it navigates', () => {
 
   test.each([
     ['Files', 'route:files'],
-    ['artifacts.title', 'route:artifacts'],
+    ['Artifacts', 'route:artifacts'],
     ['Search', 'route:sessions'],
     ['Review', 'page:page:review'],
     ['Apps', 'page:page:apps'],
@@ -417,7 +439,7 @@ describe('ProjectLeftDrawer past page one', () => {
   test('Pinned with no shown row has no header and no Show more, also with a next page', async () => {
     paged.pinned = { ...page([row('x-1')]), hasNextPage: true };
     await mount();
-    expect(tree.root.findAll((node: any) => node.type === 'Pressable' && String(node.props.accessibilityLabel).startsWith('sessions.pinnedSection'))).toHaveLength(0);
+    expect(tree.root.findAll((node: any) => node.type === 'Pressable' && String(node.props.accessibilityLabel).startsWith('Pinned'))).toHaveLength(0);
     expect(buttons('Show more')).toHaveLength(0);
   });
 
@@ -612,7 +634,7 @@ describe('ProjectLeftDrawer past page one', () => {
     const labels: string[] = tree.root
       .findAll((node: any) => node.type === 'Pressable' && typeof node.props.accessibilityLabel === 'string')
       .map((node: any) => node.props.accessibilityLabel);
-    const pinnedHeader = labels.indexOf('sessions.pinnedSection, collapse');
+    const pinnedHeader = labels.indexOf('Pinned, collapse');
     const sessionsHeader = labels.indexOf('Sessions, collapse');
     expect(pinnedHeader).toBeGreaterThanOrEqual(0);
     expect(sessionsHeader).toBeGreaterThan(pinnedHeader);
@@ -629,7 +651,7 @@ describe('ProjectLeftDrawer past page one', () => {
     const labels = tree.root
       .findAll((node: any) => node.type === 'Pressable' && typeof node.props.accessibilityLabel === 'string')
       .map((node: any) => node.props.accessibilityLabel);
-    expect(labels.some((label: string) => label.startsWith('sessions.pinnedSection'))).toBe(false);
+    expect(labels.some((label: string) => label.startsWith('Pinned'))).toBe(false);
   });
 
   // A server without the feature ignores `pinned=only` and answers the whole list.
@@ -641,7 +663,7 @@ describe('ProjectLeftDrawer past page one', () => {
     const labels = tree.root
       .findAll((node: any) => node.type === 'Pressable' && typeof node.props.accessibilityLabel === 'string')
       .map((node: any) => node.props.accessibilityLabel);
-    expect(labels.some((label: string) => label.startsWith('sessions.pinnedSection'))).toBe(false);
+    expect(labels.some((label: string) => label.startsWith('Pinned'))).toBe(false);
     expect(labels.filter((label: string) => label.startsWith('s-1, '))).toHaveLength(1);
   });
 });

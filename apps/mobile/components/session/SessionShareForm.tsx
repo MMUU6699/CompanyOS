@@ -17,6 +17,7 @@
  * descriptions. It mounts when the view is pushed, so it seeds from the session
  * once and fetches the members only while it shows.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -59,6 +60,7 @@ interface SessionShareFormProps {
 }
 
 export function SessionShareForm({ projectId, session, onDone, onConfirmPublicLink }: SessionShareFormProps) {
+  const { t: uiText } = useTranslation();
   const queryClient = useQueryClient();
   const toast = useToast();
 
@@ -107,7 +109,7 @@ export function SessionShareForm({ projectId, session, onDone, onConfirmPublicLi
     },
     onError: () => {
       haptics.warning();
-      toast.error('Unable to update sharing. Try again.');
+      toast.error(uiText('interface.unableToUpdateSharingTryAgain'));
     },
   });
 
@@ -124,7 +126,7 @@ export function SessionShareForm({ projectId, session, onDone, onConfirmPublicLi
   return (
     <View className="gap-4 px-4">
       <SessionPublicShareRows projectId={projectId} session={session} onConfirm={onConfirmPublicLink} />
-      <SettingsGroup title="In your team">
+      <SettingsGroup title={uiText('interface.inYourTeam')}>
         {MODE_OPTIONS.map((option) => (
           <SettingsRow
             key={option.mode}
@@ -143,7 +145,7 @@ export function SessionShareForm({ projectId, session, onDone, onConfirmPublicLi
       {mode === 'members' ? (
         <View>
           <Text variant="muted" className="mb-2 px-4">
-            People
+            {uiText('interface.people')}
           </Text>
           {access.isLoading ? (
             <View className="items-center py-6">
@@ -151,7 +153,7 @@ export function SessionShareForm({ projectId, session, onDone, onConfirmPublicLi
             </View>
           ) : sortedMembers.length === 0 ? (
             <View className="items-center py-6">
-              <Text variant="muted">No other members yet</Text>
+              <Text variant="muted">{uiText('interface.noOtherMembersYet')}</Text>
             </View>
           ) : (
             <SettingsGroup>
@@ -182,7 +184,7 @@ export function SessionShareForm({ projectId, session, onDone, onConfirmPublicLi
           haptics.tap();
           save.mutate();
         }}>
-        <Text>{save.isPending ? 'Saving…' : 'Save'}</Text>
+        <Text>{save.isPending ? 'Saving…' : uiText('common.save')}</Text>
       </Button>
     </View>
   );

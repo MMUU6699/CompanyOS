@@ -13,6 +13,7 @@
  * - `data:` and any other source: the placeholder card.
  */
 
+import { useTranslation } from 'react-i18next';
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   Image,
@@ -171,17 +172,18 @@ function RemoteImage({
   fixedHeight?: number;
   look?: MarkdownImageLook;
 }) {
+  const { t: uiText } = useTranslation();
   const { confirm, dialog } = useConfirmDialog();
   const host = describeMarkdownImage(uri, '').label;
   const ask = useCallback(
     () =>
       confirm({
-        title: 'Open image in browser?',
+        title: uiText('interface.openImageInBrowser'),
         description: `This opens ${host} outside the app.`,
-        confirmLabel: 'Open',
+        confirmLabel: uiText('interface.open'),
         onConfirm: () => openExternalLink(uri),
       }),
-    [confirm, host, uri],
+    [uiText, confirm, host, uri],
   );
   return (
     <>
@@ -211,6 +213,7 @@ function SandboxImage({
   fixedHeight?: number;
   look?: MarkdownImageLook;
 }) {
+  const { t: uiText } = useTranslation();
   const image = useSandboxImage(path, true);
   // A failed file hands its failure to the caller, as a failed remote image does (FramedImage). Once per
   // failure: the caller's handler is a new function on every render.
@@ -237,11 +240,11 @@ function SandboxImage({
     );
   }
   if (image.phase === 'tap-to-load') {
-    if (look?.compact) return <CompactImageButton label="Load image" role="button" onPress={image.loadAnyway} />;
+    if (look?.compact) return <CompactImageButton label={uiText('interface.loadImage')} role="button" onPress={image.loadAnyway} />;
     return (
       <Button variant="secondary" size="sm" className="my-1 self-start rounded-full" onPress={image.loadAnyway}>
         <Icon as={ImageIcon} size={16} />
-        <Text>Load image</Text>
+        <Text>{uiText('interface.loadImage')}</Text>
       </Button>
     );
   }
@@ -289,6 +292,7 @@ function FramedImage({
   onError?: () => void;
   onPress?: () => void;
 }) {
+  const { t: uiText } = useTranslation();
   const [width, setWidth] = useState(0);
   const [aspect, setAspect] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
@@ -304,8 +308,8 @@ function FramedImage({
           onPress={onPress}
           disabled={!onPress}
           accessibilityRole="imagebutton"
-          accessibilityLabel={alt || 'Image'}
-          accessibilityHint="Opens the image"
+          accessibilityLabel={alt || uiText('interface.image')}
+          accessibilityHint={uiText('interface.opensTheImage')}
           style={{ width: '100%', height: '100%' }}>
           <Image
             source={{ uri, headers }}

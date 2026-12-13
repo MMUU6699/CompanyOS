@@ -13,6 +13,7 @@
  * from before pi keeps its old row.
  */
 
+import { useTranslation } from 'react-i18next';
 import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { PressableSurface } from '@/components/kortix/pressable-surface';
@@ -129,12 +130,13 @@ function RowsCard({ children }: { children: ReactNode[] }) {
  * row says why (the API's note) and the state reads red; failures never get a card.
  */
 export function PeerSendRow({ send }: { send: PeerSendSummary }) {
+  const { t: uiText } = useTranslation();
   const delivered = send.status === 'delivered';
   return (
     <MessageRow
       testID="peer-send-row"
       handle={send.to}
-      title={send.to ? `To ${peerHandleLabel(send.to).replace(/^@/, '')}` : 'Message sent'}
+      title={send.to ? `To ${peerHandleLabel(send.to).replace(/^@/, '')}` : uiText('interface.messageSent')}
       subtitle={send.summary || send.message}
       state={PEER_STATUS_LABEL[send.status]}
       glyph={delivered ? 'done' : send.status === 'held' ? 'needs-you' : 'stopped'}
@@ -179,6 +181,7 @@ function AgentRow({ agent }: { agent: ReachableAgentRow }) {
 }
 
 function TaskRow({ task }: { task: TeamTaskRow }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const done = task.status === 'completed';
   return (
@@ -189,7 +192,7 @@ function TaskRow({ task }: { task: TeamTaskRow }) {
         {task.subject}
       </Text>
       {task.blocked && task.blockedBy.length > 0 ? (
-        <Text style={[TURN_TYPE.xs, { color: palette.mutedForeground }]}>Blocked by {task.blockedBy.map((n) => `#${n}`).join(', ')}</Text>
+        <Text style={[TURN_TYPE.xs, { color: palette.mutedForeground }]}>{uiText('interface.blockedBy')} {task.blockedBy.map((n) => `#${n}`).join(', ')}</Text>
       ) : null}
       {task.owner ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: webSpace(1.5), maxWidth: '35%' }}>
@@ -204,9 +207,10 @@ function TaskRow({ task }: { task: TeamTaskRow }) {
 }
 
 function StoppedChildCard({ child }: { child: StoppedChild }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { enabled, openSession } = useToolNavigation();
-  const name = child.handle ? `@${child.handle}` : (child.title ?? 'Agent');
+  const name = child.handle ? `@${child.handle}` : (child.title ?? uiText('interface.agent'));
   return (
     <AgentCard
       testID="stopped-child-card"
@@ -225,8 +229,8 @@ function StoppedChildCard({ child }: { child: StoppedChild }) {
       ) : (
         <View style={{ flex: 1 }} />
       )}
-      <Text style={[TURN_TYPE.xs, { color: palette.mutedForeground }]}>{child.stopped ? 'Stopped' : 'Already ended'}</Text>
-      {enabled ? <Text style={[TURN_TYPE.xs, { color: palette.foreground }]}>Open</Text> : null}
+      <Text style={[TURN_TYPE.xs, { color: palette.mutedForeground }]}>{child.stopped ? 'Stopped' : uiText('interface.alreadyEnded')}</Text>
+      {enabled ? <Text style={[TURN_TYPE.xs, { color: palette.foreground }]}>{uiText('interface.open')}</Text> : null}
     </AgentCard>
   );
 }

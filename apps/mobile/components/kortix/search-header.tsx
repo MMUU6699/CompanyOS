@@ -8,6 +8,7 @@
  * leaves search mode. The screen swaps its normal header row for this one.
  */
 
+import { useTranslation } from 'react-i18next';
 import { Keyboard, TextInput, View } from 'react-native';
 import { MagnifyingGlassIcon as Search, XIcon as X } from '@/lib/icons';
 
@@ -32,6 +33,7 @@ export function SearchHeader({
   onCancel,
   placeholder = 'Search',
 }: SearchHeaderProps) {
+  const { t: uiText } = useTranslation();
   const colors = useThemePalette();
 
   const handleCancel = () => {
@@ -68,7 +70,7 @@ export function SearchHeader({
             variant="ghost"
             size="icon"
             className="rounded-full"
-            accessibilityLabel="Clear search"
+            accessibilityLabel={uiText('interface.clearSearch')}
             onPress={() => {
               haptics.selection();
               onChangeText('');
@@ -80,8 +82,8 @@ export function SearchHeader({
         ) : null}
       </View>
 
-      <Button variant="ghost" size="sm" accessibilityLabel="Cancel search" onPress={handleCancel}>
-        <Text>Cancel</Text>
+      <Button variant="ghost" size="sm" accessibilityLabel={uiText('interface.cancelSearch')} onPress={handleCancel}>
+        <Text>{uiText('common.cancel')}</Text>
       </Button>
     </View>
   );

@@ -11,6 +11,7 @@
  * the Sessions page, the thread header), then the server's answer, then the
  * refetch. A refused rename puts the old name back.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { Keyboard, View } from 'react-native';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -39,6 +40,7 @@ interface SessionRenameFormProps {
 }
 
 export function SessionRenameForm({ projectId, session, onDone }: SessionRenameFormProps) {
+  const { t: uiText } = useTranslation();
   const queryClient = useQueryClient();
   const toast = useToast();
   const currentName = session.custom_name ?? '';
@@ -67,7 +69,7 @@ export function SessionRenameForm({ projectId, session, onDone }: SessionRenameF
     onError: (_error, _name, context) => {
       context?.undo();
       haptics.warning();
-      toast.error('Unable to rename the session. Try again.');
+      toast.error(uiText('interface.unableToRenameTheSessionTryAgain'));
     },
     // The server stays the source: refetch after either answer. Not awaited:
     // the mutation would stay pending ("Saving…") until the refetch lands.
@@ -92,15 +94,15 @@ export function SessionRenameForm({ projectId, session, onDone }: SessionRenameF
       <SheetTextInput
         value={value}
         onChangeText={setValue}
-        placeholder={session.name || 'Session name'}
-        accessibilityLabel="Session name"
+        placeholder={session.name || uiText('interface.sessionName')}
+        accessibilityLabel={uiText('interface.sessionName')}
         autoFocus
         maxLength={MAX_NAME_LENGTH}
         returnKeyType="done"
         onSubmitEditing={handleSave}
       />
       <Button size="lg" className="rounded-full" disabled={rename.isPending} onPress={handleSave}>
-        <Text>{rename.isPending ? 'Saving…' : 'Save'}</Text>
+        <Text>{rename.isPending ? 'Saving…' : uiText('common.save')}</Text>
       </Button>
     </View>
   );

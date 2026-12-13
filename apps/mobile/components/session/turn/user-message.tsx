@@ -13,6 +13,7 @@
  * `lib/session/attachment-tile.ts`.
  */
 
+import { useTranslation } from 'react-i18next';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Platform, Pressable, TextInput, View, type LayoutChangeEvent } from 'react-native';
 import Reanimated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -204,6 +205,7 @@ export interface SessionSourceAuthor {
 
 /** Slack / Teams / Telegram / Email: mark · platform · sender; the sheet names the channel (an email's subject) and sender. */
 function ChannelSourcePill({ info }: { info: ChannelMessageInfo }) {
+  const { t: uiText } = useTranslation();
   const platform = CHANNEL_LABEL[info.platform];
   // A Teams conversation id names nothing a person reads: no channel row.
   const channel = info.platform === 'Teams' ? null : info.context;
@@ -218,7 +220,7 @@ function ChannelSourcePill({ info }: { info: ChannelMessageInfo }) {
       subtitle={channel ? `${platform} · ${channel}` : platform}
       rows={[
         { label: channelPlaceLabel(info.platform), value: channel },
-        { label: 'From', value: info.userName },
+        { label: uiText('interface.from'), value: info.userName },
       ]}
     />
   );
@@ -262,12 +264,13 @@ function SessionSourcePill({
   author: SessionSourceAuthor;
   onOpenSession?: (sessionId: string) => void;
 }) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const logoColor = colorScheme === 'dark' ? 'dark' : 'light';
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
-  const name = author.name || 'Untitled session';
+  const name = author.name || uiText('interface.untitledSession');
   const copyId = async () => {
     await Clipboard.setStringAsync(author.session_id);
     haptics.success();
@@ -282,17 +285,17 @@ function SessionSourcePill({
       source="Kortix"
       sender={author.agent || name}
       title={name}
-      subtitle={author.agent ? `Kortix session · sent by ${author.agent}` : 'Kortix session'}
+      subtitle={author.agent ? `Kortix session · sent by ${author.agent}` : uiText('interface.kortixSession')}
       rows={[
-        { label: 'Agent', value: author.agent },
+        { label: uiText('interface.agent'), value: author.agent },
         {
-          label: 'Session ID',
+          label: uiText('interface.sessionID'),
           value: author.session_id,
           onPress: copyId,
           right: <Icon as={copied ? CheckIcon : CopyIcon} size={16} className="text-muted-foreground" />,
         },
       ]}
-      action={onOpenSession ? { label: 'Open session', onPress: () => onOpenSession(author.session_id) } : undefined}
+      action={onOpenSession ? { label: uiText('interface.openSession'), onPress: () => onOpenSession(author.session_id) } : undefined}
     />
   );
 }
@@ -348,6 +351,7 @@ function UserMessageImpl({
    */
   sessionAuthor?: SessionSourceAuthor | null;
 }) {
+  const { t: uiText } = useTranslation();
   const message = turn.user;
   const messageId = message.message_id;
 
@@ -458,7 +462,7 @@ function UserMessageImpl({
   ) : null;
   const actions = selecting ? (
     <Button variant="ghost" size="sm" className="rounded-full" onPress={() => setSelecting(false)}>
-      <Text>Done</Text>
+      <Text>{uiText('common.done')}</Text>
     </Button>
   ) : (
     status
@@ -519,14 +523,14 @@ function UserMessageImpl({
   }
 
   if (reminderInfo) {
-    const kind = reminderInfo.recurring ? 'Recurring' : 'One-time';
+    const kind = reminderInfo.recurring ? uiText('interface.recurring') : 'One-time';
     return platformMessage(
       <SourcePill
         mark={<Icon as={AlarmIcon} size={12} className="text-muted-foreground" />}
         sheetMark={<Icon as={AlarmIcon} size={22} className="text-foreground" />}
         source="Loop"
         sender={kind}
-        title="Loop"
+        title={uiText('interface.loop')}
         subtitle={kind}
         rows={[{ label: 'ID', value: reminderInfo.id }]}
       />,
@@ -536,7 +540,7 @@ function UserMessageImpl({
   }
 
   if (triggerEventInfo) {
-    const name = triggerEventInfo.data?.trigger || 'Scheduled Task';
+    const name = triggerEventInfo.data?.trigger || uiText('interface.scheduledTask');
     const manual = Boolean(triggerEventInfo.data?.data?.manual);
     return platformMessage(
       <SourcePill
@@ -545,8 +549,8 @@ function UserMessageImpl({
         source="Trigger"
         sender={name}
         title={name}
-        subtitle="Trigger"
-        rows={[{ label: 'Run', value: manual ? 'Manual' : null }]}
+        subtitle={uiText('interface.trigger')}
+        rows={[{ label: uiText('interface.run'), value: manual ? 'Manual' : null }]}
       />,
       triggerEventInfo.prompt ? <Text style={BUBBLE_TEXT_STYLE}>{triggerEventInfo.prompt}</Text> : null,
       triggerEventInfo.prompt,
@@ -647,22 +651,23 @@ function MessageMenu({
   selecting?: boolean;
   children: React.ReactNode;
 }) {
+  const { t: uiText } = useTranslation();
   const toast = useToast();
   // Read when the menu renders its content (on open), so "Today" is current.
   const sentLabel = userMessageSentLabel({ timestamp, now: Date.now() });
   const copy = useCallback(async () => {
     await Clipboard.setStringAsync(text);
     haptics.success();
-    toast.success('Copied');
-  }, [text, toast]);
+    toast.success(uiText('interface.copied'));
+  }, [uiText, text, toast]);
 
   const nativeActions = useMemo<NativeContextMenuAction[]>(
     () => [
-      { id: 'copy', title: 'Copy', systemImage: 'doc.on.doc' },
-      ...(onSelectText ? [{ id: 'select', title: 'Select text', systemImage: 'character.cursor.ibeam' }] : []),
-      ...(onEdit ? [{ id: 'edit', title: 'Edit', systemImage: 'pencil' }] : []),
+      { id: 'copy', title: uiText('interface.copy'), systemImage: 'doc.on.doc' },
+      ...(onSelectText ? [{ id: 'select', title: uiText('interface.selectText2'), systemImage: 'character.cursor.ibeam' }] : []),
+      ...(onEdit ? [{ id: 'edit', title: uiText('common.edit'), systemImage: 'pencil' }] : []),
     ],
-    [onSelectText, onEdit],
+    [uiText, onSelectText, onEdit],
   );
   const onNativeAction = useCallback(
     ({ nativeEvent }: { nativeEvent: { id: string } }) => {
@@ -704,18 +709,18 @@ function MessageMenu({
         ) : null}
         <ContextMenuItem onPress={() => void copy()}>
           <Icon as={CopyIcon} size={16} className="text-foreground" />
-          <Text>Copy</Text>
+          <Text>{uiText('interface.copy')}</Text>
         </ContextMenuItem>
         {onSelectText ? (
           <ContextMenuItem onPress={onSelectText}>
             <Icon as={TextTIcon} size={16} className="text-foreground" />
-            <Text>Select text</Text>
+            <Text>{uiText('interface.selectText2')}</Text>
           </ContextMenuItem>
         ) : null}
         {onEdit ? (
           <ContextMenuItem onPress={onEdit}>
             <Icon as={PencilIcon} size={16} className="text-foreground" />
-            <Text>Edit</Text>
+            <Text>{uiText('common.edit')}</Text>
           </ContextMenuItem>
         ) : null}
       </ContextMenuContent>
@@ -864,6 +869,7 @@ export function UserMessageBubble({
   /** The whole message, for the sheet a tap on a clamped bubble opens. Omit: no sheet. */
   fullText?: string;
 }) {
+  const { t: uiText } = useTranslation();
   const palette = paletteFor(isDark);
   const surface = isDark ? palette.muted : palette.sidebar;
   const [contentHeight, setContentHeight] = useState(0);
@@ -893,7 +899,7 @@ export function UserMessageBubble({
         disabled={!opensSheet && !onLongPress}
         accessible={opensSheet}
         accessibilityRole={opensSheet ? 'button' : undefined}
-        accessibilityLabel={opensSheet ? 'Show the whole message' : undefined}
+        accessibilityLabel={opensSheet ? uiText('interface.showTheWholeMessage') : undefined}
         style={{
           maxWidth: '100%',
           backgroundColor: surface,
@@ -945,7 +951,7 @@ export function UserMessageBubble({
         {/* A label, not a control: the whole bubble is the target. */}
         {children && clamped ? (
           <Text variant="muted" style={[META_TEXT_STYLE, { fontFamily: 'Roobert-Medium', marginTop: webSpace(1.5) }]}>
-            Show more
+            {uiText('interface.showMore')}
           </Text>
         ) : null}
       </Pressable>
@@ -972,11 +978,12 @@ function FullMessageSheet({
   text: string;
   isDark: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const insets = useSafeAreaInsets();
   return (
     <KortixBottomSheetModal
       ref={sheetRef}
-      title="Message"
+      title={uiText('interface.message')}
       titleTrailing={<CopyContentButton text={text} />}
       snapPoints={FULL_SCREEN}
       enableDynamicSizing={false}
@@ -1018,6 +1025,7 @@ export function UserMessageEditor({
   onCancel: () => void;
   onSend: (text: string, kept: MessageAttachment[]) => void;
 }) {
+  const { t: uiText } = useTranslation();
   const palette = paletteFor(isDark);
   const [draft, setDraft] = useState(initialText);
   const [kept, setKept] = useState(attachments);
@@ -1063,7 +1071,7 @@ export function UserMessageEditor({
         editable={!pending}
         selection={selection}
         onSelectionChange={() => setSelection(undefined)}
-        accessibilityLabel="Edit message"
+        accessibilityLabel={uiText('interface.editMessage')}
         placeholderTextColor={palette.mutedForeground}
         style={{
           ...BUBBLE_TEXT_STYLE,
@@ -1075,11 +1083,11 @@ export function UserMessageEditor({
       />
       <View className="flex-row items-center justify-end" style={{ gap: webSpace(2) }}>
         <Button variant="secondary" size="sm" disabled={pending} onPress={onCancel}>
-          <Text>Cancel</Text>
+          <Text>{uiText('common.cancel')}</Text>
         </Button>
         <Button size="sm" disabled={!canSend} onPress={() => canSend && onSend(draft, kept)}>
           {pending ? <KortixLoader customSize={14} /> : null}
-          <Text>Send</Text>
+          <Text>{uiText('common.send')}</Text>
         </Button>
       </View>
     </View>
@@ -1105,6 +1113,7 @@ export function MessageAttachments({
   /** A paste tile's long press: the message menu, when no bubble carries it. */
   onLongPressPaste?: () => void;
 }) {
+  const { t: uiText } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const { visible, overflowCount } = planAttachmentGrid(attachments, expanded);
   if (visible.length === 0 && !status) return null;
@@ -1128,12 +1137,12 @@ export function MessageAttachments({
               variant="ghost"
               size="sm"
               onPress={status.onRetry}
-              accessibilityLabel="Message not sent. Try again">
-              <Text>Not sent · Try again</Text>
+              accessibilityLabel={uiText('interface.messageNotSentTryAgain')}>
+              <Text>{uiText('interface.notSentTryAgain')}</Text>
             </Button>
           ) : (
             <Text variant="muted" className="text-right" style={META_TEXT_STYLE}>
-              Not sent
+              {uiText('interface.notSent')}
             </Text>
           )}
           {status.message ? (

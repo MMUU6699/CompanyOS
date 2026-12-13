@@ -628,7 +628,7 @@ const CardFooter = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(
               // wrapper owns the spacing).
               'flex-wrap'
             : orientation === 'inline'
-              ? 'ml-auto shrink-0 pr-4'
+              ? 'ms-auto shrink-0 pr-4'
               : 'flex-wrap px-4 pt-3',
           className,
         )}

@@ -32,6 +32,8 @@ export const MENU_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
   'Credits & usage': 'text23715dba027a',
   Customize: 'textc5276e27afba',
   'Customize Sidebar': 'texta37dd5ef6ef2',
+  'Kortix Dark Theme': 'text6f2a09157622',
+  'Kortix Light Theme': 'textceab50a6f7f4',
   'Dark Theme': 'text6f2a09157622',
   Dashboard: 'text67b696468610',
   Desktop: 'text9bd88f2485ac',

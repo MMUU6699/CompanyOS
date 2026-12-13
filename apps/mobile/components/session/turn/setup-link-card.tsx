@@ -18,6 +18,7 @@
  * A secret link opens its `/secret-intake/<token>` page in the in-app browser.
  * The app has no secret form of its own.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -46,6 +47,7 @@ interface SetupLinkCardProps {
 }
 
 export function SetupLinkCard({ kind, token, href, label }: SetupLinkCardProps) {
+  const { t: uiText } = useTranslation();
   const handoff = React.useContext(ConnectorHandoffContext);
   const queryClient = useQueryClient();
   // Links connected from a card in this app run, kept in the query cache: the
@@ -86,11 +88,11 @@ export function SetupLinkCard({ kind, token, href, label }: SetupLinkCardProps) 
             <Icon as={KeyIcon} size={20} weight="fill" color={THEME.accent.orange} />
           </View>
         }
-        title={label || 'Enter credentials'}
+        title={label || uiText('interface.enterCredentials')}
         status={pending ? 'Preparing link…' : 'Waiting for you'}
         action={
           <Button size="sm" disabled={pending} onPress={() => href && openLink(href).catch(() => {})}>
-            <Text>Add secret</Text>
+            <Text>{uiText('interface.addSecret')}</Text>
           </Button>
         }
       />
@@ -102,7 +104,7 @@ export function SetupLinkCard({ kind, token, href, label }: SetupLinkCardProps) 
   // The API answers "this project" for a project it cannot name.
   const named = link?.project_name?.trim();
   const project = named && named !== 'this project' ? named : null;
-  const title = !app ? 'Connect app' : project ? `Connect ${app} to ${project}` : `Connect ${app}`;
+  const title = !app ? uiText('interface.connectApp') : project ? `Connect ${app} to ${project}` : `Connect ${app}`;
 
   const connect = () => {
     if (pending) return;
@@ -139,12 +141,12 @@ export function SetupLinkCard({ kind, token, href, label }: SetupLinkCardProps) 
       }
       title={title}
       titleLines={2}
-      status={pending ? 'Preparing link…' : settled ? 'Connected' : 'Waiting for you'}
+      status={pending ? 'Preparing link…' : settled ? 'Connected' : uiText('interface.waitingForYou')}
       statusTone={settled ? 'success' : 'muted'}
       action={
         settled ? null : (
           <Button size="sm" disabled={pending} onPress={connect}>
-            <Text>Connect</Text>
+            <Text>{uiText('interface.connect')}</Text>
           </Button>
         )
       }

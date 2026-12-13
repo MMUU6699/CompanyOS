@@ -1,8 +1,9 @@
+import { useTranslation } from 'react-i18next';
 import React, { useCallback, useMemo } from 'react';
 import { Pressable, View } from 'react-native';
 import { Text } from '@/components/ui/text';
 import { SessionStatusMark } from '@/components/session/SessionStatusMark';
-import { CONNECTOR_RUN, CONNECTOR_STROKE, SubsessionCountBadge, SubsessionTree, subsessionCountLabel } from '@/components/session/SessionSubsessionTree';
+import { CONNECTOR_RUN, CONNECTOR_STROKE, SubsessionCountBadge, SubsessionTree } from '@/components/session/SessionSubsessionTree';
 import { ExpandControl, StarterLabel } from '@/components/session/SessionTreeParts';
 import type { ProjectSession } from '@/lib/projects/projects-client';
 import { directSubsessions } from '@kortix/sdk';
@@ -76,13 +77,14 @@ function ProjectSessionListItem({
   /** Opens the session actions sheet (Rename, Share, Restart, Stop, Delete). */
   onLongPress: (s: ProjectSession) => void;
 }) {
-  const title = sessionDisplayTitle(item);
+  const { t: uiText } = useTranslation();
+  const title = sessionDisplayTitle(item, uiText('interface.newSession'));
   const status = sessionDisplayStatus(item, needsYou?.count ?? 0);
   const statusLabel = [
-    sessionStatusLabel(status),
+    uiText(`sessionList.status.${status}`, sessionStatusLabel(status)),
     needsYou?.reason,
-    subsessionCount > 0 ? subsessionCountLabel(subsessionCount) : null,
-    starter ? `started by ${starter.label}` : null,
+    subsessionCount > 0 ? uiText('sessionList.subCount', { count: subsessionCount }) : null,
+    starter ? uiText('sessionList.author', { name: starter.label }) : null,
   ]
     .filter(Boolean)
     .join(', ');
@@ -93,9 +95,9 @@ function ProjectSessionListItem({
       onLongPress={() => onLongPress(item)}
       accessibilityRole="button"
       accessibilityLabel={
-        nested ? `${title}, sub-agent session, ${statusLabel}` : `${title}, ${statusLabel}`
+        nested ? `${title}, ${uiText('sessionList.sub')}, ${statusLabel}` : `${title}, ${statusLabel}`
       }
-      accessibilityHint="Long press for session actions"
+      accessibilityHint={uiText('interface.longPressForSessionActions')}
       accessibilityState={{ selected: active }}
       style={nested ? { marginLeft: NESTED_SESSION_INDENT } : undefined}
       className={cn(

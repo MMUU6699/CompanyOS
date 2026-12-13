@@ -16,6 +16,7 @@
  * kept until those renderers are ported.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useState, type ReactNode } from 'react';
 import { Pressable, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Text } from '@/components/ui/text';
@@ -179,6 +180,7 @@ export function OutputSection({
   isDark: boolean;
   isError?: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const displayOutput = output.length > 3000 ? output.slice(0, 3000) + '\n...' : output;
   return (
     <View
@@ -204,7 +206,7 @@ export function OutputSection({
           }}
         />
         <Text style={{ fontSize: 10, fontFamily: 'Roobert', color: muted(isDark), textTransform: 'uppercase', letterSpacing: 0.5 }}>
-          {isError ? 'Error' : 'Output'}
+          {isError ? uiText('common.error') : uiText('interface.output')}
         </Text>
       </View>
       {/* Content */}

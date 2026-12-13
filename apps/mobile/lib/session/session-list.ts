@@ -41,8 +41,8 @@ export function resolveSessionTitle(session: ProjectSession): string | null {
  * Display title for a session row. Precedence: user rename → server name →
  * legacy metadata.session_name → `UNTITLED_SESSION_LABEL`.
  */
-export function sessionDisplayTitle(session: ProjectSession): string {
-  return resolveSessionTitle(session) ?? UNTITLED_SESSION_LABEL;
+export function sessionDisplayTitle(session: ProjectSession, fallback = UNTITLED_SESSION_LABEL): string {
+  return resolveSessionTitle(session) ?? fallback;
 }
 
 // ── Display status ───────────────────────────────────────────────────────
@@ -137,7 +137,8 @@ const YEAR_MS = 365 * DAY_MS;
  * column never reflows the row. Anything under a minute — including a
  * future/skewed timestamp — collapses to "now".
  */
-export function shortRelative(ms: number, now: number): string {
+export function shortRelative(ms: number, now: number, locale = 'en'): string {
+  if (locale === 'ar') return arabicRelative(now - ms, false);
   const diff = now - ms;
   if (diff < MINUTE_MS) return 'now';
   if (diff < HOUR_MS) return `${Math.floor(diff / MINUTE_MS)}m`;
@@ -145,6 +146,27 @@ export function shortRelative(ms: number, now: number): string {
   if (diff < MONTH_MS) return `${Math.floor(diff / DAY_MS)}d`;
   if (diff < YEAR_MS) return `${Math.floor(diff / MONTH_MS)}mo`;
   return `${Math.floor(diff / YEAR_MS)}y`;
+}
+
+// Keep the compact column fixed-width and use full units for VoiceOver/TalkBack.
+const arabicUnits = [
+  [YEAR_MS, 'year', 'سنة'],
+  [MONTH_MS, 'month', 'شهر'],
+  [DAY_MS, 'day', 'ي'],
+  [HOUR_MS, 'hour', 'س'],
+  [MINUTE_MS, 'minute', 'د'],
+] as const;
+let arabicFormatter: Intl.RelativeTimeFormat | undefined;
+
+function arabicRelative(diff: number, spoken: boolean): string {
+  if (!Number.isFinite(diff) || diff < MINUTE_MS) return 'الآن';
+  const [duration, unit, abbreviation] = arabicUnits.find(([duration]) => diff >= duration)!;
+  const count = Math.floor(diff / duration);
+  if (spoken && typeof Intl.RelativeTimeFormat === 'function') {
+    arabicFormatter ??= new Intl.RelativeTimeFormat('ar');
+    return arabicFormatter.format(-count, unit);
+  }
+  return `${count} ${abbreviation}`;
 }
 
 function countOf(value: number, unit: string): string {
@@ -156,7 +178,8 @@ function countOf(value: number, unit: string): string {
  * "5 meters". Same buckets, words spelled out ("5 minutes ago"); under a
  * minute, or in the future, is "just now".
  */
-export function spokenRelative(ms: number, now: number): string {
+export function spokenRelative(ms: number, now: number, locale = 'en'): string {
+  if (locale === 'ar') return arabicRelative(now - ms, true);
   const diff = now - ms;
   if (diff < MINUTE_MS) return 'just now';
   if (diff < HOUR_MS) return countOf(Math.floor(diff / MINUTE_MS), 'minute');
@@ -337,8 +360,8 @@ export type ProjectRuntimeSession = NonNullable<ProjectSession['runtime_sessions
 export const SUB_SESSION_FALLBACK_TITLE = 'Sub-session';
 
 /** A sub-session row's title: the runtime's title, trimmed, else `SUB_SESSION_FALLBACK_TITLE`. */
-export function subsessionTitle(child: ProjectRuntimeSession): string {
-  return child.title?.trim() || SUB_SESSION_FALLBACK_TITLE;
+export function subsessionTitle(child: ProjectRuntimeSession, fallback = SUB_SESSION_FALLBACK_TITLE): string {
+  return child.title?.trim() || fallback;
 }
 
 /**

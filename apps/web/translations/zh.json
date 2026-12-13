@@ -737,7 +737,16 @@
         "members": "{count, plural, other {# 名成员}}",
         "nothing": "删除账号不会删除或退出任何工作区。",
         "blockersTitle": "请先移交这些工作区"
-      }
+      },
+      "cloudComputer": "云电脑",
+      "daytonaConnected": "已连接 Daytona 工作区",
+      "connected": "已连接（Daytona）",
+      "reconnectRequired": "需要重新连接",
+      "notConnected": "未连接",
+      "checking": "正在检查…",
+      "daytonaWorkspace": "你的专属 Daytona 工作区（{region}）。",
+      "daytonaDescription": "连接你的个人 Daytona 工作区，以运行私有云沙盒。",
+      "reconnectDaytona": "重新连接 Daytona"
     },
     "security": {
       "twoFactorTitle": "双因素身份验证",
@@ -21445,7 +21454,17 @@
       "textf543a9f99ce7": "操作栏",
       "textca4067071fcf": "选择",
       "text4cea356a17a1": "未保存的编辑",
-      "text2358f7b37c07": "临时模式的浮动栏：选择、未保存的编辑、待粘贴内容。标题、弱化的描述、带快捷键提示的操作，以及关闭按钮。"
+      "text2358f7b37c07": "临时模式的浮动栏：选择、未保存的编辑、待粘贴内容。标题、弱化的描述、带快捷键提示的操作，以及关闭按钮。",
+      "openDaytona": "打开 Daytona 控制台",
+      "switchDaytona": "切换 Daytona 账户",
+      "reconnectDaytona": "重新连接 Daytona",
+      "newDaytona": "新用户？请先连接 Daytona（第 1 步）",
+      "daytonaSuspended": "Daytona 工作区已暂停",
+      "connectDaytona": "连接 Daytona",
+      "daytonaRegion": "需要选择 Daytona 区域",
+      "daytonaEmail": "验证你的 Daytona 邮箱",
+      "cloudImageUnavailable": "云电脑镜像不可用",
+      "cloudStartFailed": "沙盒提供商无法启动此会话。请重试。"
     },
     "publicShareConfirm": {
       "title": "创建公开链接？",
@@ -23225,7 +23244,10 @@
     "googlePlay": "Google Play",
     "scanTitle": "扫码获取 App",
     "scanDescription": "用手机相机扫描二维码，即可打开 App Store 或 Google Play。",
-    "qrLabel": "Kortix 移动应用二维码"
+    "qrLabel": "Kortix 移动应用二维码",
+    "downloadHint": "用手机摄像头扫码，打开移动应用下载页面。",
+    "downloadApk": "下载 APK",
+    "comingSoon": "即将推出"
   },
   "capture": {
     "authorize": {

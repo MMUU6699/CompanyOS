@@ -4,6 +4,7 @@
  * padding and pill radii come from the shared `SearchPill`.
  */
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View, type TextInputProps } from 'react-native';
 import { PlusIcon as Plus } from '@/lib/icons';
@@ -35,6 +36,7 @@ export function SearchListHeader({
   inputProps,
   gutter = 'project',
 }: SearchListHeaderProps) {
+  const { t: uiText } = useTranslation();
   // No top padding on the row below — PageHeader (12) + PageContent (4)
   // already provide the uniform 16pt gap below the title row.
   return (
@@ -46,7 +48,7 @@ export function SearchListHeader({
           size="icon"
           onPress={onAdd}
           className="rounded-full"
-          accessibilityLabel="Add"
+          accessibilityLabel={uiText('interface.add')}
         >
           <Icon as={Plus} size={20} className="text-primary-foreground" />
         </Button>

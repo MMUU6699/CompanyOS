@@ -306,7 +306,7 @@ const ModalContent = React.forwardRef<HTMLDivElement, ModalContentProps>(
 ModalContent.displayName = 'ModalContent';
 
 const ModalHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn('flex flex-col space-y-0 text-left', 'px-5 pt-5', className)} {...props} />
+  <div className={cn('flex flex-col space-y-0 text-start', 'px-5 pt-5', className)} {...props} />
 );
 ModalHeader.displayName = 'ModalHeader';
 

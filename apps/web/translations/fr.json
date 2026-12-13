@@ -737,7 +737,16 @@
         "members": "{count, plural, one {# membre} other {# membres}}",
         "nothing": "Aucun espace de travail n'est supprimé ni quitté avec votre compte.",
         "blockersTitle": "Transférez-les d'abord"
-      }
+      },
+      "cloudComputer": "Ordinateur cloud",
+      "daytonaConnected": "Espace de travail Daytona connecté",
+      "connected": "Connecté (Daytona)",
+      "reconnectRequired": "Reconnexion requise",
+      "notConnected": "Non connecté",
+      "checking": "Vérification…",
+      "daytonaWorkspace": "Votre espace Daytona privé ({region}).",
+      "daytonaDescription": "Connectez votre espace Daytona personnel pour utiliser des environnements cloud isolés privés.",
+      "reconnectDaytona": "Reconnecter Daytona"
     },
     "security": {
       "twoFactorTitle": "Authentification à deux facteurs",
@@ -21445,7 +21454,17 @@
       "textf543a9f99ce7": "Barre d’actions",
       "textca4067071fcf": "Sélection",
       "text4cea356a17a1": "Modifications non enregistrées",
-      "text2358f7b37c07": "La barre flottante d’un mode temporaire : une sélection, des modifications non enregistrées, un collage en attente. Un titre, une description atténuée, des actions avec raccourcis clavier et un bouton de fermeture."
+      "text2358f7b37c07": "La barre flottante d’un mode temporaire : une sélection, des modifications non enregistrées, un collage en attente. Un titre, une description atténuée, des actions avec raccourcis clavier et un bouton de fermeture.",
+      "openDaytona": "Ouvrir le tableau de bord Daytona",
+      "switchDaytona": "Changer de compte Daytona",
+      "reconnectDaytona": "Reconnecter Daytona",
+      "newDaytona": "Première visite ? Connectez Daytona (étape 1)",
+      "daytonaSuspended": "Espace de travail Daytona suspendu",
+      "connectDaytona": "Connecter Daytona",
+      "daytonaRegion": "Région Daytona requise",
+      "daytonaEmail": "Vérifiez votre adresse e-mail Daytona",
+      "cloudImageUnavailable": "Image de l’ordinateur cloud indisponible",
+      "cloudStartFailed": "Le fournisseur du bac à sable n’a pas pu lancer cette session. Réessayez."
     },
     "publicShareConfirm": {
       "title": "Créer un lien public ?",
@@ -23225,7 +23244,10 @@
     "googlePlay": "Google Play",
     "scanTitle": "Scannez pour obtenir l'app",
     "scanDescription": "Visez le code avec l'appareil photo de votre téléphone. Il ouvre l'App Store ou Google Play.",
-    "qrLabel": "Code QR de l'app mobile Kortix"
+    "qrLabel": "Code QR de l'app mobile Kortix",
+    "downloadHint": "Scannez le code avec votre téléphone pour accéder aux téléchargements mobiles.",
+    "downloadApk": "Télécharger l’APK",
+    "comingSoon": "Bientôt disponible"
   },
   "capture": {
     "authorize": {

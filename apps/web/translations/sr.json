@@ -737,7 +737,16 @@
         "members": "{count, plural, one {# члан} few {# члана} other {# чланова}}",
         "nothing": "Са вашим налогом се не брише нити напушта ниједан радни простор.",
         "blockersTitle": "Прво их предајте"
-      }
+      },
+      "cloudComputer": "Рачунар у облаку",
+      "daytonaConnected": "Daytona радни простор је повезан",
+      "connected": "Повезано (Daytona)",
+      "reconnectRequired": "Потребно је поновно повезивање",
+      "notConnected": "Није повезано",
+      "checking": "Провера…",
+      "daytonaWorkspace": "Ваш приватни Daytona радни простор ({region}).",
+      "daytonaDescription": "Повежите лични Daytona радни простор да бисте покретали приватна изолована окружења у облаку.",
+      "reconnectDaytona": "Поново повежи Daytona"
     },
     "security": {
       "twoFactorTitle": "Двофакторска аутентификација",
@@ -21445,7 +21454,17 @@
       "textf543a9f99ce7": "Traka radnji",
       "textca4067071fcf": "Izbor",
       "text4cea356a17a1": "Nesačuvane izmene",
-      "text2358f7b37c07": "Plutajuća traka za privremeni režim: izbor, nesačuvane izmene, lepljenje na čekanju. Naslov, prigušen opis, radnje sa prečicama na tastaturi i dugme za zatvaranje."
+      "text2358f7b37c07": "Plutajuća traka za privremeni režim: izbor, nesačuvane izmene, lepljenje na čekanju. Naslov, prigušen opis, radnje sa prečicama na tastaturi i dugme za zatvaranje.",
+      "openDaytona": "Отвори Daytona контролну таблу",
+      "switchDaytona": "Промени Daytona налог",
+      "reconnectDaytona": "Поново повежи Daytona",
+      "newDaytona": "Нови сте? Прво повежите Daytona (корак 1)",
+      "daytonaSuspended": "Daytona радни простор је суспендован",
+      "connectDaytona": "Повежи Daytona",
+      "daytonaRegion": "Потребан је Daytona регион",
+      "daytonaEmail": "Потврдите имејл адресу за Daytona",
+      "cloudImageUnavailable": "Слика рачунара у облаку није доступна",
+      "cloudStartFailed": "Добављач изолованог окружења није могао да покрене сесију. Покушајте поново."
     },
     "publicShareConfirm": {
       "title": "Направити јавни линк?",
@@ -23225,7 +23244,10 @@
     "googlePlay": "Google Play",
     "scanTitle": "Skenirajte i preuzmite aplikaciju",
     "scanDescription": "Usmerite kameru telefona na kod. Otvara App Store ili Google Play.",
-    "qrLabel": "QR kod za Kortix mobilnu aplikaciju"
+    "qrLabel": "QR kod za Kortix mobilnu aplikaciju",
+    "downloadHint": "Усмерите камеру телефона ка коду да отворите страницу за преузимање мобилне апликације.",
+    "downloadApk": "Преузми APK",
+    "comingSoon": "Ускоро"
   },
   "capture": {
     "authorize": {

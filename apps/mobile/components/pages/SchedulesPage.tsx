@@ -15,6 +15,7 @@
  * none of them.
  */
 
+import { useTranslation } from 'react-i18next';
 import React, { useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { useColorScheme } from 'nativewind';
@@ -60,6 +61,7 @@ export function SchedulesPage({
   onBack,
   onOpenDrawer,
 }: SchedulesPageProps) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const insets = useSafeAreaInsets();
@@ -117,7 +119,7 @@ export function SchedulesPage({
           <View style={{ marginHorizontal: 16, marginTop: 12, padding: 12, borderRadius: 12, backgroundColor: withAlpha(THEME.accent.orange, 0.08) }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 }}>
               <Icon as={TriangleAlert} size={15} color={THEME.accent.orange} />
-              <Text style={{ fontSize: 12.5, fontFamily: 'Roobert-Medium', color: THEME.accent.orange }}>Some triggers couldn't be parsed</Text>
+              <Text style={{ fontSize: 12.5, fontFamily: 'Roobert-Medium', color: THEME.accent.orange }}>{uiText('interface.someTriggersCouldnTBeParsed')}</Text>
             </View>
             {errors.map((e) => (
               <Text key={e.slug + e.path} style={{ fontSize: 12, color: THEME.accent.orange, marginTop: 2 }}>{e.path} — {e.error}</Text>
@@ -125,18 +127,18 @@ export function SchedulesPage({
           </View>
         )}
 
-        {bottomSearch ? null : <SearchListHeader value={search} onChangeText={setSearch} placeholder="Search schedules" />}
+        {bottomSearch ? null : <SearchListHeader value={search} onChangeText={setSearch} placeholder={uiText('interface.searchSchedules')} />}
 
         <PageList<ProjectTrigger>
           isLoading={isLoading}
-          errorMessage={!forbidden && isError && all.length === 0 ? ((error as Error)?.message ?? 'Unable to load schedules') : null}
+          errorMessage={!forbidden && isError && all.length === 0 ? ((error as Error)?.message ?? uiText('interface.unableToLoadSchedules')) : null}
           onRetry={() => void refetch()}
           onRefresh={() => refetch()}
           emptyLabel={
             forbidden
-              ? "You don't have access to this workspace's schedules"
+              ? uiText('interface.youDonTHaveAccessToThisWorkspace')
               : filtered.length === 0
-                ? all.length === 0 ? 'No schedules yet' : 'No matching schedules'
+                ? all.length === 0 ? uiText('interface.noSchedulesYet') : uiText('interface.noMatchingSchedules')
                 : null
           }
           // Settings rows in a group (Jay, 2026-09-22), the Agents list's
@@ -154,7 +156,7 @@ export function SchedulesPage({
                   onPress={() => openRow(t.slug)}
                   right={
                     <View className="flex-row items-center gap-3">
-                      <StatusDot on={!!t.enabled} label={t.enabled ? 'Active' : 'Paused'} />
+                      <StatusDot on={!!t.enabled} label={t.enabled ? uiText('interface.active') : uiText('interface.paused')} />
                       <Icon as={ChevronRight} size={16} className="text-muted-foreground/70" />
                     </View>
                   }
@@ -168,9 +170,9 @@ export function SchedulesPage({
       <BottomSearchBar
         value={search}
         onChangeText={setSearch}
-        placeholder="Search schedules"
+        placeholder={uiText('interface.searchSchedules')}
         // The bar's own haptic stands in for `openCreate`'s.
-        action={openCreate ? { label: 'New schedule', icon: PlusIcon, onPress: () => addSheetRef.current?.present() } : undefined}
+        action={openCreate ? { label: uiText('interface.newSchedule'), icon: PlusIcon, onPress: () => addSheetRef.current?.present() } : undefined}
         background={bgColor}
       />
 

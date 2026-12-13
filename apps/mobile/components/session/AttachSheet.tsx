@@ -10,6 +10,7 @@
  * Layout is `PickerSheet`'s: 16pt sides, 4pt under the handle, 16pt between
  * blocks, bottom `max(insets.bottom, 16) + 8`.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import Reanimated from 'react-native-reanimated';
@@ -57,6 +58,7 @@ export interface AttachSheetProps {
 /** Memoized: the composer around it re-renders on every keystroke and passes stable props. */
 export const AttachSheet = React.memo(React.forwardRef<AttachSheetRef, AttachSheetProps>(
   ({ onPick, children }, ref) => {
+    const { t: uiText } = useTranslation();
     const sheetRef = React.useRef<SheetRef>(null);
     const { deferAfterClose, takeAfterClose, clearAfterClose } = useCloseThen();
     const insets = useSafeAreaInsets();
@@ -110,15 +112,15 @@ export const AttachSheet = React.memo(React.forwardRef<AttachSheetRef, AttachShe
         <AlertDialog open={cameraDenied} onOpenChange={setCameraDenied}>
           <AlertDialogContent className="rounded-3xl">
             <AlertDialogHeader>
-              <AlertDialogTitle>Camera access is off</AlertDialogTitle>
+              <AlertDialogTitle>{uiText('interface.cameraAccessIsOff')}</AlertDialogTitle>
               <AlertDialogDescription>
-                Turn on Camera for Kortix in Settings to take a photo.
+                {uiText('interface.turnOnCameraForKortixInSettingsTo')}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel asChild>
                 <Button variant="secondary" size="lg" className="rounded-full">
-                  <Text>Cancel</Text>
+                  <Text>{uiText('common.cancel')}</Text>
                 </Button>
               </AlertDialogCancel>
               <Button
@@ -128,7 +130,7 @@ export const AttachSheet = React.memo(React.forwardRef<AttachSheetRef, AttachShe
                   setCameraDenied(false);
                   void Linking.openSettings();
                 }}>
-                <Text>Open Settings</Text>
+                <Text>{uiText('notifications.openSettings')}</Text>
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>

@@ -4,6 +4,7 @@
  * list as markdown in a `max-h-48 px-3 py-2` scroll area.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useMemo } from 'react';
 import { ListChecksIcon } from '@/lib/icons';
 import { disclosureKey } from '@/lib/session/disclosure-store';
@@ -23,13 +24,14 @@ import { ToolScroll } from '../shared/surface';
 const NO_ARGS: string[] = [];
 
 export function TaskListTool({ call, forceOpen }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const output = partOutput(call);
   const isError = useMemo(() => isErrorOutput(output), [output]);
   return (
     <BasicTool
       disclosureId={disclosureKey('tool', call.id)}
       icon={ListChecksIcon}
-      trigger={{ title: 'Tasks', subtitle: '', args: NO_ARGS }}
+      trigger={{ title: uiText('interface.tasks'), subtitle: '', args: NO_ARGS }}
       defaultOpen={false}
       forceOpen={forceOpen}
     >

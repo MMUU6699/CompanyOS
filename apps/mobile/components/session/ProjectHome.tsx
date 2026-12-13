@@ -32,6 +32,7 @@
  * resolution.
  */
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import {
   resolveComposerAgent,
@@ -167,6 +168,7 @@ export function ProjectHome({
   initialDraft: initialDraftProp,
   consumeInitialDraft,
 }: ProjectHomeProps) {
+  const { t: uiText } = useTranslation();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const toast = useToast();
@@ -445,7 +447,7 @@ export function ProjectHome({
         {/* Dev builds only: Metro folds `__DEV__` to false, so a release build has no button. */}
         {__DEV__ ? (
           <Button variant="secondary" size="sm" className="rounded-full" onPress={() => router.push('/debug')}>
-            <Text>Debug</Text>
+            <Text>{uiText('interface.debug')}</Text>
           </Button>
         ) : null}
         {notifications ? (
@@ -546,6 +548,7 @@ function HomeComposer({
   chip: React.ComponentProps<typeof Composer>['chip'];
   onChipPress: () => void;
 }) {
+  const { t: uiText } = useTranslation();
   const [initial] = React.useState(() => splitPastedContent(initialText));
   const [draft, setDraft] = React.useState(initial.text);
   const pasted = usePastedTiles(onPasteFile, initial.pastes);
@@ -617,7 +620,7 @@ function HomeComposer({
         onSubmit={handleSubmit}
         onVoiceCall={onVoiceCall}
         voiceCallActive={voiceCallActive}
-        placeholder="Ask anything"
+        placeholder={uiText('interface.askAnything')}
       />
     </View>
   );

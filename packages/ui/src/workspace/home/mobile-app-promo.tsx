@@ -137,7 +137,7 @@ export function MobileAppPromo() {
                 <div className="min-w-0 space-y-1">
                   <p className="text-sm font-medium">{t('scanTitle')}</p>
                   <p className="text-muted-foreground text-xs text-pretty">
-                    Point your phone&apos;s camera at the code to open mobile downloads.
+                    {t('downloadHint')}
                   </p>
                 </div>
               </div>
@@ -149,13 +149,13 @@ export function MobileAppPromo() {
                   className="bg-foreground text-background focus-visible:ring-ring inline-flex h-10 items-center gap-2 rounded-md px-4 text-sm font-medium transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:outline-none"
                 >
                   <DownloadSimpleIcon className="size-4 shrink-0" />
-                  <span>Download APK (Android)</span>
+                  <span>{t('downloadApk')} (Android)</span>
                 </a>
                 <span
                   aria-disabled="true"
                   className="border-border text-muted-foreground inline-flex h-10 cursor-default items-center rounded-md border px-3.5 text-sm font-medium select-none"
                 >
-                  iOS · Coming Soon
+                  iOS · {t('comingSoon')}
                 </span>
               </div>
             </div>

@@ -8,6 +8,7 @@
  * Mounted once in `app/_layout.tsx`; `openPastedText` (stores/pasted-text-store)
  * opens it, and its close clears the store.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import type { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { useColorScheme } from 'nativewind';
@@ -22,6 +23,7 @@ import { usePastedTextStore } from '@/stores/pasted-text-store';
 const SNAP_POINTS = ['100%'];
 
 export function PastedTextSheet() {
+  const { t: uiText } = useTranslation();
   const text = usePastedTextStore((s) => s.text);
   const close = usePastedTextStore((s) => s.close);
   const modalRef = React.useRef<BottomSheetModal>(null);
@@ -38,8 +40,8 @@ export function PastedTextSheet() {
   return (
     <KortixBottomSheetModal
       ref={modalRef}
-      title="Pasted text"
-      titleTrailing={text ? <CopyContentButton text={text} label="Copy pasted text" /> : undefined}
+      title={uiText('interface.pastedText')}
+      titleTrailing={text ? <CopyContentButton text={text} label={uiText('interface.copyPastedText')} /> : undefined}
       snapPoints={SNAP_POINTS}
       enableDynamicSizing={false}
       topInset={insets.top}

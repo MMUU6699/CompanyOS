@@ -7,6 +7,7 @@
  * closes the sheet and opens that session through the project-session open
  * path (`onSelect` → `ProjectScreen.handleOpenProjectSession`).
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 import { SheetScrollView } from '@/components/kortix/sheet-parts';
@@ -32,6 +33,7 @@ interface SubAgentListSheetProps {
 
 export const SubAgentListSheet = React.forwardRef<SheetRef, SubAgentListSheetProps>(
   function SubAgentListSheet({ subAgents, onSelect }, ref) {
+    const { t: uiText, i18n } = useTranslation();
     const insets = useSafeAreaInsets();
     // Read once per open, so the times do not tick while the sheet shows.
     const [now, setNow] = React.useState(() => Date.now());
@@ -41,7 +43,7 @@ export const SubAgentListSheet = React.forwardRef<SheetRef, SubAgentListSheetPro
       <KortixBottomSheetModal
         ref={modalRef}
         enableDynamicSizing
-        title="Sub-agents"
+        title={uiText('interface.subAgents')}
         topInset={insets.top}
         enablePanDownToClose>
         <SheetScrollView
@@ -50,7 +52,7 @@ export const SubAgentListSheet = React.forwardRef<SheetRef, SubAgentListSheetPro
           <View className="px-4">
             <SettingsGroup>
               {subAgents.map((session) => {
-                const title = sessionDisplayTitle(session);
+                const title = sessionDisplayTitle(session, uiText('interface.newSession'));
                 const status = sessionDisplayStatus(session);
                 const lastActivity = sessionLastActivityAt(session);
                 return (
@@ -58,10 +60,10 @@ export const SubAgentListSheet = React.forwardRef<SheetRef, SubAgentListSheetPro
                     key={session.session_id}
                     leading={<SessionStatusMark status={status} />}
                     label={title}
-                    value={shortRelative(lastActivity, now)}
+                    value={shortRelative(lastActivity, now, i18n?.language)}
                     right={null}
-                    accessibilityLabel={`${title}, ${sessionStatusLabel(status)}, ${spokenRelative(lastActivity, now)}`}
-                    accessibilityHint="Opens the session"
+                    accessibilityLabel={`${title}, ${uiText(`sessionList.status.${status}`, sessionStatusLabel(status))}, ${spokenRelative(lastActivity, now, i18n?.language)}`}
+                    accessibilityHint={uiText('interface.opensTheSession')}
                     onPress={() => {
                       modalRef.current?.dismiss();
                       onSelect(session);

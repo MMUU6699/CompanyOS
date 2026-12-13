@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { View, Pressable } from 'react-native';
 import { Text } from '@/components/ui/text';
@@ -30,6 +31,7 @@ interface FileItemProps {
  * File Item Component. Memoized: file lists re-render every row otherwise.
  */
 export const FileItem = React.memo(function FileItem({ file, onPress, onLongPress }: FileItemProps) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const scale = useSharedValue(1);
@@ -91,7 +93,7 @@ export const FileItem = React.memo(function FileItem({ file, onPress, onLongPres
               style={{ color: withAlpha(isDark ? THEME.dark.foreground : THEME.light.foreground, 0.5) }}
               className="text-xs font-roobert mt-0.5"
             >
-              Folder
+              {uiText('interface.folder')}
             </Text>
           )}
         </View>

@@ -21,6 +21,7 @@
  * `autoContinue` adds one row under Thinking in a thread: AutoContinue is a
  * per-run autonomy setting, so it lives beside Thinking, not in the `+` sheet.
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -105,6 +106,7 @@ interface ModelPickerSheetProps {
 /** Memoized: the composer around it re-renders on every keystroke and passes stable props. */
 export const ModelPickerSheet = React.memo(React.forwardRef<SheetRef, ModelPickerSheetProps>(
   ({ agent, autoContinue }, ref) => {
+    const { t: uiText } = useTranslation();
     const pickerRef = React.useRef<SheetRef>(null);
 
     const agentOptions = React.useMemo<PickerOption[]>(
@@ -125,7 +127,7 @@ export const ModelPickerSheet = React.memo(React.forwardRef<SheetRef, ModelPicke
     return (
       <PickerSheet
         ref={pickerRef}
-        title="Agent"
+        title={uiText('interface.agent')}
         options={agentOptions}
         activeKey={agent?.activeName ?? null}
         searchLabel="Search agents"
@@ -146,7 +148,7 @@ export const ModelPickerSheet = React.memo(React.forwardRef<SheetRef, ModelPicke
                 pickerRef.current?.close();
                 agent.onCreate?.();
               }}
-              accessibilityLabel="New agent"
+              accessibilityLabel={uiText('interface.newAgent')}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
               <Icon as={PlusIcon} size={20} className="text-foreground" />
             </Button>
@@ -156,7 +158,7 @@ export const ModelPickerSheet = React.memo(React.forwardRef<SheetRef, ModelPicke
           <SettingsGroup>
             <SettingsRow
               icon={InfinityIcon}
-              label="AutoContinue"
+              label={uiText('interface.autocontinue')}
               value={autoContinue.value}
               onPress={autoContinue.onPress}
             />
@@ -183,6 +185,7 @@ const SNAP_SPRING = { duration: 300, dampingRatio: 1 };
  * no spring. Vertical drags fail the pan, so the sheet still scrolls and closes.
  */
 function ThinkingControl({ levels, selected, onSelect }: ModelThinking) {
+  const { t: uiText } = useTranslation();
   const stops = React.useMemo<(string | null)[]>(() => [null, ...levels], [levels]);
   const count = stops.length;
   const selectedIndex = Math.max(0, stops.indexOf(selected));
@@ -266,7 +269,7 @@ function ThinkingControl({ levels, selected, onSelect }: ModelThinking) {
   return (
     <View>
       <View className="mb-2 flex-row items-baseline justify-between px-2">
-        <Text variant="muted">Thinking</Text>
+        <Text variant="muted">{uiText('interface.thinking')}</Text>
         <Text variant="small">{variantDisplayName(stops[liveIndex] ?? null)}</Text>
       </View>
       <GestureDetector gesture={gesture}>
@@ -276,7 +279,7 @@ function ThinkingControl({ levels, selected, onSelect }: ModelThinking) {
           style={{ height: TRACK_HEIGHT }}
           accessible
           accessibilityRole="adjustable"
-          accessibilityLabel="Thinking"
+          accessibilityLabel={uiText('interface.thinking')}
           accessibilityValue={{ text: variantDisplayName(selected) }}
           accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
           onAccessibilityAction={(e) => step(e.nativeEvent.actionName === 'increment' ? 1 : -1)}>

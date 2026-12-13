@@ -23,6 +23,7 @@
  * control row crossfades into Cancel · waveform · Done, and the recogniser
  * writes the words into the text field live (`useDictation`).
  */
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import {
   Platform,
@@ -236,6 +237,7 @@ export function Composer({
   onChipPress,
   sending = false,
 }: ComposerProps) {
+  const { t: uiText } = useTranslation();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
   const colors = THEME[isDark ? 'dark' : 'light'];
@@ -332,7 +334,7 @@ export function Composer({
                 <ControlButton
                   variant="secondary"
                   onPress={dictation.cancel}
-                  accessibilityLabel="Cancel dictation">
+                  accessibilityLabel={uiText('interface.cancelDictation')}>
                   <Icon as={X} size={18} />
                 </ControlButton>
                 <DictationWaveform
@@ -343,7 +345,7 @@ export function Composer({
                   variant="default"
                   onPress={dictation.finish}
                   disabled={dictation.state === 'stopping'}
-                  accessibilityLabel="Done dictating">
+                  accessibilityLabel={uiText('interface.doneDictating')}>
                   {dictation.state === 'stopping' ? (
                     <KortixLoader size="small" />
                   ) : (
@@ -392,7 +394,7 @@ export function Composer({
                     variant="ghost"
                     onPress={dictation.start}
                     disabled={disabled}
-                    accessibilityLabel="Dictate">
+                    accessibilityLabel={uiText('interface.dictate')}>
                     <Icon as={Microphone} size={18} />
                   </ControlButton>
                 ) : null}
@@ -404,7 +406,7 @@ export function Composer({
                     variant="default"
                     onPress={onStop}
                     disabled={stopping}
-                    accessibilityLabel="Stop">
+                    accessibilityLabel={uiText('interface.stop')}>
                     {stopping ? (
                       <KortixLoader size="small" />
                     ) : (
@@ -417,7 +419,7 @@ export function Composer({
                     variant="default"
                     onPress={onVoiceCall}
                     disabled={disabled || voiceCallActive}
-                    accessibilityLabel="Start live voice call">
+                    accessibilityLabel={uiText('interface.startLiveVoiceCall')}>
                     <Icon as={Waveform} size={18} />
                   </ControlButton>
                 ) : (
@@ -426,7 +428,7 @@ export function Composer({
                     variant={primaryAction === 'send' ? 'default' : 'secondary'}
                     onPress={onSubmit}
                     disabled={primaryAction !== 'send' || sending}
-                    accessibilityLabel="Send">
+                    accessibilityLabel={uiText('common.send')}>
                     {sending ? <KortixLoader size="small" /> : <Icon as={ArrowUp} size={18} />}
                   </ControlButton>
                 )}

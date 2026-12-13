@@ -1,3 +1,4 @@
+import i18next from 'i18next';
 import { afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test';
 import React from 'react';
 // @ts-ignore -- this app has no @types/react-test-renderer
@@ -17,6 +18,16 @@ let list: any;
 let paged: any;
 let pagedOptions: any;
 const haptic = { count: 0 };
+const translations = i18next.createInstance();
+void translations.init({
+  lng: 'en',
+  initAsync: false,
+  resources: {
+    en: { translation: require('../../locales/en.json') },
+    ar: { translation: require('../../locales/ar.json') },
+  },
+});
+
 const fakes: Record<string, Record<string, unknown>> = {
   'react-native': {
     View: host('View'),
@@ -65,17 +76,7 @@ const fakes: Record<string, Record<string, unknown>> = {
   '@/lib/utils/index': { cn: (...classes: unknown[]) => classes.filter(Boolean).join(' ') },
   '@/lib/utils/theme': { THEME: { light: { background: 'bg', mutedForeground: 'muted' }, dark: { background: 'bg', mutedForeground: 'muted' } } },
   '@/lib/haptics': { haptics: { tap: () => haptic.count++, selection: () => haptic.count++ } },
-  'react-i18next': {
-    useTranslation: () => ({
-      // i18next's plural defaults: `defaultValue_one` for 1, `defaultValue_other` otherwise (English rules).
-      // No default: the key itself (the Archived view's strings).
-      t: (key: string, options: Record<string, unknown> = { defaultValue: key }) =>
-        String(options[options.count === 1 ? 'defaultValue_one' : 'defaultValue_other'] ?? options.defaultValue).replace(
-          /\{\{(\w+)\}\}/g,
-          (_, name) => String(options[name])
-        ),
-    }),
-  },
+  'react-i18next': { useTranslation: () => ({ t: translations.t, i18n: translations }) },
 };
 const route = { projectId: 'p-1', openDrawer() {}, newSession() {}, openSessionActions() {}, isDrawerOpen: false };
 const openSession = () => {};
@@ -474,14 +475,14 @@ describe('Sessions page Archived view', () => {
     ]);
     await render(React.createElement(Page.ProjectSessionsPage));
     expect(list.data.map((item: any) => item.key)).toEqual(['arch', 'arch-child']);
-    expect(texts()).toContain('sessions.archivedView');
+    expect(texts()).toContain('Archived');
   });
 
   test('nothing archived: the short empty state and Reset back to the list', async () => {
     useSessionFilterStore.getState().toggleArchived('p-1');
     paged = pagedOf([]);
     await render(React.createElement(Page.ProjectSessionsPage));
-    expect(texts()).toContain('sessions.archivedEmpty');
+    expect(texts()).toContain('Sessions you archive will show up here.');
     expect(texts()).not.toContain('No matching sessions');
     const reset = tree.root.findAll((node: any) => node.type === 'Button' && textOf(node) === 'Reset');
     expect(reset).toHaveLength(1);
@@ -497,6 +498,6 @@ describe('Sessions page Archived view', () => {
     // The debounce has not run yet: a loader, then the verdict.
     await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
     expect(texts()).toContain('No matching sessions');
-    expect(texts()).not.toContain('sessions.archivedEmpty');
+    expect(texts()).not.toContain('Sessions you archive will show up here.');
   });
 });

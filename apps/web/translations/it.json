@@ -737,7 +737,16 @@
         "members": "{count, plural, one {# membro} other {# membri}}",
         "nothing": "Con il tuo account non viene eliminato né abbandonato nessuno spazio di lavoro.",
         "blockersTitle": "Trasferiscili prima"
-      }
+      },
+      "cloudComputer": "Computer cloud",
+      "daytonaConnected": "Area di lavoro Daytona collegata",
+      "connected": "Connesso (Daytona)",
+      "reconnectRequired": "Riconnessione richiesta",
+      "notConnected": "Non connesso",
+      "checking": "Verifica in corso…",
+      "daytonaWorkspace": "La tua area privata Daytona ({region}).",
+      "daytonaDescription": "Collega la tua area personale Daytona per eseguire sandbox cloud private.",
+      "reconnectDaytona": "Riconnetti Daytona"
     },
     "security": {
       "twoFactorTitle": "Autenticazione a due fattori",
@@ -21445,7 +21454,17 @@
       "textf543a9f99ce7": "Barra delle azioni",
       "textca4067071fcf": "Selezione",
       "text4cea356a17a1": "Modifiche non salvate",
-      "text2358f7b37c07": "La barra flottante di una modalità temporanea: una selezione, modifiche non salvate, un incolla in sospeso. Un titolo, una descrizione attenuata, azioni con scorciatoie da tastiera e un pulsante di chiusura."
+      "text2358f7b37c07": "La barra flottante di una modalità temporanea: una selezione, modifiche non salvate, un incolla in sospeso. Un titolo, una descrizione attenuata, azioni con scorciatoie da tastiera e un pulsante di chiusura.",
+      "openDaytona": "Apri la dashboard di Daytona",
+      "switchDaytona": "Cambia account Daytona",
+      "reconnectDaytona": "Riconnetti Daytona",
+      "newDaytona": "Prima volta? Collega Daytona (passaggio 1)",
+      "daytonaSuspended": "Area di lavoro Daytona sospesa",
+      "connectDaytona": "Collega Daytona",
+      "daytonaRegion": "Regione Daytona richiesta",
+      "daytonaEmail": "Verifica la tua email Daytona",
+      "cloudImageUnavailable": "Immagine del computer cloud non disponibile",
+      "cloudStartFailed": "Il fornitore della sandbox non ha potuto avviare la sessione. Riprova."
     },
     "publicShareConfirm": {
       "title": "Creare un link pubblico?",
@@ -23225,7 +23244,10 @@
     "googlePlay": "Google Play",
     "scanTitle": "Scansiona per scaricare l'app",
     "scanDescription": "Inquadra il codice con la fotocamera del telefono. Apre l'App Store o Google Play.",
-    "qrLabel": "Codice QR dell'app mobile Kortix"
+    "qrLabel": "Codice QR dell'app mobile Kortix",
+    "downloadHint": "Inquadra il codice con il telefono per aprire i download per dispositivi mobili.",
+    "downloadApk": "Scarica APK",
+    "comingSoon": "In arrivo"
   },
   "capture": {
     "authorize": {

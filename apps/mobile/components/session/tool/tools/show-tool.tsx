@@ -26,6 +26,7 @@
  * (`refreshNonce`), so a sandbox image requests its bytes again too.
  */
 
+import { useTranslation } from 'react-i18next';
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { useColorScheme } from 'nativewind';
@@ -93,6 +94,7 @@ function CarouselServicePreview({ url, label }: { url: string; label?: string })
 }
 
 export function ShowTool({ call, sessionId }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { colorScheme } = useColorScheme();
   const input = partInput(call);
@@ -164,13 +166,13 @@ export function ShowTool({ call, sessionId }: ToolProps) {
   else if (fileActions) inlineToolbar = fileActions;
   else if (toolbarKind === 'content-preview' && activate) {
     inlineToolbar = (
-      <Button variant="secondary" size="sm" onPress={activate} accessibilityHint="Open in the panel">
-        <Text>Preview</Text>
+      <Button variant="secondary" size="sm" onPress={activate} accessibilityHint={uiText('interface.openInThePanel')}>
+        <Text>{uiText('interface.preview')}</Text>
       </Button>
     );
   } else if (safeActiveUrl && navigationEnabled) {
     inlineToolbar = (
-      <Button variant="ghost" size="icon" onPress={openInTab} accessibilityLabel="Open link">
+      <Button variant="ghost" size="icon" onPress={openInTab} accessibilityLabel={uiText('interface.openLink')}>
         <Icon as={ArrowSquareOutIcon} size={TURN_SPACE.icon} color={palette.mutedForeground} />
       </Button>
     );
@@ -220,7 +222,7 @@ export function ShowTool({ call, sessionId }: ToolProps) {
     }),
   });
 
-  if (bodyKind === 'hidden') return detailBody ? <ToolEmptyState message="No details" /> : null;
+  if (bodyKind === 'hidden') return detailBody ? <ToolEmptyState message={uiText('interface.noDetails')} /> : null;
 
   let body: ReactNode;
   if (bodyKind === 'loading') {
@@ -237,7 +239,7 @@ export function ShowTool({ call, sessionId }: ToolProps) {
         </Text>
         {safeActiveUrl ? (
           <Button variant="link" size="sm" onPress={openInTab}>
-            <Text>Open link</Text>
+            <Text>{uiText('interface.openLink')}</Text>
           </Button>
         ) : null}
       </View>

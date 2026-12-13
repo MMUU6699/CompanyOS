@@ -11,6 +11,7 @@
  * "Open" pill on the right.
  */
 
+import { useTranslation } from 'react-i18next';
 import * as Haptics from 'expo-haptics';
 import { useCallback } from 'react';
 
@@ -28,6 +29,7 @@ interface SandboxPreviewCardProps {
 }
 
 export function SandboxPreviewCard({ port, path }: SandboxPreviewCardProps) {
+  const { t: uiText } = useTranslation();
   const { sandboxId } = useSandboxContext();
   const { openPreview } = useToolNavigation();
 
@@ -42,7 +44,7 @@ export function SandboxPreviewCard({ port, path }: SandboxPreviewCardProps) {
   return (
     <ResultRow
       icon={MonitorIcon}
-      title="App preview"
+      title={uiText('interface.appPreview')}
       // The port is what a reader needs to recognise the target.
       subtitle={where}
       onPress={sandboxId ? handleOpen : undefined}

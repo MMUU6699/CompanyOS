@@ -15,7 +15,7 @@ import { SsoRequiredProvider } from '@/features/auth/sso-required';
 import { BrandingProvider } from '@kortix/ui/internal/branding/branding-provider';
 import { RequestDemoProvider } from '@/features/contact/request-demo-provider';
 import { AuthProvider } from '@/features/providers/auth-provider';
-import { locales, type Locale } from '@/i18n/config';
+import { localeDirection, locales, type Locale } from '@/i18n/config';
 import { CHUNK_BOOT_RECOVERY_SCRIPT } from '@/lib/chunk-boot-recovery';
 import { DESKTOP_INIT_SCRIPT } from '@kortix/ui/internal/lib/desktop';
 import { DESKTOP_LEGACY_PATH_SCRIPT } from '@/lib/workspace-redirects';
@@ -256,6 +256,7 @@ export default async function RootLayout({
   return (
     <html
       lang={htmlLang}
+      dir={localeDirection(htmlLang)}
       translate="no"
       data-scroll-behavior="smooth"
       suppressHydrationWarning
@@ -299,7 +300,7 @@ export default async function RootLayout({
         {/* Prevent browser auto-translate (Google Translate, Chrome, etc.) from
             mutating the DOM. When translators modify text nodes, React's reconciler
             crashes with "Failed to execute 'insertBefore' on 'Node'".
-            The app ships its own i18n via next-intl (en, de, it, zh, ja, pt, fr, es, sr)
+            The app ships its own i18n via next-intl (en, de, it, zh, ja, pt, fr, es, sr, ar)
             so browser translation is unnecessary and actively harmful. */}
         <meta name="google" content="notranslate" />
 

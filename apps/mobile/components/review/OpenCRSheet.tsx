@@ -9,6 +9,7 @@
  * `MONO_FONT_FAMILY` in place of Menlo.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useEffect, useMemo, useState } from 'react';
 import { View, Pressable, ScrollView } from 'react-native';
 import { KortixLoader } from '@/components/kortix/kortix-loader';
@@ -39,12 +40,13 @@ function BranchPills({
   onSelect: (name: string) => void;
   isDark: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const theme = useThemeColors();
   const fg = isDark ? THEME.dark.foreground : THEME.light.foreground;
   const muted = isDark ? THEME.dark.mutedForeground : THEME.light.mutedForeground;
   const border = isDark ? withAlpha(THEME.dark.foreground, 0.12) : withAlpha(THEME.light.foreground, 0.12);
   if (options.length === 0) {
-    return <Text style={{ fontSize: 13, color: muted }}>No other versions.</Text>;
+    return <Text style={{ fontSize: 13, color: muted }}>{uiText('interface.noOtherVersions')}</Text>;
   }
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 2 }} keyboardShouldPersistTaps="handled">
@@ -58,7 +60,7 @@ function BranchPills({
           >
             <GitBranch size={13} color={on ? theme.primary : muted} />
             <Text style={{ fontSize: 13, fontFamily: MONO_FONT_FAMILY, color: on ? theme.primary : fg }}>{shortRef(b.name)}</Text>
-            {b.is_default && <Text style={{ fontSize: 10, fontFamily: 'Roobert-Medium', color: muted }}>default</Text>}
+            {b.is_default && <Text style={{ fontSize: 10, fontFamily: 'Roobert-Medium', color: muted }}>{uiText('interface.default')}</Text>}
           </Pressable>
         );
       })}
@@ -77,6 +79,7 @@ export function OpenCRSheet({
   onCreated: (crId: string, number: number) => void;
   isDark: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const theme = useThemeColors();
   const insets = useSafeAreaInsets();
   const branchesQuery = useProjectBranches(projectId, true);
@@ -115,14 +118,14 @@ export function OpenCRSheet({
       { title: title.trim(), description: description.trim() || undefined, head_ref: headRef, base_ref: baseRef },
       {
         onSuccess: (cr) => { haptics.success(); onCreated(cr.cr_id, cr.number); },
-        onError: (e: unknown) => toast.error(e instanceof Error && e.message ? e.message : 'Could not open change request.'),
+        onError: (e: unknown) => toast.error(e instanceof Error && e.message ? e.message : uiText('interface.couldNotOpenChangeRequest')),
       },
     );
   };
 
   return (
     <View style={{ flex: 1 }}>
-      <SheetTitleRow title="Open a change request" onClose={() => { haptics.tap(); onClose(); }} />
+      <SheetTitleRow title={uiText('interface.openAChangeRequest')} onClose={() => { haptics.tap(); onClose(); }} />
 
       <SheetScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {branchesQuery.isLoading ? (
@@ -130,29 +133,29 @@ export function OpenCRSheet({
         ) : headOptions.length === 0 ? (
           <View style={{ paddingVertical: 30, alignItems: 'center', gap: 8 }}>
             <GitCompare size={24} color={muted} />
-            <Text style={{ fontSize: 13.5, color: muted, textAlign: 'center' }}>No other versions to propose. Start a session to make changes first.</Text>
+            <Text style={{ fontSize: 13.5, color: muted, textAlign: 'center' }}>{uiText('interface.noOtherVersionsToProposeStartASession')}</Text>
           </View>
         ) : (
           <>
-            <Text style={{ fontSize: 12, fontFamily: 'Roobert-Medium', color: muted, marginBottom: 8 }}>From version</Text>
+            <Text style={{ fontSize: 12, fontFamily: 'Roobert-Medium', color: muted, marginBottom: 8 }}>{uiText('interface.fromVersion')}</Text>
             <BranchPills options={headOptions} value={headRef} onSelect={setHeadRef} isDark={isDark} />
 
-            <Text style={{ fontSize: 12, fontFamily: 'Roobert-Medium', color: muted, marginTop: 16, marginBottom: 8 }}>Into</Text>
+            <Text style={{ fontSize: 12, fontFamily: 'Roobert-Medium', color: muted, marginTop: 16, marginBottom: 8 }}>{uiText('interface.into')}</Text>
             <BranchPills options={allBranches} value={baseRef} onSelect={setBaseRef} isDark={isDark} />
 
             {/* Diff preview */}
             {headRef && baseRef && headRef !== baseRef && (
               <View style={{ marginTop: 14, padding: 12, borderRadius: 12, backgroundColor: inputBg }}>
                 {vdiff.isLoading ? (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><KortixLoader customSize={16} /><Text style={{ fontSize: 12.5, color: muted }}>Comparing…</Text></View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><KortixLoader customSize={16} /><Text style={{ fontSize: 12.5, color: muted }}>{uiText('interface.comparing')}</Text></View>
                 ) : !hasChanges ? (
                   <Text style={{ fontSize: 12.5, color: muted }}>
-                    {preview?.is_same_ref ? 'Same version — pick a different one.' : 'Nothing to merge — these versions are already in sync.'}
+                    {preview?.is_same_ref ? uiText('interface.sameVersionPickADifferentOne') : uiText('interface.nothingToMergeTheseVersionsAreAlreadyIn')}
                   </Text>
                 ) : (
                   preview && (
                     <Text style={{ fontSize: 12.5, color: fg }}>
-                      {preview.files_changed} {preview.files_changed === 1 ? 'file' : 'files'} changed{'  '}
+                      {uiText('sessionList.filesChanged', { total: preview.files_changed })}{'  '}
                       <Text style={{ color: THEME.accent.green, fontFamily: 'Roobert-Medium' }}>+{preview.additions}</Text>{' '}
                       <Text style={{ color: isDark ? THEME.dark.destructive : THEME.light.destructive, fontFamily: 'Roobert-Medium' }}>−{preview.deletions}</Text>
                     </Text>
@@ -161,20 +164,20 @@ export function OpenCRSheet({
               </View>
             )}
 
-            <Text style={{ fontSize: 12, fontFamily: 'Roobert-Medium', color: muted, marginTop: 18, marginBottom: 6 }}>Title</Text>
+            <Text style={{ fontSize: 12, fontFamily: 'Roobert-Medium', color: muted, marginTop: 18, marginBottom: 6 }}>{uiText('interface.title')}</Text>
             <SheetRawTextInput
               value={title}
               onChangeText={setTitle}
-              placeholder={headRef ? `Changes from ${shortRef(headRef)}` : 'What does this change?'}
+              placeholder={headRef ? `Changes from ${shortRef(headRef)}` : uiText('interface.whatDoesThisChange')}
               placeholderTextColor={muted}
               style={{ height: 44, borderRadius: 11, borderWidth: 1, borderColor: border, backgroundColor: inputBg, paddingHorizontal: 12, fontSize: 14, color: fg, fontFamily: 'Roobert' }}
             />
 
-            <Text style={{ fontSize: 12, fontFamily: 'Roobert-Medium', color: muted, marginTop: 14, marginBottom: 6 }}>Description  ·  optional</Text>
+            <Text style={{ fontSize: 12, fontFamily: 'Roobert-Medium', color: muted, marginTop: 14, marginBottom: 6 }}>{uiText('interface.descriptionOptional')}</Text>
             <SheetRawTextInput
               value={description}
               onChangeText={setDescription}
-              placeholder="Add context for reviewers…"
+              placeholder={uiText('interface.addContextForReviewers')}
               placeholderTextColor={muted}
               multiline
               style={{ minHeight: 88, borderRadius: 11, borderWidth: 1, borderColor: border, backgroundColor: inputBg, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 10, fontSize: 14, color: fg, fontFamily: 'Roobert', textAlignVertical: 'top' }}
@@ -190,7 +193,7 @@ export function OpenCRSheet({
           style={{ height: 46, borderRadius: 9999, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, backgroundColor: theme.primary, opacity: canSubmit ? 1 : 0.5 }}
         >
           {createMut.isPending && <KortixLoader size="small" forceTheme={isDark ? 'light' : 'dark'} />}
-          <Text style={{ fontSize: 15, fontFamily: 'Roobert-Medium', color: theme.primaryForeground }}>Open change request</Text>
+          <Text style={{ fontSize: 15, fontFamily: 'Roobert-Medium', color: theme.primaryForeground }}>{uiText('interface.openChangeRequest')}</Text>
         </Pressable>
       </View>
     </View>

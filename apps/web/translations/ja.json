@@ -737,7 +737,16 @@
         "members": "{count, plural, other {# 人のメンバー}}",
         "nothing": "アカウントと一緒に削除または退出するワークスペースはありません。",
         "blockersTitle": "先に引き継いでください"
-      }
+      },
+      "cloudComputer": "クラウド PC",
+      "daytonaConnected": "Daytona ワークスペースに接続しました",
+      "connected": "接続済み（Daytona）",
+      "reconnectRequired": "再接続が必要です",
+      "notConnected": "未接続",
+      "checking": "確認中…",
+      "daytonaWorkspace": "専用の Daytona ワークスペース（{region}）。",
+      "daytonaDescription": "個人用 Daytona ワークスペースを接続して、プライベートクラウドサンドボックスを実行します。",
+      "reconnectDaytona": "Daytona に再接続"
     },
     "security": {
       "twoFactorTitle": "二要素認証",
@@ -21445,7 +21454,17 @@
       "textf543a9f99ce7": "アクションバー",
       "textca4067071fcf": "選択",
       "text4cea356a17a1": "未保存の編集",
-      "text2358f7b37c07": "一時的なモードのためのフローティングバー：選択、未保存の編集、保留中の貼り付け。タイトル、控えめな説明、キーヒント付きのアクション、閉じるボタン。"
+      "text2358f7b37c07": "一時的なモードのためのフローティングバー：選択、未保存の編集、保留中の貼り付け。タイトル、控えめな説明、キーヒント付きのアクション、閉じるボタン。",
+      "openDaytona": "Daytona ダッシュボードを開く",
+      "switchDaytona": "Daytona アカウントを切り替える",
+      "reconnectDaytona": "Daytona に再接続",
+      "newDaytona": "初めての方は先に Daytona に接続してください（ステップ 1）",
+      "daytonaSuspended": "Daytona ワークスペースは停止中です",
+      "connectDaytona": "Daytona に接続",
+      "daytonaRegion": "Daytona のリージョンが必要です",
+      "daytonaEmail": "Daytona のメールアドレスを確認してください",
+      "cloudImageUnavailable": "クラウド PC のイメージを利用できません",
+      "cloudStartFailed": "サンドボックスプロバイダーがセッションを開始できませんでした。もう一度お試しください。"
     },
     "publicShareConfirm": {
       "title": "公開リンクを作成しますか？",
@@ -23225,7 +23244,10 @@
     "googlePlay": "Google Play",
     "scanTitle": "スキャンしてアプリを入手",
     "scanDescription": "スマートフォンのカメラでコードを読み取ると、App Store または Google Play が開きます。",
-    "qrLabel": "Kortix モバイルアプリの QR コード"
+    "qrLabel": "Kortix モバイルアプリの QR コード",
+    "downloadHint": "スマートフォンのカメラでコードを読み取り、モバイル版のダウンロードページを開きます。",
+    "downloadApk": "APK をダウンロード",
+    "comingSoon": "近日公開"
   },
   "capture": {
     "authorize": {

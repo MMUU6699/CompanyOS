@@ -12,6 +12,7 @@
  *   manual key fallback, full Light/Dark + EN/AR support).
  */
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -190,6 +191,7 @@ function resolveGateError(
 }
 
 export function DaytonaOnboardingGate() {
+  const { t: uiText } = useTranslation();
   const { user, isAuthenticated, mfaRequired, isLoading: authLoading } = useAuthContext();
   const segments = useSegments() as string[];
   const insets = useSafeAreaInsets();
@@ -395,7 +397,7 @@ export function DaytonaOnboardingGate() {
           <View
             className="max-w-full flex-row flex-wrap items-center justify-center gap-2 rounded-full border border-border bg-card px-3.5 py-1.5"
             style={{
-              flexDirection: isAr ? 'row-reverse' : 'row',
+              flexDirection: 'row',
               shadowColor: '#000',
               shadowOpacity: 0.08,
               shadowRadius: 8,
@@ -483,7 +485,7 @@ export function DaytonaOnboardingGate() {
           <View className="w-full max-w-md self-center gap-5 rounded-3xl border border-border bg-card p-6">
             <View
               className="flex-row items-center justify-between"
-              style={{ flexDirection: isAr ? 'row-reverse' : 'row' }}>
+              style={{ flexDirection: 'row' }}>
               <KortixLogo variant="logomark" size={22} color={scheme} />
               <View
                 className="size-9 items-center justify-center rounded-full"
@@ -568,10 +570,10 @@ export function DaytonaOnboardingGate() {
                 }}
                 accessibilityRole="button"
                 className="flex-row items-center justify-between py-1"
-                style={{ flexDirection: isAr ? 'row-reverse' : 'row' }}>
+                style={{ flexDirection: 'row' }}>
                 <View
                   className="flex-row items-center gap-2"
-                  style={{ flexDirection: isAr ? 'row-reverse' : 'row' }}>
+                  style={{ flexDirection: 'row' }}>
                   <Icon as={KeyIcon} size={15} className="text-muted-foreground" />
                   <Text variant="small" className="font-roobert-medium text-muted-foreground">
                     {copy.manualToggle}
@@ -592,7 +594,7 @@ export function DaytonaOnboardingGate() {
                       setManualError(null);
                       setManualKey(text);
                     }}
-                    placeholder="dtn_..."
+                    placeholder={uiText('interface.dtn')}
                     placeholderTextColor={colors.mutedForeground}
                     secureTextEntry
                     autoCapitalize="none"

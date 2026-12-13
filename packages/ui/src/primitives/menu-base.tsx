@@ -507,7 +507,7 @@ export function makeMenuSubTrigger(slotName?: string) {
         render={stateRender('div', openState)}
       >
         {children}
-        <ChevronRight className="text-muted-foreground ml-auto size-3.5" />
+        <ChevronRight className="text-muted-foreground ms-auto size-3.5 rtl:rotate-180" />
       </MenuPrimitive.SubmenuTrigger>
     ),
   );

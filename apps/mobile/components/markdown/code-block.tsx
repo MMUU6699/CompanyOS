@@ -10,6 +10,7 @@
  * renders plain in the theme's base colour and follows the newest line; the
  * block highlights once, when the fence closes.
  */
+import { useTranslation } from 'react-i18next';
 import React, { createContext, memo, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Pressable, Text as RNText, View, type StyleProp, type ViewStyle } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
@@ -234,12 +235,13 @@ const EXPAND_HIT_SLOP = (44 - CODE_BLOCK.copyButtonSize) / 2;
 
 /** Full screen: the copy button's twin (size, press fill, touch target), beside it. */
 function ExpandButton({ color, onPress }: { color: string; onPress: () => void }) {
+  const { t: uiText } = useTranslation();
   return (
     <Pressable
       onPress={onPress}
       hitSlop={EXPAND_HIT_SLOP}
       accessibilityRole="button"
-      accessibilityLabel="Open code full screen"
+      accessibilityLabel={uiText('interface.openCodeFullScreen')}
       className="items-center justify-center rounded-full active:bg-accent"
       style={{ width: CODE_BLOCK.copyButtonSize, height: CODE_BLOCK.copyButtonSize }}
     >
@@ -270,6 +272,7 @@ function CodeSheet({
   color: string;
   onDismiss: () => void;
 }) {
+  const { t: uiText } = useTranslation();
   const sheetRef = useRef<BottomSheetModal>(null);
   const insets = useSafeAreaInsets();
   useEffect(() => {
@@ -279,7 +282,7 @@ function CodeSheet({
     <KortixBottomSheetModal
       ref={sheetRef}
       title={title}
-      titleTrailing={<CopyContentButton text={code} label="Copy code" />}
+      titleTrailing={<CopyContentButton text={code} label={uiText('interface.copyCode')} />}
       snapPoints={FULL_SCREEN}
       enableDynamicSizing={false}
       enablePanDownToClose

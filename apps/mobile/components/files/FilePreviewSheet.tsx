@@ -203,7 +203,7 @@ export function FilePreviewBody({
       }
     } catch {
       haptics.warning();
-      toast.error('Unable to download the file. Try again.');
+      toast.error(t('interface.unableToDownloadTheFileTryAgain'));
     } finally {
       setDownloading(false);
     }
@@ -252,7 +252,7 @@ export function FilePreviewBody({
                   haptics.tap();
                   preview.retry();
                 }}>
-                <Text>Try again</Text>
+                <Text>{t('common.retry')}</Text>
               </Button>
             ) : null}
           </View>
@@ -295,15 +295,15 @@ export function FilePreviewBody({
           className="flex-1 rounded-full"
           disabled={!sandboxUrl || downloading || failure?.kind === 'missing'}
           onPress={() => void handleDownload()}
-          accessibilityLabel={downloading ? 'Downloading' : 'Download file'}>
+          accessibilityLabel={downloading ? t('interface.downloading') : t('interface.downloadFile')}>
           {downloading ? <KortixLoader size="small" /> : <Icon as={DownloadSimpleIcon} size={18} />}
-          <Text>Download</Text>
+          <Text>{t('interface.download')}</Text>
         </Button>
         {/* A file that did not load is not offered to the chat either. */}
         {onAdd ? (
           <Button className="flex-1 rounded-full" disabled={failed} onPress={onAdd}>
             <Icon as={PlusIcon} size={18} />
-            <Text>Add to chat</Text>
+            <Text>{t('interface.addToChat')}</Text>
           </Button>
         ) : null}
         {file.caption ? (

@@ -9,6 +9,7 @@
  * `/auth`. The copy is the start screen's (`startFailureCopy('session')`).
  */
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { useRouter } from 'expo-router';
 
@@ -29,6 +30,7 @@ import { startFailureCopy } from '@/lib/projects/start-failure';
 import { OVERLAY_PORTAL_HOST } from '@/lib/ui/portal-hosts';
 
 export function SessionEndedDialog() {
+  const { t: uiText } = useTranslation();
   const router = useRouter();
   const { isAuthenticated, signOut } = useAuthContext();
   const expired = useSessionExpiryStore((state) => state.phase === 'expired');
@@ -68,7 +70,7 @@ export function SessionEndedDialog() {
             className="rounded-full"
             disabled={signingOut}
             onPress={handleSignInAgain}>
-            <Text>Sign in again</Text>
+            <Text>{uiText('interface.signInAgain')}</Text>
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

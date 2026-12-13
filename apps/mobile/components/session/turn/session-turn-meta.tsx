@@ -11,6 +11,7 @@
  * `sessionTurnMetaRows`. Tapping outside the card closes it.
  */
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -52,6 +53,7 @@ export function SessionTurnMeta({
   durationMs: number | null;
   cost: TurnMetaCost | null | undefined;
 }) {
+  const { t: uiText } = useTranslation();
   const scheme = useTone();
   const insets = useSafeAreaInsets();
   const [open, setOpen] = React.useState(false);
@@ -86,7 +88,7 @@ export function SessionTurnMeta({
           variant="ghost"
           size="icon-sm"
           hitSlop={TURN_ACTION_HIT_SLOP}
-          accessibilityLabel="Turn details"
+          accessibilityLabel={uiText('interface.turnDetails')}
           testID="session-turn-meta-trigger">
           <Icon
             as={DotsThreeIcon}

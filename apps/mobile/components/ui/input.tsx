@@ -18,9 +18,12 @@ cssInterop(SheetRawTextInput, {
  */
 function Input({ className, ...props }: React.ComponentProps<typeof TextInput> & React.RefAttributes<TextInputInstance>) {
   const inSheet = useInSheet();
+  const technicalInput = props.keyboardType === 'email-address' || props.keyboardType === 'url' ||
+    props.autoComplete === 'one-time-code' || props.secureTextEntry;
   const Field = (inSheet ? SheetRawTextInput : TextInput) as typeof TextInput;
   return (
     <Field
+      textAlign={technicalInput ? 'left' : undefined}
       className={cn(
         'bg-secondary text-foreground font-roobert flex h-11 w-full min-w-0 flex-row items-center rounded-xl px-3.5 py-1 text-base leading-5 sm:h-10',
         props.editable === false &&

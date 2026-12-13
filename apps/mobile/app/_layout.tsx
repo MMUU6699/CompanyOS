@@ -6,6 +6,8 @@ import { ROOBERT_FONTS } from '@/lib/utils/fonts';
 import { NAV_THEME, THEME } from '@/lib/utils/theme';
 // Initialises i18n synchronously (English, bundled) before the first render.
 import '@/lib/utils/i18n';
+import { useTranslation } from 'react-i18next';
+import { localeDirection } from '@/lib/utils/locale-config';
 import {
   AuthProvider,
   LanguageProvider,
@@ -148,6 +150,7 @@ function hideSplash() {
 export { ErrorBoundary } from 'expo-router';
 
 export default function RootLayout() {
+  const { i18n } = useTranslation();
   const { colorScheme } = useColorScheme();
   const router = useRouter();
 
@@ -300,7 +303,7 @@ export default function RootLayout() {
                 if (errorCode === 'otp_expired' || error === 'access_denied') {
                   const errorMessage = errorDescription
                     ? decodeURIComponent(errorDescription.replace(/\+/g, ' '))
-                    : 'This email link has expired. Please request a new one.';
+                    : i18n.t('interface.thisEmailLinkHasExpiredPleaseRequestA');
 
                   // Navigate to auth screen - user can try again there
                   log.log('⚠️ Link expired, redirecting to auth');
@@ -510,7 +513,7 @@ export default function RootLayout() {
       scope.dispose();
       subscription.remove();
     };
-  }, [router]);
+  }, [i18n, router]);
 
   if (!fontsLoaded && !fontError) {
     return null;
@@ -520,7 +523,7 @@ export default function RootLayout() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <GestureHandlerRootView style={{ flex: 1 }}>
+      <GestureHandlerRootView style={{ flex: 1, direction: localeDirection(i18n.language) }}>
         <KeyboardProvider statusBarTranslucent navigationBarTranslucent enabled>
           <TrackingProvider>
             <LanguageProvider>

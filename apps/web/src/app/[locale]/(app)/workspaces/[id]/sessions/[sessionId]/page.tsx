@@ -1024,17 +1024,17 @@ function ProjectSessionView({ projectId, sessionId }: { projectId: string; sessi
               target="_blank"
               rel="noopener noreferrer"
             >
-              Open Daytona dashboard
+              {tI18nComplete('openDaytona')}
             </a>
           </Button>
         ) : null}
         <Button asChild variant={isDaytonaBillingError ? 'outline' : 'default'} size="sm">
           <Link href={`/workspaces/${projectId}/settings`}>
-            {isDaytonaBillingError ? 'Switch Daytona account' : 'Reconnect Daytona'}
+            {isDaytonaBillingError ? tI18nComplete('switchDaytona') : tI18nComplete('reconnectDaytona')}
           </Link>
         </Button>
         <Button variant="outline" size="sm" onClick={handleProvisioningRetry} disabled={restart.isPending}>
-          Retry
+          {tI18nComplete('text942087cc2d41')}
         </Button>
       </div>
     ) : (

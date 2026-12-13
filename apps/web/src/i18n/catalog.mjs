@@ -8,6 +8,7 @@ export const locales = /** @type {const} */ ([
   'fr',
   'es',
   'sr',
+  'ar',
 ]);
 
 export const defaultLocale = 'en';
@@ -22,4 +23,5 @@ export const localeNames = {
   fr: 'Français',
   es: 'Español',
   sr: 'Српски',
+  ar: 'العربية',
 };

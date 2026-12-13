@@ -15,6 +15,7 @@
  * 32pt pill, and a Button takes no size classes. `hitSlop` keeps the target
  * 44pt.
  */
+import { useTranslation } from 'react-i18next';
 import { View } from 'react-native';
 
 import { PressableSurface } from '@/components/kortix/pressable-surface';
@@ -34,6 +35,7 @@ interface SubAgentHeaderChipProps {
 }
 
 export function SubAgentHeaderChip({ relation, onPress }: SubAgentHeaderChipProps) {
+  const { t: uiText } = useTranslation();
   if (!relation) return null;
 
   const isChild = relation.type === 'child';
@@ -47,7 +49,7 @@ export function SubAgentHeaderChip({ relation, onPress }: SubAgentHeaderChipProp
       hitSlop={CHIP_HIT_SLOP}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      accessibilityHint={isChild ? 'Opens the parent session' : 'Lists the sub-agent sessions'}
+      accessibilityHint={isChild ? uiText('interface.opensTheParentSession') : uiText('interface.listsTheSubAgentSessions')}
       className="rounded-full bg-background"
       style={({ pressed }) => ({
         height: CHIP_SIZE,

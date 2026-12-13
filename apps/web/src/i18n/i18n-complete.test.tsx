@@ -11,6 +11,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createElement } from 'react';
 
+import ar from '../../translations/ar.json';
 import de from '../../translations/de.json';
 import en from '../../translations/en.json';
 import es from '../../translations/es.json';
@@ -29,7 +30,7 @@ const srTranslator = createTranslator({
   namespace: 'hardcodedUi.i18nComplete',
 });
 
-const localeCatalogs = { en, de, it, zh, ja, pt, fr, es, sr } as const;
+const localeCatalogs = { en, de, it, zh, ja, pt, fr, es, sr, ar } as const;
 
 // Argument names and select keys from the real ICU parse. A one-word select
 // branch body such as `model_busy {busy}` is copy, not an argument, and a

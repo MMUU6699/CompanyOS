@@ -212,6 +212,7 @@ function DrawerSessionChildren(props: Omit<SessionChildrenProps, 'showLoader'>) 
 
 /** A section's "Show more": "Loading…" and disabled while its page loads. */
 function ShowMoreRow({ loading = false, onPress }: { loading?: boolean; onPress: () => void }) {
+  const { t: uiText } = useTranslation();
   return (
     <View className={`${ROW_COLUMN} ${SHOW_MORE_INSET} items-start`}>
       <Button
@@ -222,7 +223,7 @@ function ShowMoreRow({ loading = false, onPress }: { loading?: boolean; onPress:
           haptics.tap();
           onPress();
         }}>
-        <Text>{loading ? 'Loading…' : 'Show more'}</Text>
+        <Text>{loading ? uiText('interface.loadingMore') : uiText('interface.showMore')}</Text>
       </Button>
     </View>
   );
@@ -520,7 +521,7 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
               },
               {
                 id: 'sessions',
-                title: 'Sessions',
+                title: t('interface.sessions'),
                 rows: withoutNeedsYou(mineRoots),
                 // A section with no row has no header (`buildDrawerItems`): the
                 // state block below (loading, error, empty) speaks for an empty
@@ -530,14 +531,14 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
               },
               {
                 id: 'shared',
-                title: 'Shared',
+                title: t('interface.shared'),
                 rows: withoutNeedsYou(sharedRoots),
                 open: sharedOpen,
                 hasMore: shared.hasNextPage,
               },
               {
                 id: 'automated',
-                title: 'Automated',
+                title: t('interface.automated'),
                 rows: withoutNeedsYou(automatedRoots),
                 open: automatedOpen,
                 hasMore: automated.hasNextPage,
@@ -822,19 +823,19 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
         // "No sessions yet" (COR-146).
         <View className="items-center gap-2 px-3 py-6">
           <Text variant="small" className="leading-5">
-            Couldn&apos;t load sessions
+            {t('interface.couldnTLoadSessions')}
           </Text>
           <Text variant="muted" className="text-center">
-            Kortix didn&apos;t respond. Your sessions are safe.
+            {t('interface.kortixDidnTRespondYourSessionsAreSafe')}
           </Text>
           <View className="mt-1">
             <Button variant="secondary" size="sm" className="rounded-full" onPress={handleRetrySessions}>
-              <Text maxFontSizeMultiplier={BUTTON_LABEL_MAX_FONT_SCALE.sm}>Try again</Text>
+              <Text maxFontSizeMultiplier={BUTTON_LABEL_MAX_FONT_SCALE.sm}>{t('common.retry')}</Text>
             </Button>
           </View>
         </View>
       ) : sessionsListState === 'empty' && sidesSettled ? (
-        <View className="items-center py-8" accessible accessibilityRole="image" accessibilityLabel="No sessions yet">
+        <View className="items-center py-8" accessible accessibilityRole="image" accessibilityLabel={t('interface.noSessionsYet')}>
           <DrawerEmptyFlower color={mutedColor} />
         </View>
       ) : sessionsListState === 'more' && !mineLoadingMore ? (
@@ -851,24 +852,24 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
     () => (
       <View>
         <View className={ROW_COLUMN}>
-          <NavPill icon={MagnifyingGlassIcon} label="Search" onPress={goToSearch} />
-          <NavPill icon={FoldersIcon} label="Files" onPress={goToFiles} />
+          <NavPill icon={MagnifyingGlassIcon} label={t('common.search')} onPress={goToSearch} />
+          <NavPill icon={FoldersIcon} label={t('files.title')} onPress={goToFiles} />
           {showArtifacts ? <NavPill icon={CardsThreeIcon} label={t('artifacts.title')} onPress={goToArtifacts} /> : null}
           {showReview ? (
             <NavPill
               icon={SealCheckIcon}
-              label="Review"
-              accessibilityLabel={reviewNeedsYouCount > 0 ? `Review, ${reviewNeedsYouCount} pending` : 'Review'}
+              label={t('interface.review')}
+              accessibilityLabel={reviewNeedsYouCount > 0 ? t('sessionList.pending', { total: reviewNeedsYouCount }) : t('interface.review')}
               onPress={goToReview}
               trailing={<CountBadge count={reviewNeedsYouCount} tone="waiting" />}
             />
           ) : null}
-          {showApps ? <NavPill icon={SquaresFourIcon} label="Apps" onPress={goToApps} /> : null}
+          {showApps ? <NavPill icon={SquaresFourIcon} label={t('interface.apps')} onPress={goToApps} /> : null}
         </View>
         {needsYouSessions.length > 0 ? (
           <View className={ROW_COLUMN}>
             <Text variant="muted" className="px-4 pb-1 pt-3">
-              Needs you
+              {t('interface.needsYou')}
             </Text>
             {needsYouSessions.map((session) => (
               <DrawerSessionNode
@@ -957,7 +958,7 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
     // (`useDrawerBackdropColor`), so the page card's soft shadow falls across
     // the sidebar's edge instead of being cut off by it (an opaque sidebar
     // drew a darker band with a hard seam between it and the card).
-    <View className="flex-1" style={{ paddingTop: insets.top, paddingLeft: insets.left }}>
+    <View className="flex-1" style={{ paddingTop: insets.top, paddingHorizontal: Math.max(insets.left, insets.right) }}>
       <SwitcherRow
         projectName={project?.name ?? ''}
         projectIcon={project?.icon}
@@ -1009,7 +1010,7 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
             size="icon-lg"
             className="rounded-full"
             onPress={goToAccount}
-            accessibilityLabel={planName ? `Account, ${planName} plan` : 'Account'}
+            accessibilityLabel={planName ? t('sessionList.accountPlan', { plan: planName }) : t('interface.account')}
             hitSlop={2}>
             {/* The avatar wears its plan's gradient ring. */}
             <View pointerEvents="none">
@@ -1033,7 +1034,7 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
             onPress={handleNewSession}>
             {/* A plus, as the Claude iOS sidebar's New session (Jay, 2026-11-11). */}
             <Icon as={PlusIcon} size={20} />
-            <Text maxFontSizeMultiplier={BUTTON_LABEL_MAX_FONT_SCALE.lg}>New session</Text>
+            <Text maxFontSizeMultiplier={BUTTON_LABEL_MAX_FONT_SCALE.lg}>{t('interface.newSession')}</Text>
           </Button>
         </GlassButtons>
       </PinnedBar>

@@ -20,6 +20,7 @@ describe('resolveBootLocale', () => {
   });
 
   test('a supported profile locale wins', () => {
+    expect(resolveBootLocale({ user_metadata: { locale: 'ar-SA' } })).toBe('ar');
     expect(resolveBootLocale({ user_metadata: { locale: 'fr' } })).toBe('fr');
     expect(resolveBootLocale({ user_metadata: { locale: 'ja' } })).toBe('ja');
   });

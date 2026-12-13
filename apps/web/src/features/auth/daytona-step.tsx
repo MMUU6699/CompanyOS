@@ -343,7 +343,7 @@ export function OnboardingStepper({
     <div
       dir={isRtl ? 'rtl' : 'ltr'}
       className="mb-5 flex items-center gap-2.5 text-xs"
-      aria-label="Onboarding progress"
+      aria-label={isRtl ? 'تقدّم الإعداد' : 'Onboarding progress'}
     >
       <div className="flex items-center gap-2">
         <span

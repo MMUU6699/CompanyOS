@@ -36,6 +36,8 @@ import { useSandboxContext } from '@/contexts/SandboxContext';
 import { SessionPage } from '@/components/session/SessionPage';
 import { SessionConnecting } from '@/components/session/SessionConnecting';
 import { SessionThreadTitle } from '@/components/session/SessionThreadTitle';
+import { useTranslation } from 'react-i18next';
+import { localeDirection } from '@/lib/utils/locale-config';
 import { useAuthContext } from '@/contexts';
 import { usePushStore } from '@/stores/push-store';
 import { useTabStore, PAGE_TABS } from '@/stores/tab-store';
@@ -198,6 +200,7 @@ const EMPTY_SUB_AGENTS: ProjectSession[] = [];
 const WAKING_NOTICE = "Waking this session's computer. Messages you send are queued and delivered automatically.";
 
 export function ProjectScreen() {
+  const { t: uiText, i18n } = useTranslation();
   const { id: projectId } = useLocalSearchParams<{ id: string }>();
 
   // Tabs are remembered PER PROJECT: switch the tab store onto this project's
@@ -214,6 +217,8 @@ export function ProjectScreen() {
 
   // The app reopens this project next launch (app/index.tsx → lib/projects/landing).
   const { user } = useAuthContext();
+  const direction = localeDirection(i18n.language);
+  const rtl = direction === 'rtl';
   const userId = user?.id;
   useEffect(() => {
     if (userId && projectId) useLastProjectStore.getState().remember(userId, projectId);
@@ -513,17 +518,17 @@ export function ProjectScreen() {
     }),
     [drawerWidth]
   );
-  // Closed, the pan starts only on a rightward move: a leftward swipe on the
-  // page (a code block scrolled forward, a row's swipe action) never opens
-  // the drawer. Open, the library's default (5pt either way) closes it.
+  // Open only on a swipe away from the leading edge. Keep the native close gesture.
   const configureDrawerPan = useCallback(
     (pan: DrawerPan) =>
       drawerOpen
         ? pan
         : ((pan as unknown as LegacyPanGesture)
-            .activeOffsetX([-Number.MAX_SAFE_INTEGER, DRAWER_OPEN_ACTIVATION])
-            .failOffsetX(DRAWER_OPEN_FAIL_LEFT) as unknown as DrawerPan),
-    [drawerOpen]
+            .activeOffsetX(rtl
+              ? [-DRAWER_OPEN_ACTIVATION, Number.MAX_SAFE_INTEGER]
+              : [-Number.MAX_SAFE_INTEGER, DRAWER_OPEN_ACTIVATION])
+            .failOffsetX(rtl ? -DRAWER_OPEN_FAIL_LEFT : DRAWER_OPEN_FAIL_LEFT) as unknown as DrawerPan),
+    [drawerOpen, rtl]
   );
 
   const { topRouteRef, topNavigationRef, edgeGesture, setEdgeGesture, replaceProject, returnHome, navigateProjectRoute, openSubPage } = useProjectStack(
@@ -830,7 +835,7 @@ export function ProjectScreen() {
   const threadTitle = showsSubsession
     ? (activeSubsession ? subsessionTitle(activeSubsession) : undefined)
     : activeProjectSession
-      ? sessionDisplayTitle(activeProjectSession)
+      ? sessionDisplayTitle(activeProjectSession, uiText('interface.newSession'))
       : undefined;
   // The row's agent binds the root thread only; a sub-session runs its own.
   // `'default'` is the server's spelling of "no agent bound" (web's session page).
@@ -914,7 +919,7 @@ export function ProjectScreen() {
               restarting={restartingSession}
               showLoader={!viewDrawerOpen}
               thread={savedCopyThread}
-              statusLabel={connectStatusNote ?? WAKING_NOTICE}
+              statusLabel={connectStatusNote ?? uiText('sessionList.waking', WAKING_NOTICE)}
               sessionId={savedCopyRootId ?? savedCopyThread?.thread_id ?? undefined}
               empty={connectingEmpty}
               projectId={projectId}
@@ -953,6 +958,7 @@ export function ProjectScreen() {
     connectError,
     connectImage,
     connectStatusNote,
+    uiText,
     handleCancelConnect,
     handleRestartSession,
     restartingSession,
@@ -1090,10 +1096,12 @@ export function ProjectScreen() {
         // together, one flat sheet. The overlay is transparent: a tap on the
         // peek strip closes.
         drawerType="back"
+        direction={direction}
+        drawerPosition={rtl ? 'right' : 'left'}
         drawerStyle={drawerStyle}
         style={{ backgroundColor: drawerBackdrop }}
         overlayStyle={{ backgroundColor: 'transparent' }}
-        overlayAccessibilityLabel="Close menu"
+        overlayAccessibilityLabel={uiText('interface.closeMenu')}
         // A rightward swipe opens the drawer on every project route except a
         // sub-page, where the left edge is the iOS swipe-back: one edge
         // gesture, one meaning per screen. Off while a root screen (Billing, a

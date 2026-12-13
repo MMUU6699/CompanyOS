@@ -166,4 +166,4 @@ export const MENU_LABEL = 'text-muted-foreground px-2 py-1 text-xs font-medium t
 
 export const MENU_SEPARATOR = 'bg-border -mx-1.5 my-1 h-px';
 
-export const MENU_SHORTCUT = 'ml-auto text-xs tracking-widest opacity-60';
+export const MENU_SHORTCUT = 'ms-auto text-xs tracking-widest opacity-60';

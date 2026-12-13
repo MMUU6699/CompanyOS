@@ -12,6 +12,7 @@
  * - A diagram Mermaid rejects (syntax error, unknown type, timeout) stays a
  *   code block.
  */
+import { useTranslation } from 'react-i18next';
 import * as Clipboard from 'expo-clipboard';
 import { memo, useCallback, useEffect, useState } from 'react';
 import { Pressable, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
@@ -112,6 +113,7 @@ function MermaidDiagramCard({
   diagram: MermaidDiagram;
   isDark: boolean;
 }) {
+  const { t: uiText } = useTranslation();
   const palette = markdownPalette(isDark);
   const background = (isDark ? THEME.dark : THEME.light).background;
   const [width, setWidth] = useState(0);
@@ -138,8 +140,8 @@ function MermaidDiagramCard({
         onPress={open}
         onLongPress={copy}
         accessibilityRole="imagebutton"
-        accessibilityLabel="Diagram"
-        accessibilityHint="Opens the diagram full screen. Long press copies its source."
+        accessibilityLabel={uiText('interface.diagram')}
+        accessibilityHint={uiText('interface.opensTheDiagramFullScreenLongPressCopies')}
         style={{
           minHeight: CARD_MIN_HEIGHT,
           backgroundColor: background,
@@ -198,6 +200,7 @@ function MermaidFullscreen({
   onCopy: () => void;
   onClose: () => void;
 }) {
+  const { t: uiText } = useTranslation();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const onOpenChange = useCallback(
     (next: boolean) => {
@@ -212,17 +215,17 @@ function MermaidFullscreen({
         className="gap-0 overflow-hidden p-0"
         style={{ width: windowWidth - 32, height: Math.round(windowHeight * 0.9) }}>
         <View className="flex-row items-center justify-between pl-4 pr-1 pt-1">
-          <DialogTitle>Diagram</DialogTitle>
+          <DialogTitle>{uiText('interface.diagram')}</DialogTitle>
           <View className="flex-row">
             <Button
               variant="ghost"
               size="icon"
               onPress={onCopy}
-              accessibilityLabel="Copy diagram source">
+              accessibilityLabel={uiText('interface.copyDiagramSource')}>
               <Icon as={CopyIcon} size={18} />
             </Button>
             <DialogClose asChild>
-              <Button variant="ghost" size="icon" accessibilityLabel="Close">
+              <Button variant="ghost" size="icon" accessibilityLabel={uiText('common.close')}>
                 <Icon as={XIcon} size={18} />
               </Button>
             </DialogClose>

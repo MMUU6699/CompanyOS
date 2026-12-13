@@ -10,6 +10,7 @@
  * safe to mount globally on session-level screens.
  */
 
+import { useTranslation } from 'react-i18next';
 import React, { useEffect, useRef } from 'react';
 import { Animated, Easing } from 'react-native';
 import { WarningCircleIcon as CircleAlert } from '@/lib/icons';
@@ -31,6 +32,7 @@ interface SandboxHealthPillProps {
 }
 
 export function SandboxHealthPill({ onHealth, whenReachable }: SandboxHealthPillProps) {
+  const { t: uiText } = useTranslation();
   const { sandboxUrl } = useSandboxContext();
   const { reachable, downSince, checked, connection } = useSandboxReachability(sandboxUrl);
   const elapsed = useElapsedSince(downSince);
@@ -69,7 +71,7 @@ export function SandboxHealthPill({ onHealth, whenReachable }: SandboxHealthPill
       ping={{ scale: pingScale, opacity: pingOpacity }}
       label={wording?.label}
       elapsed={elapsed}
-      actions={faulted && onHealth ? <ComposerStatusAction icon={CircleAlert} label="Health" onPress={onHealth} /> : null}
+      actions={faulted && onHealth ? <ComposerStatusAction icon={CircleAlert} label={uiText('interface.health')} onPress={onHealth} /> : null}
     />
   );
 }

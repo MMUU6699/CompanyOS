@@ -16,6 +16,7 @@
  * exactly as `BrowserPage` does: any other origin must not see the token.
  */
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 import { WebView } from 'react-native-webview';
@@ -34,6 +35,7 @@ import { useTone } from '@/lib/utils/tone';
 import { useToolPreviewStore } from '@/stores/tool-preview-store';
 
 export function SandboxPreviewSheet() {
+  const { t: uiText } = useTranslation();
   const url = useToolPreviewStore((s) => s.url);
   const label = useToolPreviewStore((s) => s.label);
   const closePreview = useToolPreviewStore((s) => s.closePreview);
@@ -57,7 +59,7 @@ export function SandboxPreviewSheet() {
   return (
     <KortixBottomSheetModal
       ref={modalRef}
-      title={label || 'Preview'}
+      title={label || uiText('interface.preview')}
       snapPoints={['100%']}
       enableDynamicSizing={false}
       topInset={insets.top}
@@ -79,6 +81,7 @@ function PreviewPage({ url, pageBackground, loading }: {
   pageBackground: string;
   loading: React.ReactElement;
 }) {
+  const { t: uiText } = useTranslation();
   const trusted = isTrustedProxyUrl(url, API_URL);
   const [credential, setCredential] = React.useState<
     { status: 'loading' } | { status: 'error' } | { status: 'ready'; headers: Record<string, string> }
@@ -102,15 +105,15 @@ function PreviewPage({ url, pageBackground, loading }: {
     return (
       <View className="flex-1 items-center justify-center gap-3 bg-background px-8">
         <Text variant="muted" className="text-center" accessibilityLiveRegion="polite">
-          Unable to load preview credentials. Try again.
+          {uiText('interface.unableToLoadPreviewCredentialsTryAgain')}
         </Text>
         <Button variant="secondary" size="sm" className="rounded-full"
-          accessibilityLabel="Retry preview credentials"
+          accessibilityLabel={uiText('interface.retryPreviewCredentials')}
           onPress={() => {
             setCredential({ status: 'loading' });
             setAttempt((value) => value + 1);
           }}>
-          <Text>Retry</Text>
+          <Text>{uiText('files.retry')}</Text>
         </Button>
       </View>
     );

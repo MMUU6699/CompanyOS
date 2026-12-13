@@ -30,6 +30,7 @@
  * (`@kortix/sdk` `wsFavicon`), as on web.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
 import { Image, View } from 'react-native';
 import { WebView } from 'react-native-webview';
@@ -369,6 +370,7 @@ export function ShowContentRenderer({
   onStatusChange,
   toolbarActions,
 }: ShowContentProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { colorScheme } = useColorScheme();
   const { enabled: navigationEnabled, openFile, openExternal } = useToolNavigation();
@@ -440,7 +442,7 @@ export function ShowContentRenderer({
         return framed(
           <PressableSurface
             accessibilityRole="imagebutton"
-            accessibilityLabel={title || fileName || 'Image'}
+            accessibilityLabel={title || fileName || uiText('interface.image')}
             disabled={!navigationEnabled}
             onPress={() => openExternal(directUri)}
             style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}
@@ -450,12 +452,12 @@ export function ShowContentRenderer({
         );
       }
       if (!sharedSource && image.phase === 'probing') return <RendererFallback height={mediaHeight} />;
-      if (!sharedSource && image.phase === 'error') return <LoadError message="Failed to load image" />;
+      if (!sharedSource && image.phase === 'error') return <LoadError message={uiText('interface.failedToLoadImage')} />;
       if (!sharedSource && image.phase === 'tap-to-load') {
         return framed(
           <View style={{ height: mediaHeight, alignItems: 'center', justifyContent: 'center' }}>
             <Button variant="secondary" size="sm" onPress={image.loadAnyway}>
-              <Text>{image.sizeBytes !== null ? `Tap to load (${formatMegabytes(image.sizeBytes)})` : 'Tap to load'}</Text>
+              <Text>{image.sizeBytes !== null ? `Tap to load (${formatMegabytes(image.sizeBytes)})` : uiText('interface.tapToLoad')}</Text>
             </Button>
           </View>,
         );
@@ -541,16 +543,16 @@ export function ShowContentRenderer({
             </Text>
           ) : null}
           <Button variant="secondary" size="sm" disabled={!navigationEnabled} onPress={() => openFile(path)}>
-            <Text>Open</Text>
+            <Text>{uiText('interface.open')}</Text>
           </Button>
         </View>
       );
     case 'pdf':
       return <FileCard title={title || 'PDF Document'} fileName={fileName} path={path} />;
     case 'docx':
-      return <FileCard title={title || 'Word Document'} fileName={fileName} path={path} />;
+      return <FileCard title={title || uiText('interface.wordDocument')} fileName={fileName} path={path} />;
     case 'pptx':
-      return <FileCard title={title || 'PowerPoint Presentation'} fileName={fileName} path={path} />;
+      return <FileCard title={title || uiText('interface.powerpointPresentation')} fileName={fileName} path={path} />;
     case 'xlsx':
       return <FileCard title={title} fileName={fileName} path={path} />;
     case 'csv':

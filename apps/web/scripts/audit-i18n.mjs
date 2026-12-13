@@ -93,6 +93,8 @@ function isLikelyUntranslatedProse(key, sourceValue, targetValue, locale) {
   if (locale === defaultLocale || sourceValue !== targetValue) return false;
   // Technical values must stay English (i18n-technical-values.mjs).
   if (technicalValueKind(sourceValue)) return false;
+  // Shell commands must remain executable in every language.
+  if (/^kortix providers (?:login [\w-]+|set --model [\w.-]+)$/.test(sourceValue)) return false;
   if (!/[a-z]/.test(sourceValue) || sourceValue.trim().split(/\s+/).length < 4) return false;
   if (/[{}<>@$=|`\[\]\\/]/.test(sourceValue)) return false;
   if (key.endsWith('Platforms')) return false;

@@ -781,3 +781,9 @@ describe('showSubsessionCountBadge', () => {
   });
 });
 
+
+test('Arabic relative times stay compact on screen and readable when spoken', () => {
+  expect(shortRelative(0, 59_000, 'ar')).toBe('الآن');
+  expect(shortRelative(0, 300_000, 'ar')).toBe('5 د');
+  expect(spokenRelative(0, 300_000, 'ar')).toContain('دقائق');
+});

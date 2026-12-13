@@ -5,6 +5,7 @@
  * raw output capped at 2000 characters. Opens by default when nothing parsed.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useMemo } from 'react';
 import { View } from 'react-native';
 import { Text } from '@/components/ui/text';
@@ -20,6 +21,7 @@ import { TURN_SPACE, TURN_TYPE, monoFont, useTurnPalette } from '../shared/style
 import type { ToolProps } from '../shared/types';
 
 export function ProjectListTool({ call, defaultOpen, forceOpen }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const output = partOutput(call);
   const projects = useMemo(() => parseProjectListOutput(output || ''), [output]);
@@ -30,7 +32,7 @@ export function ProjectListTool({ call, defaultOpen, forceOpen }: ToolProps) {
     <BasicTool
       disclosureId={disclosureKey('tool', call.id)}
       icon={FolderIcon}
-      trigger={{ title: 'Workspace', subtitle: projectListSubtitle(projects.length) }}
+      trigger={{ title: uiText('account.workspace'), subtitle: projectListSubtitle(projects.length) }}
       defaultOpen={defaultOpen || projects.length === 0}
       forceOpen={forceOpen}
     >

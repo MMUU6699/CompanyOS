@@ -60,6 +60,7 @@ export function PlatformCard({
   aside?: React.ReactNode;
   className?: string;
 }) {
+  const tMobile = useTranslations('mobileAppPromo');
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   return (
     <section
@@ -96,7 +97,7 @@ export function PlatformCard({
                 aria-disabled="true"
                 className="border-border text-muted-foreground inline-flex h-8 shrink-0 cursor-default items-center rounded-md border px-3 text-xs font-medium select-none"
               >
-                {row.comingSoonLabel ?? 'Coming Soon'}
+                {row.comingSoonLabel ?? tMobile('comingSoon')}
               </span>
             ) : row.downloadFilename ? (
               <Button
@@ -110,7 +111,7 @@ export function PlatformCard({
                   download={row.downloadFilename}
                   aria-label={tI18nComplete('text8d602d64e902', { value0: row.label })}
                 >
-                  {row.actionLabel ?? 'Download APK'}
+                  {row.actionLabel ?? tMobile('downloadApk')}
                 </a>
               </Button>
             ) : (

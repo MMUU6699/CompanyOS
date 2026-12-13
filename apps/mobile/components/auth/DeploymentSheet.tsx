@@ -8,6 +8,7 @@
  * the new deployment (`switchDeployment`).
  */
 
+import { useTranslation } from 'react-i18next';
 import * as React from 'react';
 import { View } from 'react-native';
 import type { BottomSheetModal } from '@gorhom/bottom-sheet';
@@ -24,6 +25,7 @@ import { BookOpenIcon } from '@/lib/icons';
 import { openLink } from '@/lib/utils/open-link';
 
 export const DeploymentSheet = React.forwardRef<SheetRef>(function DeploymentSheet(_props, ref) {
+  const { t: uiText } = useTranslation();
   const sheetRef = React.useRef<BottomSheetModal>(null);
   const initial = activeDeployment ? new URL(activeDeployment.origin).host : '';
   const [address, setAddress] = React.useState(initial);
@@ -74,7 +76,7 @@ export const DeploymentSheet = React.forwardRef<SheetRef>(function DeploymentShe
   return (
     <KortixBottomSheetModal
       ref={sheetRef}
-      title="Self-hosted instance"
+      title={uiText('interface.selfHostedInstance')}
       // The self-hosting guide: install, update, and the URL to enter here.
       titleTrailing={
         <Button
@@ -82,7 +84,7 @@ export const DeploymentSheet = React.forwardRef<SheetRef>(function DeploymentShe
           size="icon"
           className="rounded-full"
           onPress={() => void openLink(SELF_HOST_DOCS_URL)}
-          accessibilityLabel="Docs"
+          accessibilityLabel={uiText('account.docs')}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
           <Icon as={BookOpenIcon} size={20} className="text-foreground" />
         </Button>
@@ -99,8 +101,8 @@ export const DeploymentSheet = React.forwardRef<SheetRef>(function DeploymentShe
             setAddress(value);
             setError(null);
           }}
-          placeholder="kortix.example.com"
-          accessibilityLabel="Instance URL"
+          placeholder={uiText('interface.kortixExampleCom')}
+          accessibilityLabel={uiText('interface.instanceURL')}
           keyboardType="url"
           textContentType="URL"
           autoCapitalize="none"
@@ -119,7 +121,7 @@ export const DeploymentSheet = React.forwardRef<SheetRef>(function DeploymentShe
           className="rounded-full"
           disabled={!!pending || !address.trim()}
           onPress={() => void connect()}>
-          <Text>{pending === 'connect' ? 'Connecting…' : 'Connect'}</Text>
+          <Text>{pending === 'connect' ? 'Connecting…' : uiText('interface.connect')}</Text>
         </Button>
         {activeDeployment ? (
           <Button
@@ -128,7 +130,7 @@ export const DeploymentSheet = React.forwardRef<SheetRef>(function DeploymentShe
             className="rounded-full"
             disabled={!!pending}
             onPress={() => void resetToCloud()}>
-            <Text>{pending === 'cloud' ? 'Switching…' : 'Use Kortix Cloud'}</Text>
+            <Text>{pending === 'cloud' ? 'Switching…' : uiText('interface.useKortixCloud')}</Text>
           </Button>
         ) : null}
       </View>

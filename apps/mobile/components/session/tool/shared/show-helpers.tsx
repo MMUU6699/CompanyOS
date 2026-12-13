@@ -17,6 +17,7 @@
  * are content renderers, not primitives, and belong to the `show` renderer port.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useCallback, useMemo, useState } from 'react';
 import { Image, View } from 'react-native';
 import { useQueryClient } from '@tanstack/react-query';
@@ -127,6 +128,7 @@ export function ShowResultRow({
 const SHOW_ROW_THUMB = 22;
 
 export function ShowFileActions({ path, onRefresh }: { path: string; onRefresh?: () => void }) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const queryClient = useQueryClient();
   const { openFile } = useToolNavigation();
@@ -149,21 +151,21 @@ export function ShowFileActions({ path, onRefresh }: { path: string; onRefresh?:
       {showFileActions({ inPanel: false }).map((action) => {
         if (action === 'refresh') {
           return (
-            <Button key={action} variant="ghost" size="icon" onPress={handleRefresh} disabled={refreshing} accessibilityLabel="Refresh">
+            <Button key={action} variant="ghost" size="icon" onPress={handleRefresh} disabled={refreshing} accessibilityLabel={uiText('interface.refresh')}>
               <Icon as={ArrowClockwiseIcon} size={TURN_SPACE.icon} color={palette.mutedForeground} />
             </Button>
           );
         }
         if (action === 'full-screen') {
           return (
-            <Button key={action} variant="ghost" size="icon" onPress={open} accessibilityLabel="Full screen">
+            <Button key={action} variant="ghost" size="icon" onPress={open} accessibilityLabel={uiText('interface.fullScreen')}>
               <Icon as={ArrowsOutSimpleIcon} size={TURN_SPACE.icon} color={palette.mutedForeground} />
             </Button>
           );
         }
         return (
-          <Button key={action} variant="secondary" size="sm" onPress={open} accessibilityHint="Opens the file full screen">
-            <Text>Preview</Text>
+          <Button key={action} variant="secondary" size="sm" onPress={open} accessibilityHint={uiText('interface.opensTheFileFullScreen')}>
+            <Text>{uiText('interface.preview')}</Text>
           </Button>
         );
       })}

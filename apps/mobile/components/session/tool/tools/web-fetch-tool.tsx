@@ -15,6 +15,7 @@
  * on web: the fetched domain is sent to Google when the row renders.
  */
 
+import { useTranslation } from 'react-i18next';
 import { useCallback, useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { looksLikeHtml, wsDomain } from '@kortix/sdk';
@@ -101,6 +102,7 @@ function FetchSourceRow({ url, title, domain }: { url: string; title: string; do
 }
 
 export function WebFetchTool({ call, defaultOpen, forceOpen, locked }: ToolProps) {
+  const { t: uiText } = useTranslation();
   const palette = useTurnPalette();
   const { openExternal } = useToolNavigation();
   const input = partInput(call);
@@ -162,7 +164,7 @@ export function WebFetchTool({ call, defaultOpen, forceOpen, locked }: ToolProps
               { paddingHorizontal: TURN_SPACE.cardPad, paddingVertical: webSpace(2), color: palette.foreground80 },
             ]}
           >
-            {readableText || 'No readable text content.'}
+            {readableText || uiText('interface.noReadableTextContent')}
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -180,7 +182,7 @@ export function WebFetchTool({ call, defaultOpen, forceOpen, locked }: ToolProps
           >
             <ToolCaret open={rawOpen} size={TURN_SPACE.statusIcon} color={palette.muted60} />
             <Text variant="muted" style={[TURN_TYPE.xs, { color: palette.muted60 }]}>
-              View raw HTML
+              {uiText('interface.viewRawHTML')}
             </Text>
           </Pressable>
           <DisclosureContent open={rawOpen}>
