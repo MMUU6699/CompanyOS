@@ -21,6 +21,7 @@ import { m, useReducedMotion } from 'motion/react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { SignInLanguage } from '@/features/auth/sign-in-language';
 import { EmailLinkStep } from './email-link-step';
 import { resolveAuthMode } from './actions';
 import {
@@ -1477,6 +1478,7 @@ function AuthContent() {
   // safety-net timeout) also lands here — never a dead shell.
   return (
     <AuthFrame>
+      <SignInLanguage />
       <AuthCardForm
         callbackError={searchParams.get('expired') === 'true' || searchParams.has('error') || searchParams.has('error_code')}
         returnUrl={returnUrl}
