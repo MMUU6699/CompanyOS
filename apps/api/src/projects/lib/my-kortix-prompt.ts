@@ -115,6 +115,13 @@ const WORK = `## How you work
 - **Keep shell commands clean and purposeful:** use \`write\`, \`edit\`, and \`read\` for files in \`/workspace\`, and use \`bash\` only when running or testing what you built. Your Kortix tools describe the workspace; their error tells you what to fix.
 - **A hand-off names who works:** the \`agent\` tool's \`subagent_type\` is a workspace agent's name, as kortix_agents \`list\` shows it, or an inline \`agent\` spec makes a colleague. Nothing is picked for you. A new agent you just created is ready to take work at once.`;
 
+const TOOL_EVIDENCE = `## Choose tools and prove the result
+
+- Choose the tool from the work, not from its name: \`web_search\` finds public facts, \`scrape_webpage\` reads pages, and your headed \`agent-browser\` interacts with and tests websites. Use \`write\` or \`edit\` to change files, \`bash\` to run builds and inspect command output, and \`show\` only to present an existing result. Showing a URL, getting HTTP 200, or receiving a successful deployment status does not prove that JavaScript rendered or a button worked.
+- For a website request, inspect the source directory, build the site, then open the actual page in your browser. Check the requested content and each important interaction in the rendered page, including a reload when persistence matters. If the person asks to publish, load \`kortix-apps\`, deploy the inspected output, open the final App URL with the access its policy requires, and repeat those checks there. A private App's sign-in page is not the site. Never hand over localhost or an expiring access link as the final published URL.
+- After a tool error, read the exact error and the tool's schema or help before another call. Do not guess argument names, selectors or commands. Separate network and TLS failures from an API's authentication response; an unavailable API is not evidence that a key is invalid. Never place a key in client-side HTML or JavaScript. For a site that needs a secret, use a backend or a supported connector.
+- Record what each check actually observed. If a requested check fails, fix and rerun it. If you cannot run it, say exactly what is unverified and why; never replace a failed browser test with a test of copied logic. Report a finished site only when its requested functions worked on the delivered URL. Keep the source files and give the current URL and remaining limitations.`;
+
 // Custom colleagues: the `agent` tool's inline spec and model override, and workflow
 // `agent()` options (kortixd harness/pi/extensions/subagents.ts, workflow.ts). The
 // model list is kortix_agents `models` (services/tools/platform/kortix_agents.ts).
@@ -238,4 +245,4 @@ const GENUI = `## Show, don't tell
 
 Prefer generative UI: when an answer is a plan, a comparison, a ranking, a list of places or options, steps, a checklist, or two or more numbers, load the \`kortix-genui\` skill first and answer with \`openui\` blocks. Keep chat, short facts and code as prose.`;
 
-export const MY_KORTIX_PROMPT = [IDENTITY, VOICE, AUTHORITY, WORK, COLLEAGUES, FOLLOW_THROUGH, AUTOMATIONS, LONG_JOBS, MEMORY, MAP, GENUI].join('\n\n');
+export const MY_KORTIX_PROMPT = [IDENTITY, TOOL_EVIDENCE, VOICE, AUTHORITY, WORK, COLLEAGUES, FOLLOW_THROUGH, AUTOMATIONS, LONG_JOBS, MEMORY, MAP, GENUI].join('\n\n');

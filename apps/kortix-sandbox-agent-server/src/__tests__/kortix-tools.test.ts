@@ -699,6 +699,12 @@ describe('the Kortix tools follow the capability of what they do', () => {
 describe('show', () => {
   const show = async (args: Record<string, unknown>) => showTool.execute({ action: 'show', ...args }, ctx())
 
+  test('a model can present a URL without the unused legacy action argument', async () => {
+    expect((showTool.parameters as { required?: string[] }).required ?? []).not.toContain('action')
+    const result = JSON.parse(out(await showTool.execute({ type: 'url', url: 'http://localhost:3000/' }, ctx())))
+    expect(result).toMatchObject({ success: true, action: 'show', entry: { type: 'url', url: 'http://localhost:3000/' } })
+  })
+
   test('a relative path resolves against the project checkout', async () => {
     writeFileSync(join(dir, 'report.md'), '# report')
     const result = JSON.parse(out(await show({ type: 'file', path: 'report.md', title: 'Report' })))

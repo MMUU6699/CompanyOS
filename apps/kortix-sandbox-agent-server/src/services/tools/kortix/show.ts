@@ -256,7 +256,7 @@ const SERVE_EXAMPLE = '`nohup python3 -m http.server 3000 --directory /workspace
 const showParameters = {
   type: 'object',
   properties: {
-    action: { type: 'string', description: "Action: 'show' to present an item to the user." },
+    action: { type: 'string', description: "Optional legacy field. If provided, use 'show'." },
     type: {
       type: 'string',
       description:
@@ -328,7 +328,6 @@ const showParameters = {
         'Example: \'[{"type":"image","title":"Logo v1","path":"/workspace/v1.png"},{"type":"image","title":"Logo v2","path":"/workspace/v2.png"}]\'',
     },
   },
-  required: ['action'],
 }
 
 const shown = (value: unknown) => JSON.stringify(value, null, 2)
@@ -347,6 +346,8 @@ export default {
     "Good: show(type='text', content='Build succeeded in 3.2s')\n" +
     "Good: show(type='code', content='const x = 1;', language='typescript')\n" +
     "Bad: show(type='markdown', content='# Full spec written from scratch here...') — write to file first!\n\n" +
+    'Presenting a site URL does not test the site or its buttons. Use a browser to test them first. ' +
+    "The legacy 'action' argument is optional; do not invent other arguments.\n" +
     'Types: file, image, url, text, error, video, audio, code, markdown, pdf, html, csv, xlsx, docx, pptx.\n' +
     "IMPORTANT HTML NOTE: type='html' renders INLINE HTML from the 'content' field only. " +
     'A standalone .html file or website on disk is NOT auto-hosted — serve it with a local web server, ' +
